@@ -2,9 +2,10 @@ defmodule Cover.TestHelpers do
   @moduledoc false
 
   # Fixtures are compiled in the test VM with the transform. `mix cover`
-  # passes the transform through ERL_COMPILER_OPTIONS, which Elixir reads once
-  # per VM and caches in the `elixir_erl_compiler` persistent term; the tests
-  # set that cache directly. test/mix_cover_test.exs covers the environment
+  # passes the transform through ERL_COMPILER_OPTIONS, which Elixir 1.18 and
+  # later read once per VM and cache in the `elixir_erl_compiler` persistent
+  # term, and Elixir 1.17 reads on every compile. The tests set both the
+  # cache and the variable. test/mix_cover_test.exs covers the environment
   # variable path end to end.
   # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 
@@ -47,9 +48,11 @@ defmodule Cover.TestHelpers do
 
   defp with_transform(root, fun) do
     previous = {get(:cover_transform), get(:elixir_erl_compiler)}
+    env = System.get_env("ERL_COMPILER_OPTIONS")
     debug_info = Code.get_compiler_option(:debug_info)
     :persistent_term.put(:cover_transform, {root, []})
     :persistent_term.put(:elixir_erl_compiler, [{:parse_transform, :cover_transform}])
+    System.put_env("ERL_COMPILER_OPTIONS", "[{parse_transform,cover_transform}]")
     # The transform reads the definitions from the debug info, which mix test
     # turns off for test files.
     Code.put_compiler_option(:debug_info, true)
@@ -60,6 +63,11 @@ defmodule Cover.TestHelpers do
       {transform, compiler} = previous
       put(:cover_transform, transform)
       put(:elixir_erl_compiler, compiler)
+
+      if env,
+        do: System.put_env("ERL_COMPILER_OPTIONS", env),
+        else: System.delete_env("ERL_COMPILER_OPTIONS")
+
       Code.put_compiler_option(:debug_info, debug_info)
     end
   end
