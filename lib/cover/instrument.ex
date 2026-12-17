@@ -403,19 +403,20 @@ defmodule Cover.Instrument do
   defp branching({:with, meta, args}, seen) do
     {steps, [opts]} = Enum.split(args, -1)
 
-    {steps, steps_seen} =
-      Enum.map_reduce(steps, seen, fn
-        {:<-, step_meta, [left, right]}, seen ->
+    {steps, {_next, [steps_seen | _] = step_seens}} =
+      Enum.map_reduce(steps, {seen, []}, fn
+        {:<-, step_meta, [left, right]}, {seen, step_seens} ->
           line = min_line(line(step_meta), start_line(left))
           {right, seen} = step(right, line, seen)
-          {{:<-, step_meta, [left, right]}, seen}
+          {{:<-, step_meta, [left, right]}, {branch(seen), [seen | step_seens]}}
 
-        other, seen ->
-          step(other, start_line(other), seen)
+        other, {seen, step_seens} ->
+          {other, seen} = step(other, start_line(other), seen)
+          {other, {branch(seen), [seen | step_seens]}}
       end)
 
     {opts, branches} =
-      Enum.map_reduce(opts, [steps_seen], fn
+      Enum.map_reduce(opts, step_seens, fn
         {:do, body}, branches ->
           {body, body_seen} = body(body, line(meta), branch(steps_seen))
           {{:do, body}, [body_seen | branches]}

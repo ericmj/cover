@@ -327,6 +327,19 @@ defmodule Cover.InstrumentTest do
                "hit() id(hit(case x do 1 -> id(1) _ -> id(2) end))"
     end
 
+    test "a with clause after the first doesn't remove an earlier branch's probe on its line" do
+      # The second clause runs only when the first matched, so the probe of
+      # the `||` operand on its line is kept.
+      assert_probes("""
+      def f(x) do
+        with {:ok, a} <- id(x) || # probe
+             id(x), {:ok, b} <- id(a) do # probes: 2
+          {a, b} # probe
+        end
+      end
+      """)
+    end
+
     test "an anonymous function's probes are independent of the probes around it" do
       # The function's body may run any number of times, or never: the
       # probe of `|> id()` on its last line is neither skipped nor replaces
