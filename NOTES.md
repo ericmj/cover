@@ -206,6 +206,51 @@ An export is `term_to_binary` of the collected results (`%{modules: ..., not_ins
 
 The digests compare sources between exports only. The text report reads the source files when `mix cover.report` runs, so editing a file after the runs misaligns its report without an error. Exports store source paths relative to the project root and `mix cover.report` expands them against its own directory, so partitions that ran in checkouts at different paths merge.
 
+## Branch coverage (M2): instrumentation and measurements
+
+Built as design-m2.md sections 1 to 3 and 3.5 say; the reports (section 4) are separate work. Branch probes are placed in `Cover.Instrument` after the line probes of the code around them, so line probes are unchanged: every `# cov:` annotation of the golden fixtures passes as before, and decimal's and hex_solver's (`--exclude property`) per-line counts in `cover/cover.etf` are identical to main's (`--seed 0`). ecto's differ on 45 lines between main and this branch, and on 232 lines between two runs of main.
+
+Verification, all on Elixir 1.20.5 with OTP 29.2:
+
+* Golden: `test/fixtures/golden/branches.ex` has a function per row of design-m2.md section 1 with `# br:` annotations. In every fixture Cover's points match the AST oracle's in construct, arm counts and arm lines (columns where Cover has one); the 10 differences are arm lines of multi-line `if`/`unless`/`&&`/`||`, listed in the `.known.exs` files.
+* Generative: 8,300 programs (seed 1 × 300, seeds 2 to 9 × 1,000) with `cond`, `with` (bare-variable steps, `else`), `and`/`or`, multi-clause `fn`, `try`/`catch` and `receive ... after 0`, in three builds each: default, every branch probe forced own, and `counts: false`. No difference in values, line counts or arm counts.
+* `test/counters_test.exs`: a one-line `if` and two `case` clauses on one line give separate arm counts with `COVER_SAME_LINE_COUNTERS=0`; on the OTP build with https://github.com/erlang/otp/pull/12444 (`/Users/ericmj/worktrees/otp-coverage-same-line`, commit 166f897, 29.2 plus the fix) `mix cover`'s check returns true and the test also passes with every branch probe native.
+
+Environment for the numbers below: the machine of "Wall times" (Apple M5 Max, 18 cores, 128 GB, Darwin 27.0.0), Elixir 1.20.5, stock OTP 29.2 unless stated, 2026-12-17 and 18. Other agents were running: the 1-minute load average was 12.3 to 66.1 during the runs, given per table. "Base" is Cover's main at 1aec369, whose `lib/` is this branch's base; each checkout has its own work directory prepared by its own `bench/setup.sh`.
+
+Wall time, `bench/versions.sh`, 7 rounds, each running plain `mix test`, `mix cover` with main and `mix cover` with this branch once per project, `--seed 0`, full suites. Raw: `bench/results/m2_wall_times.tsv`, summary by `bench/summarize.exs`. Exit status 3 in `mix cover` runs is the coverage threshold; ecto's test failures are the `Ecto.RepoTest` race described above.
+
+| project | plain | main `mix cover` | this branch `mix cover` | this branch / main, per round |
+|---|---|---|---|---|
+| decimal | 1.63 s | 1.99 s | 1.93 s | median 1.01, 0.90 to 2.42 |
+| hex_solver | 2.43 s | 2.77 s | 3.14 s | median 1.12, 1.09 to 1.18 |
+| ecto | 3.40 s | 4.14 s | 3.85 s | median 1.02, 0.68 to 1.25 |
+
+Medians; load 12.3 to 24.1. hex_solver is slower in all 7 rounds. To separate own counters from branch probes in general, `bench/fixed_otp.sh` adds runs on the OTP build with the fix, where every branch probe is native (7 rounds, load 14.1 to 21.4, `bench/results/m2_fixed_otp.tsv`): plain 2.42 s, main 2.74 s, this branch 3.10 s on stock OTP, main 2.74 s and this branch 2.75 s on the fixed OTP. So hex_solver's extra time is the own counters' (3.2: a local call, a `persistent_term` lookup and a `counters:add/3` per evaluation).
+
+Jason, `bench/jason.sh`: the workload of coverage-research's `bench/contention/jason_load.exs` (README 9.6 item 2) with Jason 1.4.5 as the project, so `mix cover` instruments it: 18 processes each decode and re-encode a 213 KB document 50 times at once, timed inside the test. 3 rounds of every mode, 3 measurements per run. Raw: `bench/results/m2_jason.csv`.
+
+| mode | median | min | max | / plain | load |
+|---|---|---|---|---|---|
+| plain `mix test` | 249 ms | 221 ms | 273 ms | 1.00x | 28.5 to 63.8 |
+| main `mix cover` | 2,340 ms | 2,250 ms | 2,402 ms | 9.41x | 28.5 to 59.6 |
+| this branch `mix cover` | 4,299 ms | 4,179 ms | 4,475 ms | 17.29x | 28.5 to 57.1 |
+| main, `counts: false` | 311 ms | 269 ms | 385 ms | 1.25x | 31.2 to 65.1 |
+| this branch, `counts: false` | 1,335 ms | 1,177 ms | 1,485 ms | 5.37x | 38.8 to 66.1 |
+
+`counts: false` exists for this workload (design 3.4), and every branch probe uses an own counter in it (design-m2.md 3.3); the 18 processes contend on those counters although they're created with `write_concurrency`, as README 9.6 item 2 found for `counters` (possibly 64-byte padding on 128-byte cache lines, not verified).
+
+Beam size (`.beam` bytes of the project's ebin in `_build/test/cover`) and branch probes, from the probe tables of this branch's build:
+
+| project | main | this branch | points | branch probes | own |
+|---|---|---|---|---|---|
+| decimal | 281,276 | 395,812 (+40.7%) | 324 | 1,125 | 909 (80.8%) |
+| hex_solver | 487,004 | 594,624 (+22.1%) | 428 | 1,054 | 804 (76.3%) |
+| ecto | 2,104,888 | 2,606,120 (+23.8%) | 1,562 | 4,204 | 2,280 (54.2%) |
+| Jason | 444,568 | 852,912 (+91.9%) | 145 | 3,400 | 3,198 (94.1%) |
+
+Most of the growth is the probe table: in decimal the `Attr` chunk goes from 13,284 to 111,051 bytes and `Code` from 51,424 to 66,890. Jason's decoder has functions of dozens of clauses that macros generate on one line, so 145 points have 3,400 arms, nearly all on lines with other probes.
+
 ## What doesn't work, or isn't done
 
 * Literal-only bodies (`else :default`, `-> :ok`, a literal `def` body after a multi-line guard) are counted on the line of their clause, as design 3.2 says. The known-difference lists in `test/fixtures/golden/*.known.exs` pin these lines (`TODO` for design 7.3).
@@ -273,6 +318,10 @@ GEN_PROGRAMS=1000 GEN_SEED=2 mix test test/generative_test.exs
 WORK_DIR=/some/dir bench/setup.sh               # clones and compiles decimal, hex_solver, ecto
 WORK_DIR=/some/dir ROUNDS=7 bench/bench.sh > wall_times.tsv && elixir bench/summarize.exs wall_times.tsv
 WORK_DIR=/some/dir ROUNDS=7 bench/child_only.sh > child_only.tsv && elixir bench/summarize.exs child_only.tsv
+(cd /some/main/checkout && WORK_DIR=/base/dir bench/setup.sh)
+BASE_WORK_DIR=/base/dir WORK_DIR=/some/dir ROUNDS=7 bench/versions.sh > m2_wall_times.tsv
+OTP_BIN=/otp/with/fix/bin BASE_WORK_DIR=/base/dir WORK_DIR=/some/dir FIXED_WORK_DIR=/copy/of/some/dir bench/fixed_otp.sh > m2_fixed_otp.tsv
+BASE_COVER_PATH=/some/main/checkout BASE_WORK_DIR=/base/dir WORK_DIR=/some/dir bench/jason.sh > m2_jason.csv
 
 cd /some/dir/decimal
 MIX_ENV=test mix test --cover --export-coverage a --seed 0

@@ -35,7 +35,7 @@ IO.puts("| project | mode | runs | median s | min s | max s | median / plain | l
 IO.puts("|---|---|---|---|---|---|---|---|---|")
 
 for project <- rows |> Enum.map(& &1.project) |> Enum.uniq(),
-    mode <- ["plain", "mix_test_cover", "mix_cover", "child_only"],
+    mode <- rows |> Enum.map(& &1.mode) |> Enum.uniq(),
     runs = groups[{project, mode}] do
   seconds = Enum.map(runs, & &1.seconds)
   plain = median.(Enum.map(groups[{project, "plain"}], & &1.seconds))
