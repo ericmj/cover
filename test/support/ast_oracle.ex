@@ -269,34 +269,19 @@ defmodule AstOracle do
     |> update_last_kw(:after, &clause_arms(&1, id, length(clauses)))
   end
 
-  defp expr({op, meta, [condition, kw]} = node) when op in [:if, :unless] and is_list(kw) do
-    do_body = kw_get(kw, :do)
-    else_body = kw_get(kw, :else)
-    {truthy, falsy} = if op == :if, do: {do_body, else_body}, else: {else_body, do_body}
-    truthy_pos = body_pos(truthy, meta)
-    falsy_pos = body_pos(falsy, meta)
-
-    # The `case` before Elixir 1.20 has the false arm first.
-    {id, truthy_index} =
-      if boolean_case?(condition),
-        do: {new_point(pos(meta), :case, [falsy_pos, truthy_pos]), 1},
-        else: {new_point(pos(meta), :if, [truthy_pos, falsy_pos]), 0}
-
-    falsy_index = 1 - truthy_index
-
-    {do_index, else_index} =
-      if op == :if, do: {truthy_index, falsy_index}, else: {falsy_index, truthy_index}
-
-    {^op, meta, [condition, kw]} = call_expr(node)
-    kw = if kw_get(kw, :else) == nil, do: kw ++ [else: nil], else: kw
-
-    kw =
-      kw
-      |> kw_update(:do, &prepend_arm(&1, id, do_index))
-      |> kw_update(:else, &prepend_arm(&1, id, else_index))
-
-    {op, meta, [condition, kw]}
+  # Before Elixir 1.20, an `if` or `unless` whose bodies are `true` and
+  # `false` and whose condition isn't a boolean expands to the same `case` as
+  # `!!` or `!`, so it isn't a point.
+  defp expr({op, _meta, [condition, kw]} = node)
+       when @boolean_case and op in [:if, :unless] and is_list(kw) do
+    if boolean_literal?(kw_get(kw, :do)) and boolean_literal?(kw_get(kw, :else)) and
+         not returns_boolean?(condition),
+       do: call_expr(node),
+       else: if_expr(node)
   end
+
+  defp expr({op, _meta, [_condition, kw]} = node) when op in [:if, :unless] and is_list(kw),
+    do: if_expr(node)
 
   # Each condition is instrumented before its body, so points in it are
   # recorded in source order.
@@ -504,9 +489,41 @@ defmodule AstOracle do
     {:__block__, [], [bump, node]}
   end
 
+  defp if_expr({op, meta, [condition, kw]} = node) do
+    do_body = kw_get(kw, :do)
+    else_body = kw_get(kw, :else)
+    {truthy, falsy} = if op == :if, do: {do_body, else_body}, else: {else_body, do_body}
+    truthy_pos = body_pos(truthy, meta)
+    falsy_pos = body_pos(falsy, meta)
+
+    # The `case` before Elixir 1.20 has the false arm first.
+    {id, truthy_index} =
+      if boolean_case?(condition),
+        do: {new_point(pos(meta), :case, [falsy_pos, truthy_pos]), 1},
+        else: {new_point(pos(meta), :if, [truthy_pos, falsy_pos]), 0}
+
+    falsy_index = 1 - truthy_index
+
+    {do_index, else_index} =
+      if op == :if, do: {truthy_index, falsy_index}, else: {falsy_index, truthy_index}
+
+    {^op, meta, [condition, kw]} = call_expr(node)
+    kw = if kw_get(kw, :else) == nil, do: kw ++ [else: nil], else: kw
+
+    kw =
+      kw
+      |> kw_update(:do, &prepend_arm(&1, id, do_index))
+      |> kw_update(:else, &prepend_arm(&1, id, else_index))
+
+    {op, meta, [condition, kw]}
+  end
+
   ## Branch points
 
   defp boolean_case?(condition), do: @boolean_case and returns_boolean?(condition)
+
+  defp boolean_literal?({:__block__, _, [literal]}), do: is_boolean(literal)
+  defp boolean_literal?(_ast), do: false
 
   @comparisons [:==, :!=, :===, :!==, :<, :>, :<=, :>=]
   @type_checks [:is_atom, :is_binary, :is_bitstring, :is_boolean, :is_float] ++

@@ -4,6 +4,6 @@
 # the arm's body.
 # TODO: remove once Elixir records positions for keywords and operands (design.md 7.3)
 %{
-  {:branch, 20} => "if arms reported on the if line",
-  {:branch, 26} => "unless arms reported on the unless line"
+  {:branch, 21} => "if arms reported on the if line",
+  {:branch, 27} => "unless arms reported on the unless line"
 }

@@ -112,18 +112,25 @@ defmodule Cover.GoldenTest do
   end
 
   # Parses `# br: [3 0] [1 1]` annotations into `%{line => [[3, 0], [1, 1]]}`.
+  # Before Elixir 1.20, a line annotated `# br <1.20: none` has no points.
   defp branch_annotations(source) do
+    before_1_20? = Version.match?(System.version(), "< 1.20.0")
+
     source
     |> String.split("\n")
     |> Enum.with_index(1)
     |> Enum.flat_map(fn {text, line} ->
       case Regex.run(~r/# br: ((?:\[[0-9 ]+\]\s*)+)/, text) do
         [_, brackets] ->
-          points =
-            for [_, counts] <- Regex.scan(~r/\[([0-9 ]+)\]/, brackets),
-                do: counts |> String.split() |> Enum.map(&String.to_integer/1)
+          if before_1_20? and text =~ "# br <1.20: none" do
+            []
+          else
+            points =
+              for [_, counts] <- Regex.scan(~r/\[([0-9 ]+)\]/, brackets),
+                  do: counts |> String.split() |> Enum.map(&String.to_integer/1)
 
-          [{line, points}]
+            [{line, points}]
+          end
 
         nil ->
           []

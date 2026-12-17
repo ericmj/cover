@@ -1,6 +1,7 @@
 # Golden fixture for branch points (design-m2.md 1). `# br:` annotations list
 # the arm counts of each point that starts on the line, in the order the
 # constructs start (outer first), and must agree with the AST oracle.
+# `# br <1.20: none` says the line has no points before Elixir 1.20.
 defmodule Golden.Branches do
   def cases(x) do
     case x do # br: [1 1 2] # cov: 4
@@ -37,6 +38,9 @@ defmodule Golden.Branches do
   def boolean_or(x), do: x or id(false) # br: [1 0] # cov: 1 1
 
   def not_a_point(x), do: !x # cov: 1
+
+  def literal_if(x), do: if(x, do: true, else: false) # br: [1 1] # br <1.20: none # cov: 2 1 1
+  def literal_unless(x), do: unless(x, do: false, else: true) # br: [1 1] # br <1.20: none # cov: 2 1 1
 
   def conds(x) do
     cond do # br: [1 1 1] # cov: 3
@@ -140,6 +144,10 @@ defmodule Golden.BranchesCalls do
     B.boolean_and(false)
     B.boolean_or(false)
     B.not_a_point(1)
+    B.literal_if(1)
+    B.literal_if(nil)
+    B.literal_unless(1)
+    B.literal_unless(nil)
     B.conds(1)
     B.conds(2)
     B.conds(3)
