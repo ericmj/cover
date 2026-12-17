@@ -79,6 +79,21 @@ defmodule Mix.Tasks.CoverTest do
     assert source_lines(report, 3..3) == ["     0..|      x * 2"]
   end
 
+  test "doesn't instrument the functions defstruct generates" do
+    dir = copy_project()
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.Point.txt"))
+
+    assert source_lines(report, 2..5) == [
+             "        |    defstruct x: 0, y: 0",
+             "        |  ",
+             "        |    def new(x) do",
+             "     0..|      %Sample.Point{x: x}"
+           ]
+  end
+
   defp copy_project do
     dir = Path.join(System.tmp_dir!(), "cover_project_#{System.unique_integer([:positive])}")
     File.cp_r!(Path.expand("fixtures/project", __DIR__), dir)

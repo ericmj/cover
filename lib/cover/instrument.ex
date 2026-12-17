@@ -99,6 +99,14 @@ defmodule Cover.Instrument do
        when kind in [:defmacro, :defmacrop],
        do: definition
 
+  # Elixir generates the whole body of __struct__/0,1, struct literals never
+  # call them at runtime, and the compiler may run them from the module's
+  # in-memory definitions while it's still compiling, so their counts would
+  # depend on compile order.
+  defp definition({{:__struct__, arity}, _kind, _meta, _clauses} = definition, _file, _include?)
+       when arity in [0, 1],
+       do: definition
+
   defp definition({tuple, kind, meta, clauses} = definition, file, include?) do
     file =
       case Keyword.get(meta, :file) do
