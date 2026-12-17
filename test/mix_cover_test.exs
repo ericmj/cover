@@ -171,9 +171,77 @@ defmodule Mix.Tasks.CoverTest do
            ]
   end
 
-  defp copy_project do
-    dir = Path.join(System.tmp_dir!(), "cover_project_#{System.unique_integer([:positive])}")
-    File.cp_r!(Path.expand("fixtures/project", __DIR__), dir)
+  test "writes one report for all apps of an umbrella" do
+    dir = copy_project("umbrella")
+    {output, status} = mix(dir, ["cover"])
+    assert status == 0, output
+    assert output =~ ~r/==> alpha\n.*Result: 1 passed/s
+    assert output =~ ~r/==> beta\n.*Result: 1 passed/s
+
+    assert output =~ """
+           |------------|---------------------|
+           |      0.00% | Alpha.Shape         |
+           |     50.00% | Alpha               |
+           |     50.00% | Alpha.Shape.Integer |
+           |    100.00% | Beta                |
+           |------------|---------------------|
+           """
+
+    assert dir
+           |> Path.join("cover/*.txt")
+           |> Path.wildcard()
+           |> Enum.map(&Path.basename/1)
+           |> Enum.sort() ==
+             [
+               "Elixir.Alpha.Shape.Integer.txt",
+               "Elixir.Alpha.Shape.txt",
+               "Elixir.Alpha.txt",
+               "Elixir.Beta.txt"
+             ]
+
+    assert Path.wildcard(Path.join(dir, "apps/*/cover")) == []
+
+    # Each app's modules are counted by that app's tests only: beta's tests
+    # call Alpha.unused/0 and dispatch through Alpha.Shape.
+    report = File.read!(Path.join(dir, "cover/Elixir.Alpha.txt"))
+    assert report =~ ~r"^File generated from /.*/apps/alpha/lib/alpha.ex by COVER"
+
+    assert source_lines(report, 3..7) == [
+             "     1..|      x * 2",
+             "        |    end",
+             "        |  ",
+             "     0..|    def unused do",
+             "        |      :unused"
+           ]
+
+    report = File.read!(Path.join(dir, "cover/Elixir.Alpha.Shape.txt"))
+
+    assert source_lines(report, 11..12) == [
+             "     0..|  defprotocol Alpha.Shape do",
+             "     0..|    def area(shape)"
+           ]
+
+    # Every module of the apps is instrumented, in the cover build path.
+    assert File.exists?(Path.join(dir, "_build/cover_test/lib/beta/ebin/Elixir.Beta.beam"))
+    refute output =~ "aren't instrumented"
+  end
+
+  test "requires Cover as the tool of every umbrella child" do
+    dir = copy_project("umbrella")
+    mix_exs = Path.join(dir, "apps/beta/mix.exs")
+    File.write!(mix_exs, String.replace(File.read!(mix_exs), "[tool: Cover]", "[]"))
+
+    {output, status} = mix(dir, ["cover"])
+    assert status == 1, output
+
+    assert output =~
+             "mix cover requires test_coverage: [tool: Cover] in the project configuration " <>
+               "of every umbrella child, missing in: beta"
+  end
+
+  defp copy_project(name \\ "project") do
+    dir = Path.join(System.tmp_dir!(), "cover_#{name}_#{System.unique_integer([:positive])}")
+    File.cp_r!(Path.expand("fixtures/#{name}", __DIR__), dir)
     on_exit(fn -> File.rm_rf!(dir) end)
     dir
   end

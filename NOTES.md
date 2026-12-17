@@ -11,7 +11,7 @@ Environment for everything below: Apple M5 Max, 18 cores, 128 GB, macOS (Darwin 
 * `Cover.Transform`: re-translates with `elixir_erl:debug_info(erlang_v1, ...)`, turns markers into `executable_line`, swaps only the function forms into the original forms and adds the probe table attribute.
 * `Cover.Collect` and `Cover.Report`: `code:get_coverage(cover_id_line, Mod)`, per-line counts, the text report in the format of OTP cover's text analysis (what Mix's `--coverage-format text` writes), the Mix summary table, and `cover/cover.etf` with the raw counts.
 * `Mix.Tasks.Cover` (`mix cover`): runs `mix test --cover` in a child OS process (design 3.1).
-* Tests: golden fixtures with the AST oracle (`test/golden_test.exs`, 3 fixtures), the generative differential test (`test/generative_test.exs`), and `mix cover` end to end on a sample project (`test/mix_cover_test.exs`).
+* Tests: golden fixtures with the AST oracle (`test/golden_test.exs`, 3 fixtures), the generative differential test (`test/generative_test.exs`), and `mix cover` end to end on a sample project and an umbrella (`test/mix_cover_test.exs`, `test/fixtures/project`, `test/fixtures/umbrella`).
 * `bench/`: setup of decimal, hex_solver and ecto at the pinned SHAs, the `:cover` comparison and its classifier, and the wall time scripts. Raw results are in `bench/results/`.
 
 Usage in a project:
@@ -153,6 +153,16 @@ Code from another file, through `location: :keep` or `@file` (which `EEx.functio
 
 Text report format: `<output>/<module>.txt` stays one file per module. It starts with the module's own source file, byte for byte the format of OTP cover's text analysis that Mix's `--coverage-format text` writes ("File generated from <source> by COVER"). Each other file the module has lines in follows, sorted by path, after a blank line, as another section with the same header naming that file. Why: tools and agents that open `<module>.txt` and read line N of the source after the 4-line header keep working, a grep for `0..|` also finds uncovered lines in templates and kept macros, and the header line names the file each section is from. A file per source file instead would change the per-module layout Mix users expect, and a kept macro file would mix counts of several modules on one line.
 
+## Umbrella projects
+
+`mix cover` at an umbrella root runs `mix test --cover` in the child VM as for any project. `mix test` recurses into each child app in that VM, and Mix calls the `test_coverage` tool of each child with the child's compile path and the child's `test_coverage` options (`mix/tasks/test.ex`, `do_run/3`), so every child needs `test_coverage: [tool: Cover]`; `mix cover` checks that before starting and names the children without it. The transform's root is the umbrella root and the deps path is the umbrella's, so every child's own `.ex` files are instrumented and deps aren't.
+
+Each child's `Cover.start/2` resets the counters of the modules in its own compile path before its tests and collects them right after, so a module's counts come from its own app's tests: calls from another app's tests aren't counted, which matches what Mix's docs say about `mix test --cover` in umbrellas ("coverage itself is not measured across the projects"). Collection only looks at beams in the child's compile path (with consolidated protocols taken from the child's consolidation path), so a protocol of app A consolidated into app B's consolidation path isn't reported twice.
+
+With `COVER_EXPORT` set (only in umbrellas), the child's callback writes its results to `_build/cover_test/cover_export/<app>.etf` instead of a report. When the child VM exits, `mix cover` merges the exports and writes one report in the umbrella root's `cover/`, with the umbrella's `test_coverage` options, as `mix test.coverage` does with exported coverage. The export directory is emptied before each run, so an app whose tests didn't run (`mix cover apps/a/test`) isn't in the report.
+
+This differs from `mix test --cover` with Mix's own tool in an umbrella: that writes one report per child in `apps/<app>/cover`, each with its own summary and threshold (checked on Elixir 1.20.5 with this repo's umbrella fixture). One report for all children is what `mix test --cover --export-coverage default` followed by `mix test.coverage` gives.
+
 ## What doesn't work, or isn't done
 
 * Literal-only bodies (`else :default`, `-> :ok`, a literal `def` body after a multi-line guard) are counted on the line of their clause, as design 3.2 says. The known-difference lists in `test/fixtures/golden/*.known.exs` pin these lines (`TODO` for design 7.3).
@@ -164,7 +174,7 @@ Text report format: `<output>/<module>.txt` stays one file per module. It starts
 * `mix cover` needs `test_coverage: [tool: Cover]` and `preferred_envs: [cover: :test]`. `mix test --cover` with `tool: Cover` stops with a message pointing to `mix cover`, because the VM isn't in `line_counters` mode.
 * The child inherits `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS` and `COVER_*`, so a test that starts `mix` or `elixir` in a subprocess gets them too. None of the three projects does.
 * Elixir 1.20.5's `mix test` has no `--coverage-format`; Cover always writes text. The summary is colored with Mix's default threshold of 90% but never fails the run (thresholds are M1).
-* Umbrella projects, partitions, HTML and lcov aren't done (out of M0 scope).
+* Partitions, HTML and lcov aren't done.
 
 ## Workarounds and the Elixir changes they wait for
 

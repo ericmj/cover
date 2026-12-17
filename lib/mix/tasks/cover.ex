@@ -24,6 +24,16 @@ defmodule Mix.Tasks.Cover do
   Only `.ex` files under the project root and outside the deps and build
   directories are instrumented. The child exits with the status of
   `mix test`, and so does this task.
+
+  ## Umbrella projects
+
+  At the root of an umbrella, `mix test` runs the tests of each child app
+  with that app's configuration, so every child needs
+  `test_coverage: [tool: Cover]`. Each child's results cover its own modules
+  as its own tests ran them, as with `mix test --cover`. When all tests have
+  run, this task writes one report for all children, with the umbrella's
+  `test_coverage` options (`:output`, `:summary`, `:ignore_modules`), as
+  `mix test.coverage` does.
   """
 
   # TODO: remove the child VM and separate build path once Mix lets a test_coverage tool declare compile-time instrumentation (design.md 7.2)
@@ -31,14 +41,16 @@ defmodule Mix.Tasks.Cover do
   @impl true
   def run(args) do
     config = Mix.Project.config()
-
-    if get_in(config, [:test_coverage, :tool]) != Cover do
-      Mix.raise("mix cover requires test_coverage: [tool: Cover] in your project configuration")
-    end
+    check_tool!(config)
 
     root = File.cwd!()
     build = Path.join(Path.dirname(Mix.Project.build_path()), "cover_test")
     libs = prepare_build(build, config)
+    export = Mix.Project.umbrella?(config) && Path.join(build, "cover_export")
+
+    if export do
+      File.rm_rf!(export)
+    end
 
     env = [
       {"MIX_ENV", "test"},
@@ -55,7 +67,8 @@ defmodule Mix.Tasks.Cover do
          " "
        )},
       {"COVER_ROOT", root},
-      {"COVER_EXCLUDE", Enum.join([Mix.Project.deps_path(), build], ":")}
+      {"COVER_EXCLUDE", Enum.join([Mix.Project.deps_path(), build], ":")},
+      {"COVER_EXPORT", export}
     ]
 
     port =
@@ -63,13 +76,66 @@ defmodule Mix.Tasks.Cover do
         :nouse_stdio,
         :exit_status,
         args: ["test", "--cover" | args],
-        env: Enum.map(env, fn {k, v} -> {String.to_charlist(k), String.to_charlist(v)} end),
+        env: Enum.map(env, fn {k, v} -> {String.to_charlist(k), env_value(v)} end),
         cd: root
       ])
 
-    receive do
-      {^port, {:exit_status, 0}} -> :ok
-      {^port, {:exit_status, status}} -> exit({:shutdown, status})
+    status =
+      receive do
+        {^port, {:exit_status, status}} -> status
+      end
+
+    if export do
+      write_umbrella_report(export, config)
+    end
+
+    if status != 0 do
+      exit({:shutdown, status})
+    end
+  end
+
+  defp env_value(false), do: false
+  defp env_value(value), do: String.to_charlist(value)
+
+  # In an umbrella, `mix test --cover` runs each child's tests with the
+  # child's `test_coverage` configuration.
+  defp check_tool!(config) do
+    case Mix.Project.apps_paths(config) do
+      nil ->
+        if get_in(config, [:test_coverage, :tool]) != Cover do
+          Mix.raise(
+            "mix cover requires test_coverage: [tool: Cover] in your project configuration"
+          )
+        end
+
+      apps_paths ->
+        missing =
+          for {app, path} <- Enum.sort(apps_paths),
+              Mix.Project.in_project(app, path, fn _ ->
+                get_in(Mix.Project.config(), [:test_coverage, :tool]) != Cover
+              end),
+              do: app
+
+        if missing != [] do
+          Mix.raise(
+            "mix cover requires test_coverage: [tool: Cover] in the project configuration " <>
+              "of every umbrella child, missing in: #{Enum.join(missing, ", ")}"
+          )
+        end
+    end
+  end
+
+  # Each child exports its results to `export` when its tests finish (see
+  # Cover.start/2). The report uses the umbrella's `test_coverage` options,
+  # as `mix test.coverage` does.
+  defp write_umbrella_report(export, config) do
+    case Path.wildcard(Path.join(export, "*.etf")) do
+      [] ->
+        :ok
+
+      paths ->
+        Mix.shell().info("\nGenerating cover results ...\n")
+        Cover.Report.write(Cover.Report.merge(paths), config[:test_coverage] || [])
     end
   end
 

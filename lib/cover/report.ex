@@ -4,7 +4,7 @@ defmodule Cover.Report do
   @default_threshold 90
 
   @doc """
-  Writes the reports for `results` (see `Cover.Collect.collect/1`):
+  Writes the reports for `results` (see `Cover.Collect.collect/2`):
 
     * `<output>/<module>.txt` per module, in the format of Mix's
       `--coverage-format text` (OTP cover's text analysis)
@@ -18,15 +18,10 @@ defmodule Cover.Report do
   templates). The percentages cover the lines of the module's own source
   file.
   """
-  def write(%{modules: results, not_instrumented: not_instrumented}, opts) do
+  def write(results, opts) do
+    %{modules: results, not_instrumented: not_instrumented} = reject_ignored(results, opts)
     output = Keyword.get(opts, :output, "cover")
     File.mkdir_p!(output)
-
-    ignore = opts[:ignore_modules] || []
-    results = Map.reject(results, fn {module, _} -> ignored?(module, ignore) end)
-
-    not_instrumented =
-      Enum.reject(not_instrumented, fn {module, _} -> ignored?(module, ignore) end)
 
     File.write!(
       Path.join(output, "cover.etf"),
@@ -45,6 +40,38 @@ defmodule Cover.Report do
 
     Mix.shell().info("Generated text coverage results in #{inspect(output)} directory")
     :ok
+  end
+
+  @doc """
+  Writes `results` to `path` for `merge/1`, without the modules that
+  `opts[:ignore_modules]` names.
+  """
+  def export(results, opts, path) do
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, :erlang.term_to_binary(reject_ignored(results, opts)))
+  end
+
+  @doc """
+  Reads the exports at `paths` and merges them into one result. The exports
+  have no module in common (one per umbrella child).
+  """
+  def merge(paths) do
+    results = Enum.map(paths, &(&1 |> File.read!() |> :erlang.binary_to_term()))
+
+    %{
+      modules: results |> Enum.map(& &1.modules) |> Enum.reduce(%{}, &Map.merge(&2, &1)),
+      not_instrumented: results |> Enum.flat_map(& &1.not_instrumented) |> Enum.sort()
+    }
+  end
+
+  defp reject_ignored(%{modules: modules, not_instrumented: not_instrumented}, opts) do
+    ignore = opts[:ignore_modules] || []
+
+    %{
+      modules: Map.reject(modules, fn {module, _} -> ignored?(module, ignore) end),
+      not_instrumented:
+        Enum.reject(not_instrumented, fn {module, _} -> ignored?(module, ignore) end)
+    }
   end
 
   defp ignored?(module, ignores), do: Enum.any?(ignores, &ignored_any?(module, &1))

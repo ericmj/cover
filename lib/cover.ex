@@ -33,10 +33,22 @@ defmodule Cover do
     # on which files this run recompiled, so only the test run is reported.
     Cover.Collect.reset(compile_path, consolidation_path)
 
-    fn ->
-      Mix.shell().info("\nGenerating cover results ...\n")
-      results = Cover.Collect.collect(compile_path, consolidation_path)
-      Cover.Report.write(results, opts)
+    # In an umbrella, `mix cover` sets COVER_EXPORT and writes one report for
+    # all children once their tests have run.
+    case System.get_env("COVER_EXPORT") do
+      nil ->
+        fn ->
+          Mix.shell().info("\nGenerating cover results ...\n")
+          results = Cover.Collect.collect(compile_path, consolidation_path)
+          Cover.Report.write(results, opts)
+        end
+
+      dir ->
+        fn ->
+          results = Cover.Collect.collect(compile_path, consolidation_path)
+          path = Path.join(dir, "#{Mix.Project.config()[:app]}.etf")
+          Cover.Report.export(results, opts, path)
+        end
     end
   end
 end
