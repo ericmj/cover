@@ -1,0 +1,87 @@
+defmodule Mix.Tasks.CoverTest do
+  # Runs `mix cover` in a copy of test/fixtures/project, through the real
+  # ERL_COMPILER_OPTIONS path in a child VM.
+  use ExUnit.Case, async: false
+
+  @moduletag timeout: 300_000
+
+  setup_all do
+    dir = Path.join(System.tmp_dir!(), "cover_project_#{System.unique_integer([:positive])}")
+    File.cp_r!(Path.expand("fixtures/project", __DIR__), dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    %{dir: dir}
+  end
+
+  test "runs the tests with coverage and writes the text report", %{dir: dir} do
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    assert output =~ "Result: 1 passed, 1 excluded"
+    assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
+
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
+    assert report =~ ~r"^File generated from /.*/lib/sample.ex by COVER"
+
+    # The literal bodies (:positive, :never) are counted on the line of the
+    # `if` and `def` that hold them.
+    assert source_lines(report, 1..13) == [
+             "        |  defmodule Sample do",
+             "        |    def classify(x) do",
+             "     2..|      if x > 0 do",
+             "        |        :positive",
+             "        |      else",
+             "     1..|        negative(x)",
+             "        |      end",
+             "        |    end",
+             "        |  ",
+             "     1..|    defp negative(0), do: :zero",
+             "     0..|    defp negative(_), do: :negative",
+             "        |  ",
+             "     0..|    def unused do"
+           ]
+
+    # A consolidated protocol and an implementation.
+    size = File.read!(Path.join(dir, "cover/Elixir.Sample.Size.txt"))
+
+    assert source_lines(size, 18..19) == [
+             "     2..|  defprotocol Sample.Size do",
+             "     1..|    def size(term)"
+           ]
+
+    impl = File.read!(Path.join(dir, "cover/Elixir.Sample.Size.List.txt"))
+    assert source_lines(impl, 24..24) == ["     1..|      length(list)"]
+
+    # Code that `use GenServer` injects from GenServer's file isn't instrumented.
+    server = File.read!(Path.join(dir, "cover/Elixir.Sample.Server.txt"))
+
+    assert source_lines(server, 29..32) == [
+             "        |    use GenServer",
+             "        |  ",
+             "        |    def init(state) do",
+             "     1..|      {:ok, state}"
+           ]
+
+    # Instrumented beams live in their own build path.
+    assert File.exists?(Path.join(dir, "_build/cover_test/lib/sample/ebin/Elixir.Sample.beam"))
+    refute File.exists?(Path.join(dir, "_build/test/lib/sample"))
+  end
+
+  test "exits with the status of mix test", %{dir: dir} do
+    {output, status} = mix(dir, ["cover", "--only", "fail"])
+    assert status == 2, output
+    assert output =~ "Failed: 1 test"
+  end
+
+  # Lines of a text report by source line number.
+  defp source_lines(report, range) do
+    lines = report |> String.split("\n") |> Enum.drop(4)
+    Enum.map(range, &Enum.at(lines, &1 - 1))
+  end
+
+  defp mix(dir, args) do
+    System.cmd("mix", args,
+      cd: dir,
+      stderr_to_stdout: true,
+      env: [{"COVER_PATH", File.cwd!()}, {"MIX_ENV", nil}, {"MIX_BUILD_PATH", nil}]
+    )
+  end
+end
