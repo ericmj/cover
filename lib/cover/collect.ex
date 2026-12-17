@@ -24,6 +24,20 @@ defmodule Cover.Collect do
   end
 
   @doc """
+  Sets the counters of every loaded, instrumented module whose beam is in
+  `paths` to zero.
+  """
+  def reset(paths) do
+    for {module, beam} <- beams(paths),
+        :erlang.module_loaded(module),
+        match?({:ok, _}, table(module, beam)) do
+      :code.reset_coverage(module)
+    end
+
+    :ok
+  end
+
+  @doc """
   Reads the counters of a loaded, instrumented module, in the same shape as
   the values of `collect/1`.
   """

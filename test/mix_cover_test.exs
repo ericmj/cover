@@ -6,10 +6,7 @@ defmodule Mix.Tasks.CoverTest do
   @moduletag timeout: 300_000
 
   setup_all do
-    dir = Path.join(System.tmp_dir!(), "cover_project_#{System.unique_integer([:positive])}")
-    File.cp_r!(Path.expand("fixtures/project", __DIR__), dir)
-    on_exit(fn -> File.rm_rf!(dir) end)
-    %{dir: dir}
+    %{dir: copy_project()}
   end
 
   test "runs the tests with coverage and writes the text report", %{dir: dir} do
@@ -69,6 +66,24 @@ defmodule Mix.Tasks.CoverTest do
     {output, status} = mix(dir, ["cover", "--only", "fail"])
     assert status == 2, output
     assert output =~ "Failed: 1 test"
+  end
+
+  test "doesn't count calls made while compiling" do
+    dir = copy_project()
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+
+    # Sample.Constants calls Sample.Helper.double/1 only to compute a module
+    # attribute, while compiling.
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.Helper.txt"))
+    assert source_lines(report, 3..3) == ["     0..|      x * 2"]
+  end
+
+  defp copy_project do
+    dir = Path.join(System.tmp_dir!(), "cover_project_#{System.unique_integer([:positive])}")
+    File.cp_r!(Path.expand("fixtures/project", __DIR__), dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    dir
   end
 
   # Lines of a text report by source line number.
