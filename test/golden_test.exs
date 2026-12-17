@@ -46,7 +46,9 @@ defmodule Cover.GoldenTest do
         for line <- lines, line < driver_start, reduce: [] do
           acc ->
             want =
-              Map.get_lazy(line_expected, line, fn -> with [n | _] <- expected[line], do: n end)
+              Map.get_lazy(line_expected, line, fn ->
+                if counts = expected[line], do: Enum.max(counts)
+              end)
 
             got = actual[line]
 

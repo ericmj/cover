@@ -5,8 +5,45 @@
 # statement, branch body, `->` clause body, right operand of ||/&&/and/or and
 # pipeline stage (after its input is evaluated), and returns the quoted code
 # plus the list of regions as {line, column}. Guards and patterns are untouched.
+#
+# Added in this project: an argument of a call that starts on a later line
+# than the call is a region too. A call there counts when its first argument
+# starts if that is on the call's line, and after its first argument is
+# evaluated otherwise (like a pipeline stage); a branching construct (if,
+# case, ||, fn, ...) counts before it runs. A ||/&&/and/or operator written on a later
+# line than its left operand starts counts on its own line once the left
+# operand is evaluated.
 defmodule AstOracle do
   @table :oracle_hits
+
+  @branching [:if, :unless, :case, :cond, :try, :receive, :with, :for, :fn, :||, :&&, :and, :or]
+  # Nodes whose arguments are patterns, guards or names, not evaluated code
+  # on the node's line.
+  @no_line_args [:__aliases__, :__block__, :when, :->, :., :&, :^, :"::", :|>] ++
+                  [:defmodule, :def, :defp, :defmacro, :defmacrop]
+  @not_calls [
+    :__aliases__,
+    :__block__,
+    :<-,
+    :when,
+    :->,
+    :=,
+    :|>,
+    :.,
+    :&,
+    :^,
+    :{},
+    :%{},
+    :%,
+    :<<>>,
+    :"::",
+    :|,
+    :defmodule,
+    :def,
+    :defp,
+    :defmacro,
+    :defmacrop
+  ]
 
   def instrument(source, file) do
     Process.put(:regions, [])
@@ -90,31 +127,35 @@ defmodule AstOracle do
     {:defmodule, meta, [name, [{k, stmts}]]}
   end
 
-  defp expr({:|>, _meta, [left, right]}) do
-    var = Macro.unique_var(:stage, __MODULE__)
-    piped = Macro.pipe(var, expr(right), 0)
+  defp expr({:|>, _meta, [left, right]}), do: pipe(expr(left), right)
 
-    quote do
-      unquote(var) = unquote(expr(left))
-      unquote(hit_at(start(right), piped))
+  defp expr({op, meta, [left, right]} = node) when op in [:||, :&&, :and, :or] do
+    {start_line, _} = start(node)
+
+    if meta[:line] == start_line do
+      {op, meta, [expr(left), hit(right)]}
+    else
+      # The operator is on a later line than its left operand: it runs, on its
+      # own line, once the left operand is evaluated.
+      var = Macro.unique_var(:left, __MODULE__)
+      {:__block__, _, [bump, _]} = hit_at({meta[:line], meta[:column]}, nil)
+      left = {:__block__, [], [{:=, [], [var, expr(left)]}, bump, var]}
+      {op, meta, [left, hit(right)]}
     end
-  end
-
-  defp expr({op, meta, [left, right]}) when op in [:||, :&&, :and, :or] do
-    {op, meta, [expr(left), hit(right)]}
   end
 
   defp expr({:fn, meta, clauses}), do: {:fn, meta, Enum.map(clauses, &clause/1)}
 
   defp expr({name, meta, args}) when is_list(args) do
     {init, last} = Enum.split(args, -1)
+    line = if is_atom(name) and name in @no_line_args, do: nil, else: meta[:line]
 
     case last do
       [kw] ->
         if do_block?(kw) do
-          {expr_head(name), meta, Enum.map(init, &expr/1) ++ [keyword_body(kw)]}
+          {expr_head(name), meta, Enum.map(init, &arg(&1, line)) ++ [keyword_body(kw)]}
         else
-          {expr_head(name), meta, Enum.map(args, &expr/1)}
+          {expr_head(name), meta, Enum.map(args, &arg(&1, line))}
         end
 
       [] ->
@@ -125,6 +166,62 @@ defmodule AstOracle do
   defp expr({left, right}), do: {expr(left), expr(right)}
   defp expr(list) when is_list(list), do: Enum.map(list, &expr/1)
   defp expr(other), do: other
+
+  defp pipe(left, right) do
+    var = Macro.unique_var(:stage, __MODULE__)
+    piped = Macro.pipe(var, expr(right), 0)
+
+    quote do
+      unquote(var) = unquote(left)
+      unquote(hit_at(start(right), piped))
+    end
+  end
+
+  # An argument that starts on a later line than its call. A pipeline's input
+  # is in the argument's position.
+  defp arg(node, nil), do: expr(node)
+  defp arg(list, parent) when is_list(list), do: Enum.map(list, &arg(&1, parent))
+  defp arg({left, right}, parent), do: {arg(left, parent), arg(right, parent)}
+
+  defp arg({:|>, _meta, [left, right]}, parent), do: pipe(arg(left, parent), right)
+
+  # Lists and 2-tuples are wrapped by the literal encoder.
+  defp arg({:__block__, meta, [literal]}, parent)
+       when is_list(literal) or tuple_size(literal) == 2,
+       do: {:__block__, meta, [arg(literal, parent)]}
+
+  defp arg({:{}, meta, args}, parent) when is_list(args),
+    do: {:{}, meta, Enum.map(args, &arg(&1, parent))}
+
+  defp arg({name, meta, args} = node, parent) when is_list(meta) and is_list(args) do
+    case meta[:line] do
+      line when line in [nil, parent] -> expr(node)
+      _ when is_atom(name) and name in @branching -> hit(node)
+      _ when is_atom(name) and name in @not_calls -> expr(node)
+      _ -> call_region(node)
+    end
+  end
+
+  defp arg(node, _parent), do: expr(node)
+
+  # A counter after the call's first argument is evaluated.
+  defp call_region({name, meta, []} = node), do: hit_at(start(node), {expr_head(name), meta, []})
+
+  # The call's line is entered when its first argument starts, if that is on
+  # the same line, and otherwise once the first argument is evaluated.
+  defp call_region({name, meta, [first | rest]} = node) do
+    {first_line, _} = start(first)
+    rest = Enum.map(rest, &arg(&1, meta[:line]))
+
+    if first_line == meta[:line] do
+      hit_at(start(node), {expr_head(name), meta, [arg(first, meta[:line]) | rest]})
+    else
+      var = Macro.unique_var(:arg, __MODULE__)
+      {:__block__, _, [bump, _]} = hit_at(start(node), nil)
+      first = {:__block__, [], [{:=, [], [var, arg(first, meta[:line])]}, bump, var]}
+      {expr_head(name), meta, [first | rest]}
+    end
+  end
 
   defp expr_head(name) when is_atom(name), do: name
   defp expr_head(name), do: expr(name)

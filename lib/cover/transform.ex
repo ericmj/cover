@@ -23,8 +23,11 @@ defmodule Cover.Transform do
   def attribute, do: @attribute
 
   def transform(forms, %{module: module, file: file, definitions: definitions} = map, specs) do
-    {definitions, probes} =
-      Cover.Instrument.definitions(definitions, file, &:cover_transform.included/1)
+    # Elixir drops unreachable private functions from the forms, so they get
+    # no probes and their lines are not executable.
+    unreachable = Map.get(map, :unreachable, [])
+    include? = fn tuple, file -> tuple not in unreachable and :cover_transform.included(file) end
+    {definitions, probes} = Cover.Instrument.definitions(definitions, file, include?)
 
     functions = instrumented_functions(module, %{map | definitions: definitions}, specs, probes)
 
@@ -58,9 +61,11 @@ defmodule Cover.Transform do
           {[], found}
       end)
 
-    if MapSet.size(found) != length(probes) do
-      raise "Cover: #{inspect(module)} has #{length(probes)} probes but " <>
-              "#{MapSet.size(found)} were found after translation"
+    missing = for {id, file, line} <- probes, id not in found, do: "#{file}:#{line}"
+
+    if missing != [] do
+      raise "Cover: probes of #{inspect(module)} were lost in translation at " <>
+              Enum.join(missing, ", ")
     end
 
     Map.new(functions)

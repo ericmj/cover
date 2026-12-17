@@ -12,37 +12,85 @@ defmodule Cover.Instrument do
   #   * every call on a line no earlier probe of the same straight-line path
   #     covers, after its first argument is evaluated, so a pipeline stage
   #     only counts once its input exists
+  #   * a branching construct that starts on such a line (in an argument,
+  #     for example), before it runs, and a `case` whose own line is such a
+  #     line (the operator of a multi-line `&&`/`||`), after its subject
   #   * `cond` conditions, `with` clauses, `for` generators and filters
   #
   # A probe is skipped when an earlier probe on the same path already counts
   # its {file, line}, so a line's count is the number of times execution
-  # entered it. Literal bodies carry no metadata, so their probe goes on the
-  # enclosing clause's line.
+  # entered it. When a probe that runs on every path goes on a line that a
+  # probe in an earlier branch may have counted (a pipeline stage inside an
+  # `&&` operand, on the line of the next `&&`), the earlier probe is removed,
+  # so the line isn't counted twice in one evaluation. Literal bodies carry no
+  # metadata, so their probe goes on the enclosing clause's line.
   # TODO: put literal branches on their own line once Elixir records positions for keywords and operands (design.md 7.3)
 
   @marker :cover_probe
 
   @doc """
   Instruments `definitions` (the `definitions` of an `elixir_v1` debug info
-  map). `file` is the module's source file and `include?` decides whether a
-  definition whose code comes from another file (`location: :keep`) is
-  instrumented.
+  map). `file` is the module's source file. `include?.(name_arity, file)`
+  decides whether a definition is instrumented, where `file` is the file its
+  code comes from (another file under `location: :keep`).
 
   Returns the new definitions and the probes as `[{id, file, line}]` in id
   order.
   """
   def definitions(definitions, file, include?) do
     Process.put({__MODULE__, :probes}, {0, []})
+    Process.put({__MODULE__, :removed}, MapSet.new())
 
     try do
       definitions = Enum.map(definitions, &definition(&1, file, include?))
       {_count, probes} = Process.get({__MODULE__, :probes})
-      {definitions, Enum.reverse(probes)}
+      remove_probes(definitions, Enum.reverse(probes), Process.get({__MODULE__, :removed}))
     after
       Process.delete({__MODULE__, :probes})
+      Process.delete({__MODULE__, :removed})
       Process.delete({__MODULE__, :file})
     end
   end
+
+  # Drops the probes in `removed` and numbers the others from 1 again.
+  defp remove_probes(definitions, probes, removed) do
+    if MapSet.size(removed) == 0 do
+      {definitions, probes}
+    else
+      kept = Enum.reject(probes, fn {id, _, _} -> id in removed end)
+      ids = kept |> Enum.with_index(1) |> Map.new(fn {{id, _, _}, new} -> {id, new} end)
+
+      definitions =
+        Enum.map(definitions, fn {tuple, kind, meta, clauses} ->
+          clauses =
+            Enum.map(clauses, fn {clause_meta, args, guards, body} ->
+              {clause_meta, args, guards, Macro.postwalk(body, &renumber(&1, ids))}
+            end)
+
+          {tuple, kind, meta, clauses}
+        end)
+
+      probes = for {id, file, line} <- kept, do: {Map.fetch!(ids, id), file, line}
+      {definitions, probes}
+    end
+  end
+
+  defp renumber({{:., _, [@marker, :hit]} = dot, meta, [id | rest]}, ids) do
+    case {ids, rest} do
+      {%{^id => new}, _} -> {dot, meta, [new | rest]}
+      {_, []} -> :__cover_removed__
+      {_, [ast]} -> ast
+    end
+  end
+
+  defp renumber({:__block__, meta, statements}, _ids) when is_list(statements) do
+    case Enum.reject(statements, &(&1 == :__cover_removed__)) do
+      [single] -> single
+      statements -> {:__block__, meta, statements}
+    end
+  end
+
+  defp renumber(ast, _ids), do: ast
 
   def marker, do: @marker
 
@@ -58,7 +106,7 @@ defmodule Cover.Instrument do
         nil -> file
       end
 
-    if include?.(file) do
+    if include?.(tuple, file) do
       Process.put({__MODULE__, :file}, file)
       {tuple, kind, meta, Enum.map(clauses, &def_clause/1)}
     else
@@ -74,7 +122,7 @@ defmodule Cover.Instrument do
   defp def_clause(clause), do: instrument_def_clause(clause)
 
   defp instrument_def_clause({meta, args, guards, body}) do
-    {body, _seen} = body(body, line(meta), MapSet.new())
+    {body, _seen} = body(body, line(meta), %{})
     {meta, args, guards, body}
   end
 
@@ -108,35 +156,36 @@ defmodule Cover.Instrument do
     end
   end
 
+  # Clauses are branches: see branch/1 and merge/2.
   defp clauses(clauses, seen) when is_list(clauses) do
-    Enum.map(clauses, fn {:->, meta, [head, body]} ->
-      {body, _seen} = body(body, line(meta), seen)
-      {:->, meta, [head, body]}
-    end)
+    {clauses, branches} =
+      Enum.map_reduce(clauses, [], fn {:->, meta, [head, body]}, branches ->
+        {body, body_seen} = body(body, line(meta), branch(seen))
+        {{:->, meta, [head, body]}, [body_seen | branches]}
+      end)
+
+    {clauses, merge(seen, branches)}
   end
 
   # An expression that starts a step of a chain (a `with` clause, a `for`
-  # generator or filter, a `cond` condition) gets a probe before it runs.
-  defp step(ast, fallback, seen) do
-    case start_line(ast) || fallback do
-      nil ->
-        expr(ast, seen)
+  # generator or filter, a `cond` condition) gets a probe for `line` before
+  # it runs.
+  defp step(ast, line, seen) do
+    {probe, seen} = probe(line, seen)
+    {ast, seen} = expr(ast, seen)
 
-      line ->
-        {probe, seen} = probe(line, seen)
-        {ast, seen} = expr(ast, seen)
-
-        case probe do
-          nil -> {ast, seen}
-          probe -> {{:__block__, [], [probe, ast]}, seen}
-        end
+    case probe do
+      nil -> {ast, seen}
+      probe -> {{:__block__, [], [probe, ast]}, seen}
     end
   end
 
   ## Expressions
   #
-  # expr/2 returns the instrumented expression and the set of lines that
-  # probes on every path through it have counted.
+  # `seen` maps each {file, line} with a probe so far to `{:seen, ids}` when
+  # one of the probes `ids` ran on every path, and to `{:maybe, ids}` when
+  # they ran on some paths only (in a branch). expr/2 returns the
+  # instrumented expression and `seen` after it.
 
   defp expr({:__block__, meta, statements} = block, seen) when is_list(statements) do
     body(block, line(meta), seen)
@@ -147,112 +196,19 @@ defmodule Cover.Instrument do
     {{:=, meta, [left, right]}, seen}
   end
 
-  defp expr({:case, meta, [subject, opts]}, seen) do
-    {subject, seen} = expr(subject, seen)
-    opts = Keyword.update!(opts, :do, &clauses(&1, seen))
-    {{:case, meta, [subject, opts]}, seen}
-  end
+  # A branching construct that starts on a line no probe counted yet (as an
+  # argument, for example) gets a probe before it runs, so its line counts
+  # the times it was evaluated and not the times one of its clauses ran.
+  defp expr({form, _meta, _args} = ast, seen)
+       when form in [:case, :cond, :receive, :try, :with, :for, :fn] do
+    case probe(start_line(ast), seen) do
+      {nil, seen} ->
+        branching(ast, seen)
 
-  defp expr({:cond, meta, [[do: clauses]]}, seen) do
-    {clauses, _seen} =
-      Enum.map_reduce(clauses, seen, fn {:->, clause_meta, [[condition], body]}, seen ->
-        {condition, seen} =
-          if literal?(condition),
-            do: {condition, seen},
-            else: step(condition, line(clause_meta), seen)
-
-        {body, _} = body(body, line(clause_meta), seen)
-        {{:->, clause_meta, [[condition], body]}, seen}
-      end)
-
-    {{:cond, meta, [[do: clauses]]}, seen}
-  end
-
-  defp expr({:receive, meta, [opts]}, seen) do
-    opts =
-      Enum.map(opts, fn
-        {:do, clauses} when is_list(clauses) ->
-          {:do, clauses(clauses, seen)}
-
-        {:after, [{:->, after_meta, [[timeout], body]}]} ->
-          {timeout, timeout_seen} = expr(timeout, seen)
-          {body, _} = body(body, line(after_meta), timeout_seen)
-          {:after, [{:->, after_meta, [[timeout], body]}]}
-
-        other ->
-          other
-      end)
-
-    {{:receive, meta, [opts]}, seen}
-  end
-
-  defp expr({:try, meta, [opts]}, seen) do
-    opts =
-      Enum.map(opts, fn
-        {key, clauses} when key in [:rescue, :catch, :else] -> {key, clauses(clauses, seen)}
-        {key, body} when key in [:do, :after] -> {key, elem(body(body, line(meta), seen), 0)}
-      end)
-
-    {{:try, meta, [opts]}, seen}
-  end
-
-  defp expr({:with, meta, args}, seen) do
-    {steps, [opts]} = Enum.split(args, -1)
-
-    {steps, steps_seen} =
-      Enum.map_reduce(steps, seen, fn
-        {:<-, step_meta, [left, right]}, seen ->
-          line = min_line(line(step_meta), start_line(left))
-          {right, seen} = step(right, line, seen)
-          {{:<-, step_meta, [left, right]}, seen}
-
-        other, seen ->
-          step(other, nil, seen)
-      end)
-
-    opts =
-      Enum.map(opts, fn
-        {:do, body} -> {:do, elem(body(body, line(meta), steps_seen), 0)}
-        {:else, clauses} -> {:else, clauses(clauses, seen)}
-      end)
-
-    {{:with, meta, steps ++ [opts]}, seen}
-  end
-
-  defp expr({:for, meta, args}, seen) do
-    {steps, [opts]} = Enum.split(args, -1)
-
-    {steps, steps_seen} =
-      Enum.map_reduce(steps, seen, fn
-        {:<-, step_meta, [left, right]}, seen ->
-          line = min_line(line(step_meta), start_line(left))
-          {right, seen} = step(right, line, seen)
-          {{:<-, step_meta, [left, right]}, seen}
-
-        {:<<>>, bin_meta, [{:<-, step_meta, [left, right]}]}, seen ->
-          line = min_line(line(step_meta), start_line(left))
-          {right, seen} = step(right, line, seen)
-          {{:<<>>, bin_meta, [{:<-, step_meta, [left, right]}]}, seen}
-
-        filter, seen ->
-          step(filter, nil, seen)
-      end)
-
-    reduce? = Keyword.has_key?(opts, :reduce)
-
-    opts =
-      Enum.map(opts, fn
-        {:do, clauses} when reduce? -> {:do, clauses(clauses, steps_seen)}
-        {:do, body} -> {:do, elem(body(body, line(meta), steps_seen), 0)}
-        {key, value} when key in [:into, :reduce] -> {key, elem(expr(value, seen), 0)}
-        other -> other
-      end)
-
-    {{:for, meta, steps ++ [opts]}, seen}
-  end
-
-  defp expr({:fn, meta, clauses}, seen) do
-    {{:fn, meta, clauses(clauses, seen)}, seen}
+      {probe, seen} ->
+        {ast, seen} = branching(ast, seen)
+        {{:__block__, [], [probe, ast]}, seen}
+    end
   end
 
   # Captures, pins and environment variables evaluate no user code.
@@ -344,6 +300,156 @@ defmodule Cover.Instrument do
 
   defp expr(other, seen), do: {other, seen}
 
+  ## Branching constructs
+
+  # A case whose own line comes after the line its subject starts on (the
+  # operator line of a multi-line `&&`/`||`, a `|> case`) counts that line
+  # once the subject is evaluated, which is when the operator runs. Probes in
+  # the clauses on that line are then skipped, so nested `&&`/`||` on one
+  # line count it once per evaluation.
+  defp branching({:case, meta, [subject, opts]}, seen) do
+    {subject, seen} = expr(subject, seen)
+
+    {subject, seen} =
+      case probe(line(meta), seen) do
+        {nil, seen} -> {subject, seen}
+        {{_, probe_meta, [id]}, seen} -> {after_probe(id, probe_meta, subject), seen}
+      end
+
+    {clauses, seen} = clauses(Keyword.fetch!(opts, :do), seen)
+    {{:case, meta, [subject, Keyword.put(opts, :do, clauses)]}, seen}
+  end
+
+  # Conditions run one after the other until one is truthy, so each
+  # condition counts as a branch of the ones before it.
+  defp branching({:cond, meta, [[do: clauses]]}, seen) do
+    {clauses, {_chain, branches}} =
+      Enum.map_reduce(clauses, {branch(seen), []}, fn
+        {:->, clause_meta, [[condition], body]}, {chain, branches} ->
+          {condition, chain} =
+            if literal?(condition),
+              do: {condition, chain},
+              else: step(condition, start_line(condition) || line(clause_meta), chain)
+
+          {body, body_seen} = body(body, line(clause_meta), branch(chain))
+          {{:->, clause_meta, [[condition], body]}, {chain, [chain, body_seen | branches]}}
+      end)
+
+    {{:cond, meta, [[do: clauses]]}, merge(seen, branches)}
+  end
+
+  defp branching({:receive, meta, [opts]}, seen) do
+    {opts, branches} =
+      Enum.map_reduce(opts, [], fn
+        {:do, clauses}, branches when is_list(clauses) ->
+          {clauses, clauses_seen} = clauses(clauses, seen)
+          {{:do, clauses}, [clauses_seen | branches]}
+
+        {:after, [{:->, after_meta, [[timeout], body]}]}, branches ->
+          {timeout, timeout_seen} = expr(timeout, seen)
+          {body, body_seen} = body(body, line(after_meta), branch(timeout_seen))
+          {{:after, [{:->, after_meta, [[timeout], body]}]}, [body_seen | branches]}
+
+        other, branches ->
+          {other, branches}
+      end)
+
+    {{:receive, meta, [opts]}, merge(seen, branches)}
+  end
+
+  # Each part of a try may stop part way through, so each is a branch.
+  defp branching({:try, meta, [opts]}, seen) do
+    {opts, branches} =
+      Enum.map_reduce(opts, [], fn
+        {key, clauses}, branches when key in [:rescue, :catch, :else] ->
+          {clauses, clauses_seen} = clauses(clauses, seen)
+          {{key, clauses}, [clauses_seen | branches]}
+
+        {key, body}, branches when key in [:do, :after] ->
+          {body, body_seen} = body(body, line(meta), branch(seen))
+          {{key, body}, [body_seen | branches]}
+      end)
+
+    {{:try, meta, [opts]}, merge(seen, branches)}
+  end
+
+  defp branching({:with, meta, args}, seen) do
+    {steps, [opts]} = Enum.split(args, -1)
+
+    {steps, steps_seen} =
+      Enum.map_reduce(steps, seen, fn
+        {:<-, step_meta, [left, right]}, seen ->
+          line = min_line(line(step_meta), start_line(left))
+          {right, seen} = step(right, line, seen)
+          {{:<-, step_meta, [left, right]}, seen}
+
+        other, seen ->
+          step(other, start_line(other), seen)
+      end)
+
+    {opts, branches} =
+      Enum.map_reduce(opts, [steps_seen], fn
+        {:do, body}, branches ->
+          {body, body_seen} = body(body, line(meta), branch(steps_seen))
+          {{:do, body}, [body_seen | branches]}
+
+        {:else, clauses}, branches ->
+          {clauses, clauses_seen} = clauses(clauses, seen)
+          {{:else, clauses}, [clauses_seen | branches]}
+      end)
+
+    {{:with, meta, steps ++ [opts]}, merge(seen, branches)}
+  end
+
+  defp branching({:for, meta, args}, seen) do
+    {steps, [opts]} = Enum.split(args, -1)
+
+    {steps, steps_seen} =
+      Enum.map_reduce(steps, branch(seen), fn
+        {:<-, step_meta, [left, right]}, seen ->
+          line = min_line(line(step_meta), start_line(left))
+          {right, seen} = step(right, line, seen)
+          {{:<-, step_meta, [left, right]}, seen}
+
+        {:<<>>, bin_meta, [{:<-, step_meta, [left, right]}]}, seen ->
+          line = min_line(line(step_meta), start_line(left))
+          {right, seen} = step(right, line, seen)
+          {{:<<>>, bin_meta, [{:<-, step_meta, [left, right]}]}, seen}
+
+        filter, seen ->
+          step(filter, start_line(filter), seen)
+      end)
+
+    reduce? = Keyword.has_key?(opts, :reduce)
+
+    {opts, branches} =
+      Enum.map_reduce(opts, [steps_seen], fn
+        {:do, clauses}, branches when reduce? ->
+          {clauses, clauses_seen} = clauses(clauses, steps_seen)
+          {{:do, clauses}, [clauses_seen | branches]}
+
+        {:do, body}, branches ->
+          {body, body_seen} = body(body, line(meta), branch(steps_seen))
+          {{:do, body}, [body_seen | branches]}
+
+        {key, value}, branches when key in [:into, :reduce] ->
+          {{key, elem(expr(value, seen), 0)}, branches}
+
+        other, branches ->
+          {other, branches}
+      end)
+
+    {{:for, meta, steps ++ [opts]}, merge(seen, branches)}
+  end
+
+  # A function body runs when the function is called, which may be any
+  # number of times or later, so its probes never replace or are replaced by
+  # probes outside it.
+  defp branching({:fn, meta, clauses}, seen) do
+    {clauses, _} = clauses(clauses, seen)
+    {{:fn, meta, clauses}, seen}
+  end
+
   defp pairs(pairs, seen) when is_list(pairs) do
     Enum.map_reduce(pairs, seen, fn {key, value}, seen ->
       {value, seen} = expr(value, seen)
@@ -366,26 +472,60 @@ defmodule Cover.Instrument do
             {{:__block__, [], [probe, call]}, seen}
 
           [first | rest] ->
-            after_first = {{:., [], [@marker, :hit]}, probe_meta, [id, first]}
-            {put_elem(call, 2, [after_first | rest]), seen}
+            {put_elem(call, 2, [after_probe(id, probe_meta, first) | rest]), seen}
         end
     end
   end
 
   ## Probes
 
+  # A probe that fires after `ast` is evaluated, returning its value.
+  defp after_probe(id, meta, ast), do: {{:., [], [@marker, :hit]}, meta, [id, ast]}
+
   defp probe(nil, seen), do: {nil, seen}
 
   defp probe(line, seen) do
-    file = Process.get({__MODULE__, :file})
+    key = {Process.get({__MODULE__, :file}), line}
 
-    if MapSet.member?(seen, {file, line}) do
-      {nil, seen}
-    else
-      {count, probes} = Process.get({__MODULE__, :probes})
-      id = count + 1
-      Process.put({__MODULE__, :probes}, {id, [{id, file, line} | probes]})
-      {{{:., [], [@marker, :hit]}, [line: line], [id]}, MapSet.put(seen, {file, line})}
+    case seen do
+      %{^key => {:seen, _}} ->
+        {nil, seen}
+
+      %{^key => {:maybe, ids}} ->
+        Process.put(
+          {__MODULE__, :removed},
+          MapSet.union(Process.get({__MODULE__, :removed}), MapSet.new(ids))
+        )
+
+        new_probe(key, seen)
+
+      %{} ->
+        new_probe(key, seen)
+    end
+  end
+
+  defp new_probe({file, line} = key, seen) do
+    {count, probes} = Process.get({__MODULE__, :probes})
+    id = count + 1
+    Process.put({__MODULE__, :probes}, {id, [{id, file, line} | probes]})
+    {{{:., [], [@marker, :hit]}, [line: line], [id]}, Map.put(seen, key, {:seen, [id]})}
+  end
+
+  # The `seen` a branch starts with. Probes in a branch don't replace probes
+  # that an earlier branch may have run: the branch may not run, and then the
+  # line would count 0 although it ran.
+  defp branch(seen), do: for({_, {:seen, _}} = entry <- seen, into: %{}, do: entry)
+
+  # `seen` after branching: lines with probes in the branches that `seen`
+  # didn't count on every path are counted on some paths.
+  defp merge(seen, branches) do
+    for branch <- branches, {key, {_, ids}} <- branch, reduce: seen do
+      acc ->
+        case acc do
+          %{^key => {:seen, _}} -> acc
+          %{^key => {:maybe, old}} -> Map.put(acc, key, {:maybe, Enum.uniq(old ++ ids)})
+          %{} -> Map.put(acc, key, {:maybe, ids})
+        end
     end
   end
 

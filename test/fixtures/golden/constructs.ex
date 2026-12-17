@@ -16,7 +16,7 @@ defmodule Golden.Constructs do
 
   def comprehension(list) do
     for x <- list, # cov: 1
-        x > 1 do # line: 3
+        x > 1 do # cov: 3
       x * 2 # cov: 2
     end
   end
@@ -81,8 +81,8 @@ defmodule Golden.Constructs do
   def args(x) do
     Map.put( # cov: 1
       %{},
-      fetch(x), # line: 1
-      two() # line: 1
+      fetch(x), # cov: 1
+      two() # cov: 1
     )
   end
 
