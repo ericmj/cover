@@ -88,6 +88,33 @@ defmodule Cover.MixCase do
   end
 
   @doc """
+  The branch points of `Sample` in lib/sample.ex after its test without the
+  failing one, where `classify/1` ran `count` times with 1 and with 0.
+  """
+  def sample_points(count) do
+    [
+      %{
+        line: 3,
+        column: nil,
+        construct: :if,
+        arms: [
+          %{label: "truthy", line: 3, column: nil, count: count},
+          %{label: "falsy", line: 3, column: nil, count: count}
+        ]
+      },
+      %{
+        line: 10,
+        column: 8,
+        construct: :def,
+        arms: [
+          %{label: "negative(0)", line: 10, column: 8, count: count},
+          %{label: "negative(_)", line: 11, column: 8, count: 0}
+        ]
+      }
+    ]
+  end
+
+  @doc """
   Runs `mix` with `args` in `dir`. Returns `{output, exit_status}`.
   """
   def mix(dir, args, opts \\ []) do

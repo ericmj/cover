@@ -197,6 +197,16 @@ defmodule Mix.Tasks.CoverTest.Project do
     assert page =~ "<h2>lib/sample.ex</h2>"
   end
 
+  test "collects branch counts", %{dir: dir} = context do
+    assert context.status == 0, context.output
+
+    %{modules: modules} =
+      dir |> Path.join("cover/cover.etf") |> File.read!() |> :erlang.binary_to_term()
+
+    %{source: source, branches: branches} = modules[Sample]
+    assert branches == %{source => sample_points(1)}
+  end
+
   test "doesn't count calls made while compiling", %{dir: dir} = context do
     assert context.status == 0, context.output
 
@@ -357,10 +367,15 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
   # counts: false.
   test "reports covered or not covered with counts: false" do
     dir = copy_project()
-    set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0], counts: false]")
-
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
+
+    # Every branch probe has its own counter in line mode, so switching the
+    # option recompiles the project.
+    set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0], counts: false]")
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    assert output =~ ~r/Compiling \d+ files \(\.ex\)/
     assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
 
     # The `if` line runs twice.
@@ -385,6 +400,12 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
     assert Enum.at(own_lines, 5) == "     1..|    def own, do: kept(1)"
     assert Enum.at(kept_lines, 4) == "     1..|          x + 1"
     assert Enum.at(kept_lines, 7) == "     0..|        def kept_unused do"
+
+    %{modules: modules} =
+      dir |> Path.join("cover/cover.etf") |> File.read!() |> :erlang.binary_to_term()
+
+    %{source: source, branches: branches} = modules[Sample]
+    assert branches == %{source => sample_points(1)}
   end
 end
 

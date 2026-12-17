@@ -43,7 +43,18 @@ defmodule Mix.Tasks.Cover do
   reports covered lines by line number only, so when a module has code
   from several files (`location: :keep`, EEx templates) and a line number
   ran in one of them, that line is covered in each of those files that has
-  a probe on it.
+  a probe on it. Branch arms are counted by counters of the module's own in
+  this mode and also reported as 1 or 0. Switching the option recompiles
+  the project's own apps, not its deps.
+
+  ## Branch counters
+
+  The VM counts a probe natively when it's the only probe of its module on
+  its line number. Other branch probes count with counters of the module's
+  own (`:counters`), unless the VM gives each probe on a line a counter of
+  its own (https://github.com/erlang/otp/pull/12444), which this task checks
+  before starting the tests. When the result of that check changes, the
+  project's own apps are recompiled.
 
   ## Partitions
 
@@ -83,8 +94,9 @@ defmodule Mix.Tasks.Cover do
     # `counts: false` stores one byte per probe instead of a shared counter,
     # which CPU-bound code run by many processes at once contends on.
     mode = if Keyword.get(opts, :counts, true), do: "line_counters", else: "line"
+    same_line = if same_line_counters?(), do: "1", else: "0"
     build = Path.join(Mix.Project.build_path(), "cover")
-    libs = prepare_build(build, config)
+    libs = prepare_build(build, config, [mode, same_line])
     export = Mix.Project.umbrella?(config) && Path.join(build, "cover_export")
 
     if export do
@@ -107,6 +119,7 @@ defmodule Mix.Tasks.Cover do
          " "
        )},
       {"COVER_ROOT", root},
+      {"COVER_SAME_LINE_COUNTERS", same_line},
       {"COVER_EXCLUDE", Enum.join(excludes(build, config), path_separator())},
       {"COVER_EXPORT", export}
     ]
@@ -213,19 +226,79 @@ defmodule Mix.Tasks.Cover do
     Keyword.get(opts, :export, parsed[:export_coverage] || partition)
   end
 
+  # Whether the VM gives each `executable_line` on one line its own counter
+  # (https://github.com/erlang/otp/pull/12444, unmerged, so it's checked by
+  # behaviour). The module is the one `code_coverage_SUITE:same_line` tests:
+  # `f(a) -> one(); f(b) -> two().` on one line, with probes 1 and 2.
+  @same_line_module :cover_same_line_counters
+  @compile {:no_warn_undefined, @same_line_module}
+
+  @doc false
+  def same_line_counters? do
+    module = @same_line_module
+    previous = :code.set_coverage_mode(:line_counters)
+
+    result =
+      try do
+        line = fn line, id, call ->
+          [{:executable_line, line, id}, {:call, line, {:atom, line, call}, []}]
+        end
+
+        forms = [
+          {:attribute, 1, :module, module},
+          {:attribute, 1, :export, [f: 1]},
+          {:function, 1, :f, 1,
+           [
+             {:clause, 1, [{:atom, 1, :a}], [], line.(1, 1, :one)},
+             {:clause, 1, [{:atom, 1, :b}], [], line.(1, 2, :two)}
+           ]},
+          {:function, 2, :one, 0, [{:clause, 2, [], [], [{:atom, 2, :one}]}]},
+          {:function, 3, :two, 0, [{:clause, 3, [], [], [{:atom, 3, :two}]}]}
+        ]
+
+        {:ok, ^module, binary} = :compile.noenv_forms(forms, [:binary, :return_errors])
+        {:module, ^module} = :code.load_binary(module, ~c"nofile", binary)
+        module.f(:a)
+        module.f(:a)
+        module.f(:b)
+        Enum.sort(:code.get_coverage(:cover_id_line, module))
+      rescue
+        error -> error
+      after
+        :code.set_coverage_mode(previous)
+        :code.purge(module)
+        :code.delete(module)
+      end
+
+    case result do
+      [{1, 2}, {2, 1}] ->
+        true
+
+      [{1, 3}] ->
+        false
+
+      other ->
+        Mix.raise(
+          "mix cover could not check the VM's line counters, " <>
+            "code:get_coverage(cover_id_line, M) returned: #{inspect(other)}"
+        )
+    end
+  end
+
   # The transform is compiled into its own library directory, which the
   # child VM gets in ERL_LIBS, and copied into the build's lib directory,
   # which Mix passes as ERL_LIBS to rebar3 when it compiles Erlang deps.
-  # Instrumented beams depend on Cover's version, so the project's own apps
-  # are recompiled when Cover changes.
+  # Instrumented beams depend on Cover's version, the coverage mode and
+  # whether the VM counts probes on one line separately (`inputs`), so the
+  # project's own apps are recompiled when one of them changes.
   # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
-  defp prepare_build(build, config) do
+  defp prepare_build(build, config, inputs) do
     libs = Path.join(build, "cover_transform")
     ebin = Path.join([libs, "cover_transform", "ebin"])
     build_ebin = Path.join([build, "lib", "cover_transform", "ebin"])
     stamp = Path.join(build, ".cover_stamp")
     source = Application.app_dir(:cover, "priv/cover_transform.erl")
-    digest = digest(source)
+    digest = digest(source, inputs)
 
     if File.read(stamp) != {:ok, digest} do
       for app <- project_apps(config), do: File.rm_rf!(Path.join([build, "lib", to_string(app)]))
@@ -256,8 +329,10 @@ defmodule Mix.Tasks.Cover do
     end
   end
 
-  defp digest(source) do
-    [File.read!(source) | Enum.map([Cover.Transform, Cover.Instrument], & &1.module_info(:md5))]
+  defp digest(source, inputs) do
+    modules = Enum.map([Cover.Transform, Cover.Instrument], & &1.module_info(:md5))
+
+    [File.read!(source), modules | inputs]
     |> :erlang.md5()
     |> Base.encode16(case: :lower)
   end

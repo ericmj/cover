@@ -117,7 +117,7 @@ Yes. `MIX_BUILD_PATH=_build/test/cover` gives the child its own deps, project an
 2. The transform can't be a module of the Cover package (`src/`): when the child compiles the `cover` dep, Mix purges a module before compiling a source file of the same name (`compile.erlang.ex:95`), and then no parse transform is loaded. It lives in `priv/cover_transform.erl`, and `mix cover` compiles it into the child's build.
 3. rebar3 doesn't see the child's `ERL_LIBS`: Mix sets `ERL_LIBS=<build>/lib` for it (`deps.compile.ex:357`), and rebar3 inherits `ERL_COMPILER_OPTIONS`, so Erlang deps (ecto's `telemetry`) failed with "undefined parse transform". `mix cover` also copies the transform to `<build>/lib/cover_transform/ebin`.
 
-The build has a stamp with a digest of the transform's source and of `Cover.Transform` and `Cover.Instrument`. When it changes, `mix cover` deletes the project's own apps from the build so they're instrumented again.
+The build has a stamp with a digest of the transform's source, of `Cover.Transform` and `Cover.Instrument`, of the coverage mode (`counts`) and of whether the VM gives each probe on a line its own counter (design-m2.md 3.4). When it changes, `mix cover` deletes the project's own apps from the build so they're instrumented again.
 
 ### Design 3.3: do the forms from `debug_info(erlang_v1, ...)` match what `compile/2` produces?
 
@@ -182,7 +182,7 @@ When the total is below `test_coverage: [summary: [threshold: n]]` (default 90),
 
 ## `counts: false`
 
-`test_coverage: [counts: false]` makes `mix cover` start the child VM with `+JPcover line` instead of `+JPcover line_counters` (design 3.4). The build in `_build/test/cover` is the same for both modes: the mode is chosen when modules are loaded, not when they're compiled. In an umbrella the umbrella's option decides, because the child apps share one VM.
+`test_coverage: [counts: false]` makes `mix cover` start the child VM with `+JPcover line` instead of `+JPcover line_counters` (design 3.4). Line probes are the same in both modes, but every branch probe uses a counter of the module's own in `line` mode (design-m2.md 3.3), so switching the option recompiles the project's own apps, not deps. In an umbrella the umbrella's option decides, because the child apps share one VM.
 
 What the VM returns in `line` mode, checked on OTP 27.3.4.18, 28.5 and 29.2 with a module compiled with `line_coverage` and loaded under `+JPcover line`:
 
