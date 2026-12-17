@@ -587,7 +587,7 @@ defmodule Cover.Instrument do
   end
 
   def start_line({{:., _, [fun]}, meta, args}) when is_list(args),
-    do: min_line(line(meta), start_line(fun))
+    do: min_line(min_line(line(meta), start_line(fun)), first_arg_line(args))
 
   def start_line({name, meta, args}) when is_atom(name) and is_list(meta) and is_list(args) do
     if name in [:fn, :cond, :receive, :try, :with, :for, :&],

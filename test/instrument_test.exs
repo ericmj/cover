@@ -43,6 +43,20 @@ defmodule Cover.InstrumentTest do
       assert body(definitions, {:f, 1}) == "hit() id(hit(x))"
     end
 
+    test "an anonymous function call starts on the line of its first argument" do
+      # The statement's probe goes on the input's line, before it is
+      # evaluated, and `fun.()` counts once its input exists.
+      {definitions, _probes} =
+        assert_probes("""
+        def f(m, fun) do
+          Map.fetch!(m, :k) # probe
+          |> fun.() # probe
+        end
+        """)
+
+      assert body(definitions, {:f, 2}) == "hit() fun.(hit(Map.fetch!(m, :k)))"
+    end
+
     test "a literal body is counted on its clause's line" do
       # Literals carry no line, so the clause's line is used (design.md 7.3).
       assert_probes("""
