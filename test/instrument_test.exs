@@ -95,6 +95,26 @@ defmodule Cover.InstrumentTest do
       # route # probe
       """)
     end
+
+    test "a body that is a variable from a macro's context" do
+      # Derived Phoenix.Param and credo's `use Credo.CLI.Command` generate
+      # functions like this one.
+      macros =
+        compile_module("""
+        defmacro identity(name) do
+          quote do
+            def unquote(name)(x), do: x
+          end
+        end
+        """)
+
+      assert_probes("""
+      require #{inspect(macros)}
+      #{inspect(macros)}.identity(:generated) # probe
+
+      def written(x), do: x # probe
+      """)
+    end
   end
 
   describe "calls" do
@@ -417,25 +437,6 @@ defmodule Cover.InstrumentTest do
 
       assert {:__struct__, 0} in Enum.map(definitions, &elem(&1, 0))
       assert {:__struct__, 1} in Enum.map(definitions, &elem(&1, 0))
-    end
-
-    test "a body that is a variable from a macro's context" do
-      # A pass-through variable is code the macro generated, not the user's.
-      macros =
-        compile_module("""
-        defmacro identity(name) do
-          quote do
-            def unquote(name)(x), do: x
-          end
-        end
-        """)
-
-      assert_probes("""
-      require #{inspect(macros)}
-      #{inspect(macros)}.identity(:generated)
-
-      def written(x), do: x # probe
-      """)
     end
 
     test "definitions include? rejects" do

@@ -80,7 +80,7 @@ Line counting rules, as built in M0 and accepted on 2026-12-17 (details in [NOTE
 - a branching construct (`case`, `cond`, `try`, `receive`, `with`, `for`, `fn`) starting on such a line gets a probe before it, so the line counts evaluations, not one clause's;
 - a `case` whose line comes after its subject's first line (the operator line of a multi-line `&&`/`||`) counts that line once the subject is evaluated, so `end || id(x)` counts every time the `||` runs;
 - a probe is skipped when an earlier probe on the same path counted its line, and a probe that runs on every path removes an earlier branch's probe on the same line; a probe inside a branch never removes earlier ones, so a line that ran is never reported as 0;
-- macros, default-argument clauses, unreachable functions and pass-through clause bodies that are a macro's variable get no probes.
+- macros, default-argument clauses, unreachable functions and the pass-through clause bodies of `||` and `&&` get no probes.
 - `__struct__/0,1` get no probes, so the `defstruct` line is not executable. Elixir generates their whole body, `%S{}` literals never call them at runtime, and they're the only functions the compiler may run from a module's in-memory definitions while that module is still compiling (`elixir_map.erl:178`), so a count for them would depend on compile order. Other functions that macros generate keep their probes.
 
 A line's count is the sum of its probes' counters, which stays correct on OTP without https://github.com/erlang/otp/pull/12444, where adjacent probes on one line share a counter.

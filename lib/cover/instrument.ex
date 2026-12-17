@@ -160,14 +160,13 @@ defmodule Cover.Instrument do
 
   ## Bodies
 
-  # A variable from a macro's context as a whole body is code the macro
-  # generated to pass a value through (the truthy clause of `||`, for
-  # example), not code the user wrote.
+  # The clause of `||` and `&&` that passes their left operand through has
+  # Kernel's variable as its whole body, which is code the operator
+  # generated, not code the user wrote.
   defp body(ast, fallback, seen, floor \\ nil)
 
-  defp body({name, _meta, context} = var, _fallback, seen, _floor)
-       when is_atom(name) and is_atom(context) and context != nil,
-       do: {var, seen}
+  defp body({name, _meta, Kernel} = var, _fallback, seen, _floor) when is_atom(name),
+    do: {var, seen}
 
   defp body(ast, fallback, seen, floor) do
     {statements, meta} =
