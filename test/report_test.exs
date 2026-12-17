@@ -55,6 +55,24 @@ defmodule Cover.ReportTest do
       assert generated() == ["text coverage results in #{inspect(dir)} directory"]
     end
 
+    test "writes the counts of lines and arms to cover.etf", %{dir: dir} do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      modules = put_in(modules(dir)[Own][:branches], %{own => [point(2, 3, [1, 0])]})
+      Cover.Report.write(%{modules: modules, not_instrumented: []}, output: dir, summary: false)
+      etf = dir |> Path.join("cover.etf") |> File.read!() |> :erlang.binary_to_term()
+
+      # A module without branch data gets an empty `:branches`.
+      assert etf == %{
+               version: 2,
+               modules: %{
+                 modules
+                 | Own.Other => Map.put(modules[Own.Other], :branches, %{}),
+                   Uses => Map.put(modules[Uses], :branches, %{})
+               }
+             }
+    end
+
     test "writes each format in a list", %{dir: dir} do
       assert write(dir, format: [:lcov, :html, :text, :lcov]) == [
                "Elixir.Own.Other.html",
@@ -93,6 +111,61 @@ defmodule Cover.ReportTest do
     end
   end
 
+  describe "text" do
+    setup do
+      shell = Mix.shell()
+      Mix.shell(Mix.Shell.Process)
+      on_exit(fn -> Mix.shell(shell) end)
+    end
+
+    test "appends a section per file with branch points", %{dir: dir} do
+      write_sources(dir)
+      modules = modules(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+
+      ok = %{
+        line: 4,
+        column: 3,
+        construct: :case,
+        arms: [
+          %{label: "{:ok, _}", line: 4, column: 7, count: 3},
+          %{label: "{:error, _}", line: 5, column: 7, count: 0}
+        ]
+      }
+
+      branches = %{
+        own => [ok, point(2, nil, [1, 0], :if)],
+        kept => [point(3, 9, [2, 2], :&&)]
+      }
+
+      text = fn modules, output ->
+        results = %{modules: modules, not_instrumented: []}
+        Cover.Report.write(results, output: output, summary: false)
+        text = File.read!(Path.join(output, "Elixir.Own.txt"))
+        String.replace(text, ~r/by COVER .*\n/, "by COVER\n")
+      end
+
+      without = text.(modules, Path.join(dir, "without"))
+      with = text.(put_in(modules[Own][:branches], branches), Path.join(dir, "with"))
+
+      # The file sections stay byte for byte the same.
+      assert with == """
+             #{without}
+             Branches in #{own}
+             2:- if  a0=1 a1=0
+             4:3 case  {:ok, _}=3 {:error, _}=0
+
+             Branches in #{kept}
+             3:9 &&  a0=2 a1=2
+             """
+
+      # A module without points, or with an empty list for a file.
+      empty = put_in(modules[Own][:branches], %{own => []})
+      assert text.(empty, Path.join(dir, "empty")) == without
+    end
+  end
+
   describe "summary" do
     setup do
       shell = Mix.shell()
@@ -109,6 +182,29 @@ defmodule Cover.ReportTest do
       messages()
     end
 
+    # Own with 2 of its 4 arms in its own file taken: 50% of the branches,
+    # and an arm in another file, which isn't counted. Own.Other has none.
+    defp write_branch_summary(dir, opts) do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+
+      modules = %{
+        Own => %{
+          source: own,
+          files: %{own => %{2 => 1, 4 => 0}, kept => %{3 => 1}},
+          branches: %{
+            own => [point(2, 3, [1, 0]), point(4, 3, [1, 0])],
+            kept => [point(3, 9, [0, 0])]
+          }
+        },
+        Own.Other => %{source: own, files: %{own => %{8 => 1}}, branches: %{}}
+      }
+
+      Cover.Report.write(%{modules: modules, not_instrumented: []}, [output: dir] ++ opts)
+      messages()
+    end
+
     defp messages do
       receive do
         {:mix_shell, :info, [message]} -> [IO.iodata_to_binary(message) | messages()]
@@ -121,8 +217,33 @@ defmodule Cover.ReportTest do
       # A total below the threshold registers exit status 3 for the test VM,
       # so `mix cover` tests check that end to end.
       messages = write_summary(dir, summary: [threshold: 50])
+      # Without branch points there's no Branches column.
+      assert "| Percentage | Module     |" in messages
       assert Enum.any?(messages, &(&1 =~ ~r/\|\s+50\.00%\s+\|\s+Own\s+\|/))
       assert Enum.any?(messages, &(&1 =~ ~r/\|\s+50\.00%\s+\|\s+Total\s+\|/))
+      refute Enum.any?(messages, &(&1 =~ "threshold not met"))
+    end
+
+    test "prints each module's branch percentage in its own file", %{dir: dir} do
+      messages = write_branch_summary(dir, summary: [threshold: 0])
+
+      assert [
+               "| Percentage | Branches | Module     |",
+               "|------------|----------|------------|",
+               "|     50.00% |   50.00% | Own        |",
+               "|    100.00% |        - | Own.Other  |",
+               "|------------|----------|------------|",
+               "|     66.67% |   50.00% | Total      |",
+               ""
+             ] = Enum.take(messages, 7)
+
+      refute Enum.any?(messages, &(&1 =~ "threshold not met"))
+    end
+
+    test "passes when the branch total equals the branch threshold", %{dir: dir} do
+      # A branch total below the threshold registers exit status 3 for the
+      # test VM, so a `mix cover.report` test checks that end to end.
+      messages = write_branch_summary(dir, summary: [threshold: 0, branch_threshold: 50])
       refute Enum.any?(messages, &(&1 =~ "threshold not met"))
     end
 
@@ -134,16 +255,28 @@ defmodule Cover.ReportTest do
   end
 
   describe "export/2 and merge/2" do
-    # Exports `lines` of Own in lib/own.ex and lib/kept.ex.
+    # Exports `lines` of Own in lib/own.ex and lib/kept.ex, and the branch
+    # points in `lines[:branches]` as `[own: points, kept: points]`, if any.
     defp export(dir, name, lines, not_instrumented \\ []) do
       own = Path.expand(Path.join(dir, "lib/own.ex"))
       kept = Path.expand(Path.join(dir, "lib/kept.ex"))
       files = %{own => lines[:own], kept => lines[:kept]}
+      paths = %{own: own, kept: kept}
 
-      results = %{
-        modules: %{Own => %{source: own, files: files}},
-        not_instrumented: not_instrumented
-      }
+      result =
+        case lines[:branches] do
+          nil ->
+            %{source: own, files: files}
+
+          branches ->
+            %{
+              source: own,
+              files: files,
+              branches: Map.new(branches, fn {key, points} -> {paths[key], points} end)
+            }
+        end
+
+      results = %{modules: %{Own => result}, not_instrumented: not_instrumented}
 
       path = Path.join(dir, "cover/#{name}.cover")
       Cover.Report.export(results, path)
@@ -167,11 +300,73 @@ defmodule Cover.ReportTest do
                modules: %{
                  Own => %{
                    source: own,
-                   files: %{own => %{2 => 4, 4 => 2}, kept => %{3 => 1, 5 => 1}}
+                   files: %{own => %{2 => 4, 4 => 2}, kept => %{3 => 1, 5 => 1}},
+                   branches: %{}
                  }
                },
                not_instrumented: [{B, :no_debug_info}, {:a, :erlang}]
              }
+    end
+
+    test "sums the counts of each arm of each module, file and point", %{dir: dir} do
+      write_sources(dir)
+
+      a =
+        export(dir, "a",
+          own: %{2 => 1},
+          kept: %{3 => 1},
+          branches: [own: [point(2, 3, [1, 0]), point(2, 9, [0, 0])], kept: [point(3, 9, [2, 0])]]
+        )
+
+      b =
+        export(dir, "b",
+          own: %{2 => 1},
+          kept: %{3 => 0},
+          branches: [own: [point(2, 3, [1, 2]), point(2, 9, [0, 1])], kept: [point(3, 9, [0, 0])]]
+        )
+
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+
+      assert Cover.Report.merge([a, b], []).modules[Own].branches == %{
+               own => [point(2, 3, [2, 2]), point(2, 9, [0, 1])],
+               kept => [point(3, 9, [2, 0])]
+             }
+
+      assert Cover.Report.merge([a, b], counts: false).modules[Own].branches == %{
+               own => [point(2, 3, [1, 1]), point(2, 9, [0, 1])],
+               kept => [point(3, 9, [1, 0])]
+             }
+    end
+
+    test "raises when two exports list different branch points", %{dir: dir} do
+      write_sources(dir)
+      a = export(dir, "a", own: %{2 => 1}, kept: %{}, branches: [own: [point(2, 3, [1, 0])]])
+      b = export(dir, "b", own: %{2 => 1}, kept: %{}, branches: [own: [point(2, 3, [1, 0, 0])]])
+
+      message =
+        "Can't merge the coverage exports #{a} and #{b}: they list different branch points " <>
+          "of Own in #{dir}/lib/own.ex, so they were made by different versions of Cover"
+
+      assert_raise Mix.Error, message, fn -> Cover.Report.merge([a, b], []) end
+
+      # The same points with other positions.
+      b = export(dir, "b", own: %{2 => 1}, kept: %{}, branches: [own: [point(2, 4, [1, 0])]])
+      assert_raise Mix.Error, message, fn -> Cover.Report.merge([a, b], []) end
+    end
+
+    test "raises on an export of another version", %{dir: dir} do
+      write_sources(dir)
+      a = export(dir, "a", own: %{2 => 1}, kept: %{})
+      b = Path.join(dir, "cover/b.cover")
+      export = a |> File.read!() |> :erlang.binary_to_term()
+      File.write!(b, :erlang.term_to_binary(%{export | version: 1}))
+
+      message =
+        "Can't merge the coverage export #{b}: it was made by another version of Cover. " <>
+          ~s(Run "mix cover" again to export it with this one)
+
+      assert_raise Mix.Error, message, fn -> Cover.Report.merge([a, b], []) end
     end
 
     test "counts a line as 1 when it ran in any export with counts: false", %{dir: dir} do
@@ -190,21 +385,31 @@ defmodule Cover.ReportTest do
       # paths. An export stores paths relative to the directory it was
       # written from, and merge/2 expands them against its own.
       write_sources(dir)
-      a = export(dir, "a", own: %{2 => 1}, kept: %{})
+      a = export(dir, "a", own: %{2 => 1}, kept: %{}, branches: [own: [point(2, 3, [1, 0])]])
       relative = Path.join(dir, "lib/own.ex")
       kept = Path.join(dir, "lib/kept.ex")
 
-      assert %{modules: %{Own => %{source: ^relative, files: files}}, digests: digests} =
-               a |> File.read!() |> :erlang.binary_to_term()
+      assert %{
+               version: 2,
+               modules: %{Own => %{source: ^relative, files: files, branches: branches}},
+               digests: digests
+             } = a |> File.read!() |> :erlang.binary_to_term()
 
       assert Map.keys(files) == Enum.sort([relative, kept])
+      assert Map.keys(branches) == [relative]
       assert Map.keys(digests) == Enum.sort([relative, kept])
 
       # An export from a checkout elsewhere, with the same sources.
       other =
         :erlang.term_to_binary(%{
-          version: 1,
-          modules: %{Own => %{source: relative, files: %{relative => %{2 => 2}}}},
+          version: 2,
+          modules: %{
+            Own => %{
+              source: relative,
+              files: %{relative => %{2 => 2}},
+              branches: %{relative => [point(2, 3, [0, 1])]}
+            }
+          },
           not_instrumented: [],
           digests: Map.take(digests, [relative])
         })
@@ -213,8 +418,11 @@ defmodule Cover.ReportTest do
       File.write!(b, other)
       own = Path.expand(relative)
 
-      assert Cover.Report.merge([a, b], []).modules[Own] ==
-               %{source: own, files: %{own => %{2 => 3}, Path.expand(kept) => %{}}}
+      assert Cover.Report.merge([a, b], []).modules[Own] == %{
+               source: own,
+               files: %{own => %{2 => 3}, Path.expand(kept) => %{}},
+               branches: %{own => [point(2, 3, [1, 1])]}
+             }
     end
 
     test "raises when a source file differs between two exports", %{dir: dir} do
@@ -279,6 +487,67 @@ defmodule Cover.ReportTest do
              LH:1
              end_of_record
              """
+    end
+
+    test "writes the branch records of every module ahead of the lines", %{dir: dir} do
+      file = Path.expand(Path.join(dir, "lib/a.ex"))
+      other = Path.expand(Path.join(dir, "lib/b.ex"))
+
+      modules = %{
+        B => %{
+          source: file,
+          files: %{file => %{3 => 0}},
+          branches: %{file => [point(3, 5, [1, 0])]}
+        },
+        A => %{
+          source: file,
+          files: %{file => %{3 => 2, 5 => 0}, other => %{1 => 1}},
+          branches: %{
+            file => [
+              # The line ran, so untaken arms are 0.
+              point(3, nil, [0, 0]),
+              point(7, 3, [0, 0]),
+              point(3, 9, [0, 2]),
+              point(5, 3, [0, 0])
+            ],
+            other => []
+          }
+        }
+      }
+
+      Cover.Report.Lcov.write(modules, dir)
+
+      # Points on one line are numbered by module, then column. A point
+      # whose arms are all 0 on a line with count 0 (5) or without a probe
+      # (7) is `-`.
+      assert File.read!(Path.join(dir, "lcov.info")) == """
+             SF:#{dir}/lib/a.ex
+             BRDA:3,0,0,0
+             BRDA:3,0,1,2
+             BRDA:3,1,0,0
+             BRDA:3,1,1,0
+             BRDA:3,2,0,1
+             BRDA:3,2,1,0
+             BRDA:5,0,0,-
+             BRDA:5,0,1,-
+             BRDA:7,0,0,-
+             BRDA:7,0,1,-
+             BRF:10
+             BRH:2
+             DA:3,2
+             DA:5,0
+             LF:2
+             LH:1
+             end_of_record
+             SF:#{dir}/lib/b.ex
+             DA:1,1
+             LF:1
+             LH:1
+             end_of_record
+             """
+
+      assert parse_lcov(File.read!(Path.join(dir, "lcov.info")))["#{dir}/lib/a.ex"].brda
+             |> Enum.take(2) == [{3, 0, 0, 0}, {3, 0, 1, 2}]
     end
   end
 
@@ -350,6 +619,113 @@ defmodule Cover.ReportTest do
 
       assert Enum.all?(uses_rows, &(&1.class == nil))
     end
+
+    # Own has 4 of the 8 arms in its own file taken, Own.Other and Uses have
+    # no points.
+    defp branch_modules(dir) do
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      [arm | arms] = point(2, 3, [1, 0]).arms
+
+      points = [
+        %{point(2, 3, [1, 0]) | arms: [%{arm | label: "<b>&"} | arms]},
+        point(4, 3, [0, 0]),
+        point(2, 9, [1, 1], :if),
+        # Points on lines without a probe, one with an arm taken.
+        point(3, nil, [0, 1]),
+        point(5, nil, [0, 0])
+      ]
+
+      put_in(modules(dir)[Own][:branches], %{own => points})
+    end
+
+    test "writes each module's branch percentage to the index", %{dir: dir} do
+      write_sources(dir)
+      Cover.Report.HTML.write(branch_modules(dir), dir)
+      index = File.read!(Path.join(dir, "index.html"))
+
+      assert index =~ "<thead><tr><th>Module</th><th>Coverage</th><th>Branches</th></tr></thead>"
+
+      rows =
+        Regex.scan(
+          ~r{<tr><td><a href="[^"]+">([^<]+)</a></td><td class="percentage">[^<]+</td><td class="percentage">([^<]+)</td></tr>},
+          index,
+          capture: :all_but_first
+        )
+
+      assert rows == [["Own", "40.00%"], ["Own.Other", "-"], ["Uses", "-"]]
+
+      assert index =~
+               ~s(<td>Total</td><td class="percentage">66.67%</td><td class="percentage">40.00%</td></tr>)
+    end
+
+    test "writes the branches of each line with points", %{dir: dir} do
+      write_sources(dir)
+      Cover.Report.HTML.write(branch_modules(dir), dir)
+      page = File.read!(Path.join(dir, "Elixir.Own.html"))
+      assert page =~ "<p>40.00% of the branches in #{dir}/lib/own.ex covered</p>"
+
+      rows =
+        Regex.scan(
+          ~r{<tr(?: class="(\w+)")?><td class="line">(\d+)</td><td class="count">(\d*)</td><td class="branches">([\d/]*)</td>},
+          page,
+          capture: :all_but_first
+        )
+
+      # The lines of lib/own.ex, then those of lib/kept.ex, which has no
+      # points. A line with an untaken arm is partial when it ran, or when
+      # it has no probe and another of its arms was taken.
+      assert Enum.take(rows, 9) == [
+               ["", "1", "", ""],
+               ["partial", "2", "3", "3/4"],
+               ["partial", "3", "", "1/2"],
+               ["uncovered", "4", "0", "0/2"],
+               ["", "5", "", "0/2"],
+               ["", "6", "", ""],
+               ["", "7", "", ""],
+               ["", "8", "", ""],
+               ["", "9", "", ""]
+             ]
+
+      assert ["covered", "3", "1", ""] in Enum.drop(rows, 9)
+
+      # Each point and arm under the line, sorted by column.
+      assert page =~ """
+             &lt;/b&gt;&quot;</td></tr>
+             <tr class="details"><td></td><td></td><td></td><td><details><summary>Branches</summary>
+             <ul>
+             <li>case at 2:3
+             <ul>
+             <li>&lt;b&gt;&amp; at 2:3: 1</li>
+             <li>a1 at 2:4: 0</li>
+             </ul></li>
+             <li>if at 2:9
+             <ul>
+             <li>a0 at 2:9: 1</li>
+             <li>a1 at 2:10: 1</li>
+             </ul></li>
+             </ul></details></td></tr>
+             <tr class="partial"><td class="line">3</td>\
+             """
+
+      assert page =~ "<li>case at 3\n<ul>\n<li>a0 at 3: 0</li>"
+
+      # A module without points has no branch column.
+      other = File.read!(Path.join(dir, "Elixir.Own.Other.html"))
+      refute other =~ ~s(class="branches")
+      refute other =~ "of the branches"
+      assert [{_, [_ | _]}] = html_sections(other)
+    end
+  end
+
+  # A branch point in the shape of `Cover.Collect`, with arms labelled
+  # "a0", "a1", ... on the point's line.
+  defp point(line, column, counts, construct \\ :case) do
+    arms =
+      for {count, i} <- Enum.with_index(counts) do
+        %{label: "a#{i}", line: line, column: column && column + i, count: count}
+      end
+
+    %{line: line, column: column, construct: construct, arms: arms}
   end
 
   defp write_sources(dir) do

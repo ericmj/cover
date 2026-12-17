@@ -21,7 +21,7 @@ defmodule Mix.Tasks.CoverTest.Project do
   test "runs the tests with coverage and writes the text report", context do
     %{dir: dir, output: output, status: status} = context
     assert status == 0, output
-    assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ ~r/\|\s+60\.00%\s+\|\s+75\.00%\s+\|\s+Sample\s+\|/
     assert output =~ "output: café"
 
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -252,7 +252,7 @@ defmodule Mix.Tasks.CoverTest.PathDependency do
 
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
-    assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ ~r/\|\s+60\.00%\s+\|\s+75\.00%\s+\|\s+Sample\s+\|/
     refute output =~ "Sub"
   end
 end
@@ -268,8 +268,8 @@ defmodule Mix.Tasks.CoverTest.Threshold do
     set_test_coverage(dir, "[tool: Cover]")
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 3, output
-    assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
-    [_, total] = Regex.run(~r/\|\s+(\d+\.\d+)%\s+\|\s+Total\s+\|/, output)
+    assert output =~ ~r/\|\s+60\.00%\s+\|\s+75\.00%\s+\|\s+Sample\s+\|/
+    [_, total] = Regex.run(~r/\|\s+(\d+\.\d+)%\s+\|\s+\S+\s+\|\s+Total\s+\|/, output)
 
     assert output =~ """
            Coverage test failed, threshold not met:
@@ -323,7 +323,7 @@ defmodule Mix.Tasks.CoverTest.Partitions do
     assert output =~ "Coverage test failed, threshold not met:"
     assert output =~ "Importing cover results: cover/1.cover\n"
     assert output =~ "Importing cover results: cover/2.cover\n"
-    assert output =~ ~r/\|\s+80\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ ~r/\|\s+80\.00%\s+\|\s+100\.00%\s+\|\s+Sample\s+\|/
 
     # Counts are summed: partition 1 calls classify/1 once, partition 2 twice.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -346,6 +346,57 @@ defmodule Mix.Tasks.CoverTest.Partitions do
     assert status == 0, output
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
     assert source_lines(report, 3..3) == ["     1..|      if x > 0 do"]
+  end
+end
+
+defmodule Mix.Tasks.CoverTest.BranchThreshold do
+  use Cover.MixCase, async: true
+
+  # The exports are written by hand, in the shape Cover.Collect returns.
+  test "mix cover.report sums the arms and exits with status 3 below the branch threshold" do
+    dir = copy_project()
+    set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0, branch_threshold: 60]]")
+    source = "lib/sample.ex"
+    digest = :erlang.md5(File.read!(Path.join(dir, source)))
+
+    for {name, truthy} <- [{"a", 1}, {"b", 0}] do
+      arms = [
+        %{label: "truthy", line: 4, column: nil, count: truthy},
+        %{label: "falsy", line: 6, column: nil, count: 0}
+      ]
+
+      point = %{line: 3, column: nil, construct: :if, arms: arms}
+
+      export = %{
+        version: 2,
+        modules: %{
+          Sample => %{
+            source: source,
+            files: %{source => %{3 => 1}},
+            branches: %{source => [point]}
+          }
+        },
+        not_instrumented: [],
+        digests: %{source => digest}
+      }
+
+      File.mkdir_p!(Path.join(dir, "cover"))
+      File.write!(Path.join(dir, "cover/#{name}.cover"), :erlang.term_to_binary(export))
+    end
+
+    {output, status} = mix(dir, ["cover.report"])
+    assert status == 3, output
+    assert output =~ ~r/\|\s+100\.00%\s+\|\s+50\.00%\s+\|\s+Sample\s+\|/
+
+    assert output =~ """
+           Coverage test failed, threshold not met:
+
+               Branch coverage:  50.00%
+               Threshold:        60.00%
+           """
+
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
+    assert report =~ ~r/\nBranches in .*lib\/sample\.ex\n3:- if  truthy=1 falsy=0\n$/
   end
 end
 
@@ -376,7 +427,7 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
     assert output =~ ~r/Compiling \d+ files \(\.ex\)/
-    assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ ~r/\|\s+60\.00%\s+\|\s+75\.00%\s+\|\s+Sample\s+\|/
 
     # The `if` line runs twice.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -420,12 +471,12 @@ defmodule Mix.Tasks.CoverTest.Umbrella do
     assert output =~ "==> beta"
 
     assert output =~ """
-           |------------|---------------------|
-           |      0.00% | Alpha.Shape         |
-           |     50.00% | Alpha               |
-           |     50.00% | Alpha.Shape.Integer |
-           |    100.00% | Beta                |
-           |------------|---------------------|
+           |------------|----------|---------------------|
+           |      0.00% |    0.00% | Alpha.Shape         |
+           |     50.00% |        - | Alpha               |
+           |     50.00% |    0.00% | Alpha.Shape.Integer |
+           |    100.00% |        - | Beta                |
+           |------------|----------|---------------------|
            """
 
     assert dir
@@ -498,12 +549,12 @@ defmodule Mix.Tasks.CoverTest.UmbrellaPartitions do
     assert status == 0, output
 
     assert output =~ """
-           |------------|---------------------|
-           |      0.00% | Alpha.Shape         |
-           |     50.00% | Alpha               |
-           |     50.00% | Alpha.Shape.Integer |
-           |    100.00% | Beta                |
-           |------------|---------------------|
+           |------------|----------|---------------------|
+           |      0.00% |    0.00% | Alpha.Shape         |
+           |     50.00% |        - | Alpha               |
+           |     50.00% |    0.00% | Alpha.Shape.Integer |
+           |    100.00% |        - | Beta                |
+           |------------|----------|---------------------|
            """
 
     report = File.read!(Path.join(dir, "cover/Elixir.Beta.txt"))

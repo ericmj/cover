@@ -13,17 +13,19 @@ defmodule Cover.Report do
       * `:html`: `<output>/index.html` and `<output>/<module>.html` per
         module (`Cover.Report.HTML`)
       * `:lcov`: `<output>/lcov.info` (`Cover.Report.Lcov`)
-    * `<output>/cover.etf`, the raw per-line counts as
-      `%{version: 1, modules: modules}`
-    * the coverage summary table, unless `summary: false`; when the total is
-      below `summary: [threshold: n]` (default 90), a message, and exit
-      status 3 when the VM stops
+    * `<output>/cover.etf`, the raw per-line and per-arm counts as
+      `%{version: 2, modules: modules}`, each module with `:branches`
+    * the coverage summary table, unless `summary: false`, with a
+      `Branches` column when a module has branch points; when the total is
+      below `summary: [threshold: n]` (default 90), or the branch total is
+      below `summary: [branch_threshold: n]` (unset by default), a message,
+      and exit status 3 when the VM stops
     * a warning listing the modules that aren't instrumented
 
   Each module's text file and HTML page show the module's own source file,
   followed by every other file the module has lines in (`location: :keep`,
-  EEx templates). The percentages cover the lines of the module's own
-  source file.
+  EEx templates). The percentages cover the lines and branch points of the
+  module's own source file.
   """
   def write(results, opts) do
     formats = formats(Keyword.get(opts, :format, :text))
@@ -31,9 +33,11 @@ defmodule Cover.Report do
     output = Keyword.get(opts, :output, "cover")
     File.mkdir_p!(output)
 
+    modules = Map.new(results, fn {module, result} -> {module, with_branches(result)} end)
+
     File.write!(
       Path.join(output, "cover.etf"),
-      :erlang.term_to_binary(%{version: 1, modules: results})
+      :erlang.term_to_binary(%{version: 2, modules: modules})
     )
 
     for format <- formats, do: write_format(format, results, output)
@@ -70,8 +74,8 @@ defmodule Cover.Report do
   end
 
   defp write_format(:text, results, output) do
-    for {module, %{source: source, files: files}} <- results do
-      text(source, files, Path.join(output, "#{module}.txt"))
+    for {module, %{source: source, files: files} = result} <- results do
+      text(source, files, branches(result), Path.join(output, "#{module}.txt"))
     end
   end
 
@@ -100,7 +104,7 @@ defmodule Cover.Report do
           do: {Path.relative_to(file, root), digest(file)}
 
     modules = map_paths(results.modules, &Path.relative_to(&1, root))
-    export = Map.merge(results, %{version: 1, modules: modules, digests: digests})
+    export = Map.merge(results, %{version: 2, modules: modules, digests: digests})
 
     File.mkdir_p!(Path.dirname(path))
     File.write!(path, :erlang.term_to_binary(export))
@@ -114,9 +118,14 @@ defmodule Cover.Report do
   defp map_paths(modules, fun) do
     Map.new(modules, fn {module, result} ->
       files = Map.new(result.files, fn {file, lines} -> {fun.(file), lines} end)
-      {module, %{result | source: fun.(result.source), files: files}}
+      branches = Map.new(branches(result), fn {file, points} -> {fun.(file), points} end)
+
+      {module,
+       %{with_branches(result) | source: fun.(result.source), files: files, branches: branches}}
     end)
   end
+
+  defp with_branches(result), do: Map.put(result, :branches, branches(result))
 
   defp absolute(export, root) do
     digests = Map.new(export.digests, fn {file, digest} -> {Path.expand(file, root), digest} end)
@@ -132,23 +141,34 @@ defmodule Cover.Report do
 
   @doc """
   Reads the exports at `paths` and merges them into one result, summing the
-  counts of each line of each module and file. Raises when a source file's
-  digest differs between two exports, because their lines don't match.
-  With `counts: false` in `opts`, a line's count is 1 when it ran in any
-  export.
+  counts of each line, and of each arm of each branch point, of each module
+  and file. Raises when an export has another version than 2, when a source
+  file's digest differs between two exports, because their lines don't
+  match, and when two exports list different branch points for a module and
+  file. With `counts: false` in `opts`, a line's or arm's count is 1 when it
+  ran in any export.
   """
   def merge(paths, opts) do
     root = root()
 
     exports =
-      Enum.map(paths, &{&1, &1 |> File.read!() |> :erlang.binary_to_term() |> absolute(root)})
+      Enum.map(paths, fn path ->
+        export = path |> File.read!() |> :erlang.binary_to_term()
+        check_version!(export, path)
+        {path, absolute(export, root)}
+      end)
 
     check_digests!(exports)
+    check_branches!(exports)
 
     modules =
       Enum.reduce(exports, %{}, fn {_path, export}, acc ->
         Map.merge(acc, export.modules, fn _module, a, b ->
-          %{a | files: merge_files(a.files, b.files)}
+          %{
+            a
+            | files: merge_files(a.files, b.files),
+              branches: merge_branches(a.branches, b.branches)
+          }
         end)
       end)
 
@@ -167,13 +187,73 @@ defmodule Cover.Report do
           {file, Map.new(lines, fn {line, count} -> {line, min(count, 1)} end)}
         end)
 
-      {module, %{result | files: files}}
+      branches =
+        Map.new(result.branches, fn {file, points} ->
+          {file, map_arms(points, fn arm -> %{arm | count: min(arm.count, 1)} end)}
+        end)
+
+      {module, %{result | files: files, branches: branches}}
     end)
+  end
+
+  defp map_arms(points, fun) do
+    Enum.map(points, fn point -> %{point | arms: Enum.map(point.arms, fun)} end)
   end
 
   defp merge_files(a, b) do
     Map.merge(a, b, fn _file, a_lines, b_lines ->
       Map.merge(a_lines, b_lines, fn _line, a_count, b_count -> a_count + b_count end)
+    end)
+  end
+
+  # Points are summed by index, so exports must list the same points. With
+  # the same sources, they differ only when different versions of Cover
+  # made them.
+  defp merge_branches(a, b) do
+    Map.merge(a, b, fn _file, a_points, b_points ->
+      Enum.zip_with(a_points, b_points, fn a_point, b_point ->
+        arms =
+          Enum.zip_with(a_point.arms, b_point.arms, fn a_arm, b_arm ->
+            %{a_arm | count: a_arm.count + b_arm.count}
+          end)
+
+        %{a_point | arms: arms}
+      end)
+    end)
+  end
+
+  defp check_version!(%{version: 2}, _path), do: :ok
+
+  defp check_version!(_export, path) do
+    Mix.raise(
+      "Can't merge the coverage export #{path}: it was made by another version of Cover. " <>
+        "Run \"mix cover\" again to export it with this one"
+    )
+  end
+
+  defp check_branches!(exports) do
+    Enum.reduce(exports, %{}, fn {path, export}, seen ->
+      Enum.reduce(export.modules, seen, fn {module, result}, seen ->
+        Enum.reduce(result.branches, seen, fn {file, points}, seen ->
+          key = {module, file}
+          points = map_arms(points, &Map.delete(&1, :count))
+
+          case seen do
+            %{^key => {^points, _}} ->
+              seen
+
+            %{^key => {_, other}} ->
+              Mix.raise(
+                "Can't merge the coverage exports #{other} and #{path}: they list different " <>
+                  "branch points of #{inspect(module)} in #{Path.relative_to_cwd(file)}, " <>
+                  "so they were made by different versions of Cover"
+              )
+
+            %{} ->
+              Map.put(seen, key, {points, path})
+          end
+        end)
+      end)
     end)
   end
 
@@ -238,8 +318,10 @@ defmodule Cover.Report do
   # Each section has the layout of OTP cover's analyse_to_file/3 without the
   # html option. The module's own source file comes first, then each other
   # file the module has lines in (`location: :keep`, EEx templates), sorted,
-  # each after a blank line.
-  defp text(source, files, path) do
+  # each after a blank line. A section per file with branch points follows,
+  # in the same order, with one line per point: its position, construct and
+  # each arm's label and count.
+  defp text(source, files, branches, path) do
     {{y, mo, d}, {h, mi, s}} = :calendar.local_time()
     pad = &String.pad_leading(Integer.to_string(&1), 2, "0")
     timestamp = "#{y}-#{pad.(mo)}-#{pad.(d)} at #{pad.(h)}:#{pad.(mi)}:#{pad.(s)}"
@@ -250,8 +332,35 @@ defmodule Cover.Report do
         section(file, Map.fetch!(files, file), timestamp)
       end
 
-    File.write!(path, Enum.intersperse(sections, "\n"))
+    branch_sections =
+      for file <- [source | others],
+          points = Map.get(branches, file, []),
+          points != [],
+          do: branch_section(file, points)
+
+    File.write!(path, Enum.intersperse(sections ++ branch_sections, "\n"))
   end
+
+  defp branch_section(file, points) do
+    lines =
+      for point <- Enum.sort_by(points, &{&1.line, &1.column}) do
+        [
+          [Integer.to_string(point.line), ":", column(point.column), " "],
+          to_string(point.construct),
+          " ",
+          for(
+            arm <- point.arms,
+            do: [" ", to_string(arm.label), "=", Integer.to_string(arm.count)]
+          ),
+          "\n"
+        ]
+      end
+
+    ["Branches in ", file, "\n", lines]
+  end
+
+  defp column(nil), do: "-"
+  defp column(column), do: Integer.to_string(column)
 
   defp section(file, lines, timestamp) do
     header = [
@@ -301,6 +410,11 @@ defmodule Cover.Report do
     end)
   end
 
+  @doc false
+  # A module's branch points by file. Results without branch data have no
+  # `:branches` key.
+  def branches(result), do: Map.get(result, :branches, %{})
+
   ## Summary
 
   @doc false
@@ -319,38 +433,89 @@ defmodule Cover.Report do
   defp percentage(_covered, 0), do: 100.0
   defp percentage(covered, total), do: covered / total * 100
 
+  @doc false
+  # Each module's branch percentage over the points in its own source file,
+  # as percentages/1 does for lines, and the total. A module without points
+  # there has nil, and the total is nil when no module has any.
+  def branch_percentages(results) do
+    {modules, {covered, total}} =
+      Enum.map_reduce(results, {0, 0}, fn {module, result}, {all_covered, all_total} ->
+        points = Map.get(branches(result), result.source, [])
+        counts = for point <- points, arm <- point.arms, do: arm.count
+        total = length(counts)
+        covered = Enum.count(counts, &(&1 > 0))
+        {{module, branch_percentage(covered, total)}, {all_covered + covered, all_total + total}}
+      end)
+
+    {Map.new(modules), branch_percentage(covered, total)}
+  end
+
+  defp branch_percentage(_covered, 0), do: nil
+  defp branch_percentage(covered, total), do: covered / total * 100
+
+  @doc false
+  # Whether any module has branch points. Without any, the reports have no
+  # branch columns.
+  def branches?(results) do
+    Enum.any?(results, fn {_module, result} ->
+      Enum.any?(branches(result), fn {_file, points} -> points != [] end)
+    end)
+  end
+
   defp summary(results, opts) do
-    threshold =
-      if is_list(opts),
-        do: Keyword.get(opts, :threshold, @default_threshold),
-        else: @default_threshold
+    opts = if is_list(opts), do: opts, else: []
+    threshold = Keyword.get(opts, :threshold, @default_threshold)
+    branch_threshold = Keyword.get(opts, :branch_threshold)
 
     {modules, total} = percentages(results)
-    modules = modules |> Enum.sort() |> Enum.map(fn {pct, module} -> {pct, inspect(module)} end)
-    width = modules |> Enum.map(&String.length(elem(&1, 1))) |> Enum.max(fn -> 0 end) |> max(10)
-    separator = String.duplicate("-", width)
+    {module_branches, branch_total} = branch_percentages(results)
+    branches? = branches?(results)
 
-    Mix.shell().info("| Percentage | #{String.pad_trailing("Module", width)} |")
-    Mix.shell().info("|------------|-#{separator}-|")
-    Enum.each(modules, &display(&1, threshold, width))
-    Mix.shell().info("|------------|-#{separator}-|")
-    display({total, "Total"}, threshold, width)
+    modules =
+      modules
+      |> Enum.sort()
+      |> Enum.map(fn {pct, module} -> {pct, module_branches[module], inspect(module)} end)
+
+    width = modules |> Enum.map(&String.length(elem(&1, 2))) |> Enum.max(fn -> 0 end) |> max(10)
+    separator = String.duplicate("-", width)
+    {header, rule} = if branches?, do: {" Branches |", "----------|"}, else: {"", ""}
+    display = &display(&1, threshold, branches? && branch_threshold, width)
+
+    Mix.shell().info("| Percentage |#{header} #{String.pad_trailing("Module", width)} |")
+    Mix.shell().info("|------------|#{rule}-#{separator}-|")
+    Enum.each(modules, display)
+    Mix.shell().info("|------------|#{rule}-#{separator}-|")
+    display.({total, branch_total, "Total"})
     Mix.shell().info("")
+
+    failed =
+      [
+        total < threshold && {"Coverage:  ", total, "Threshold: ", threshold},
+        branch_threshold && branch_total && branch_total < branch_threshold &&
+          {"Branch coverage: ", branch_total, "Threshold:       ", branch_threshold}
+      ]
+      |> Enum.filter(& &1)
 
     # The message and exit status of Mix's own tool (mix/tasks/test.coverage.ex).
     # System.at_exit/1 hooks run last registered first, and `mix test`
     # registers its hook for failed tests after calling this, so status 3
     # wins over test failures, as with Mix's tool.
-    if total < threshold do
+    if failed != [] do
       Mix.shell().info("Coverage test failed, threshold not met:\n")
-      Mix.shell().info("    Coverage:  #{format_number(total, 6)}%")
-      Mix.shell().info("    Threshold: #{format_number(threshold, 6)}%")
-      Mix.shell().info("")
+
+      for {label, coverage, threshold_label, threshold} <- failed do
+        Mix.shell().info("    #{label}#{format_number(coverage, 6)}%")
+        Mix.shell().info("    #{threshold_label}#{format_number(threshold, 6)}%")
+        Mix.shell().info("")
+      end
+
       System.at_exit(fn _ -> exit({:shutdown, 3}) end)
     end
   end
 
-  defp display({percentage, name}, threshold, width) do
+  # `branch_threshold` is false without a branch column, nil when the
+  # column isn't colored.
+  defp display({percentage, branches, name}, threshold, branch_threshold, width) do
     color = if percentage >= threshold, do: :green, else: :red
 
     Mix.shell().info([
@@ -360,9 +525,20 @@ defmodule Cover.Report do
       "%",
       :reset,
       " | ",
+      branch_cell(branches, branch_threshold),
       String.pad_trailing(name, width),
       " |"
     ])
+  end
+
+  defp branch_cell(_branches, false), do: []
+  defp branch_cell(nil, _branch_threshold), do: [String.pad_leading("-", 8), " | "]
+
+  defp branch_cell(branches, nil), do: [format_number(branches, 7), "% | "]
+
+  defp branch_cell(branches, branch_threshold) do
+    color = if branches >= branch_threshold, do: :green, else: :red
+    [color, format_number(branches, 7), "%", :reset, " | "]
   end
 
   defp format_number(number, length), do: :io_lib.format("~#{length}.2f", [number / 1])

@@ -74,9 +74,12 @@ defmodule Cover.MixCase do
   end
 
   @doc """
-  The sections of a text report as `{file, lines}`.
+  The sections of a text report as `{file, lines}`, without the branch
+  sections appended after them.
   """
   def sections(report) do
+    [report | _branches] = String.split(report, "\n\nBranches in ")
+
     for section <- String.split(report, "\n\nFile generated from ") do
       [header, "", _stars, "" | lines] = String.split(section, "\n")
 
