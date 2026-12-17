@@ -24,7 +24,7 @@ defmodule Mix.Tasks.CoverTest.Project do
     assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
 
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
-    assert report =~ ~r"^File generated from /.*/lib/sample.ex by COVER"
+    assert report =~ ~r"^File generated from (\w:)?/.*/lib/sample.ex by COVER"
 
     # The literal bodies (:positive, :never) are counted on the line of the
     # `if` and `def` that hold them.
@@ -117,8 +117,8 @@ defmodule Mix.Tasks.CoverTest.Project do
     # Code that `use Sample.Kept` injects with `location: :keep`.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.UsesKept.txt"))
     assert [{own, own_lines}, {kept, kept_lines}] = sections(report)
-    assert own =~ ~r"^/.*/lib/uses_kept.ex$"
-    assert kept =~ ~r"^/.*/lib/kept.ex$"
+    assert own =~ ~r"^(\w:)?/.*/lib/uses_kept.ex$"
+    assert kept =~ ~r"^(\w:)?/.*/lib/kept.ex$"
     # The caller's own clause of a function the macro also defines a clause
     # of is in the caller's file. uses_kept.ex has no final newline, and the
     # next section still starts after a blank line.
@@ -140,7 +140,7 @@ defmodule Mix.Tasks.CoverTest.Project do
     # the call EEx generates for it has no line.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.Template.txt"))
     assert [{_own, _}, {template, template_lines}] = sections(report)
-    assert template =~ ~r"^/.*/lib/template.eex$"
+    assert template =~ ~r"^(\w:)?/.*/lib/template.eex$"
 
     assert template_lines == [
              "     1..|  <%= for item <- items do %>",
@@ -393,7 +393,7 @@ defmodule Mix.Tasks.CoverTest.Umbrella do
     # Each app's modules are counted by that app's tests only: beta's tests
     # call Alpha.unused/0 and dispatch through Alpha.Shape.
     report = File.read!(Path.join(dir, "cover/Elixir.Alpha.txt"))
-    assert report =~ ~r"^File generated from /.*/apps/alpha/lib/alpha.ex by COVER"
+    assert report =~ ~r"^File generated from (\w:)?/.*/apps/alpha/lib/alpha.ex by COVER"
 
     assert source_lines(report, 3..7) == [
              "     1..|      x * 2",

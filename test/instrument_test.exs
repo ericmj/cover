@@ -525,7 +525,8 @@ defmodule Cover.InstrumentTest do
   @id "defp id(x), do: x"
 
   defp unit_path(name) do
-    Path.join([System.tmp_dir!(), "cover_unit_#{System.unique_integer([:positive])}", name])
+    # Expanded, as Cover.Instrument expands the file of an @file clause.
+    Path.expand("cover_unit_#{System.unique_integer([:positive])}/#{name}", System.tmp_dir!())
   end
 
   # Compiles `body` as a module of its own, outside the transform's root.

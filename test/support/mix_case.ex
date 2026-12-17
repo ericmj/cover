@@ -20,7 +20,9 @@ defmodule Cover.MixCase do
   removed when the test (or the module, from `setup_all`) ends.
   """
   def copy_project(name \\ "project") do
-    dir = Path.join(System.tmp_dir!(), "cover_#{name}_#{System.unique_integer([:positive])}")
+    # Expanded, because Path.wildcard/1 reads the backslashes of a Windows
+    # System.tmp_dir!/0 as escapes.
+    dir = Path.expand("cover_#{name}_#{System.unique_integer([:positive])}", System.tmp_dir!())
     File.cp_r!(Path.expand("../fixtures/#{name}", __DIR__), dir)
     ExUnit.Callbacks.on_exit(fn -> File.rm_rf!(dir) end)
     dir
