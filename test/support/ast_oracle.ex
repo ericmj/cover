@@ -116,6 +116,7 @@ defmodule AstOracle do
     do: start(left)
 
   defp start({{:., _, [left, _]}, _, _}), do: start(left)
+  defp start({{:., _, [fun]}, _, _}), do: start(fun)
   defp start({:__aliases__, meta, _}), do: {meta[:line], meta[:column]}
   defp start({_, meta, _}) when is_list(meta), do: {meta[:line], meta[:column]}
 
@@ -246,7 +247,9 @@ defmodule AstOracle do
     {op, meta, [condition, kw]}
   end
 
-  defp expr({:cond, meta, [kw]} = node) do
+  # Each condition is instrumented before its body, so points in it are
+  # recorded in source order.
+  defp expr({:cond, meta, [kw]}) do
     clauses = kw_get(kw, :do)
     {:->, _, [[last], _]} = List.last(clauses)
     last = key(last)
@@ -254,35 +257,35 @@ defmodule AstOracle do
     positions = Enum.map(clauses, &arrow_pos/1) ++ if(no_match?, do: [pos(meta)], else: [])
     id = if length(positions) >= 2, do: new_point(pos(meta), :cond, positions)
 
-    node
-    |> call_expr()
-    |> update_last_kw(:do, fn clauses ->
-      clauses =
-        if Process.get(:oracle_steps) do
-          Enum.map(clauses, fn {:->, m, [[condition], body]} ->
-            if literal?(condition),
-              do: {:->, m, [[condition], body]},
-              else: {:->, m, [[hit(condition)], body]}
+    kw =
+      kw_update(kw, :do, fn clauses ->
+        clauses =
+          Enum.map(clauses, fn {:->, m, [[condition], b]} ->
+            condition =
+              if Process.get(:oracle_steps) and not literal?(condition),
+                do: hit(condition),
+                else: expr(condition)
+
+            {:->, m, [[condition], body(b)]}
           end)
+
+        clauses = clause_arms(clauses, id, 0)
+
+        if id && no_match? do
+          raise_clause =
+            quote do
+              true ->
+                unquote(arm_hit(id, length(clauses)))
+                raise CondClauseError
+            end
+
+          clauses ++ raise_clause
         else
           clauses
         end
+      end)
 
-      clauses = clause_arms(clauses, id, 0)
-
-      if id && no_match? do
-        raise_clause =
-          quote do
-            true ->
-              unquote(arm_hit(id, length(clauses)))
-              raise CondClauseError
-          end
-
-        clauses ++ raise_clause
-      else
-        clauses
-      end
-    end)
+    {:cond, meta, [kw]}
   end
 
   defp expr({:with, meta, args}) when is_list(args) do
@@ -355,16 +358,19 @@ defmodule AstOracle do
     {init, last} = Enum.split(args, -1)
     line = if is_atom(name) and name in @no_line_args, do: nil, else: meta[:line]
 
+    head = expr_head(name)
+
     case last do
       [kw] ->
         if do_block?(kw) do
-          {expr_head(name), meta, Enum.map(init, &arg(&1, line)) ++ [keyword_body(kw)]}
+          init = Enum.map(init, &arg(&1, line))
+          {head, meta, init ++ [keyword_body(kw)]}
         else
-          {expr_head(name), meta, Enum.map(args, &arg(&1, line))}
+          {head, meta, Enum.map(args, &arg(&1, line))}
         end
 
       [] ->
-        {expr_head(name), meta, []}
+        {head, meta, []}
     end
   end
 
@@ -410,17 +416,21 @@ defmodule AstOracle do
 
   # The call's line is entered when its first argument starts, if that is on
   # the same line, and otherwise once the first argument is evaluated.
+  # The call's parts are instrumented in the order they're written, so branch
+  # points are recorded in source order.
   defp call_region({name, meta, [first | rest]} = node) do
     {first_line, _} = start(first)
+    head = expr_head(name)
+    first_arg = arg(first, meta[:line])
     rest = Enum.map(rest, &arg(&1, meta[:line]))
 
     if first_line == meta[:line] do
-      hit_at(start(node), {expr_head(name), meta, [arg(first, meta[:line]) | rest]})
+      hit_at(start(node), {head, meta, [first_arg | rest]})
     else
       var = Macro.unique_var(:arg, __MODULE__)
       {:__block__, _, [bump, _]} = hit_at(start(node), nil)
-      first = {:__block__, [], [{:=, [], [var, arg(first, meta[:line])]}, bump, var]}
-      {expr_head(name), meta, [first | rest]}
+      first = {:__block__, [], [{:=, [], [var, first_arg]}, bump, var]}
+      {head, meta, [first | rest]}
     end
   end
 
