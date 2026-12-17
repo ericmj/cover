@@ -130,21 +130,15 @@ defmodule Cover.GenerativeTest do
       end
       |> Enum.concat()
 
-    checked = Enum.count(1..programs, &(rem(&1 - 1, @chunks) == chunk))
-
-    IO.puts(
-      "\ngenerative: seed #{seed}, #{checked} of #{programs} programs (chunk #{chunk + 1} " <>
-        "of #{@chunks}), #{length(@inputs)} inputs each, #{length(violations)} violations"
-    )
-
     if violations != [] do
       {kind, source, details} =
         Enum.min_by(violations, fn {_, source, _} -> byte_size(source) end)
 
-      IO.puts("smallest failing program (#{kind}, #{inspect(details)}):\n#{source}")
+      flunk(
+        "#{length(violations)} violations with seed #{seed}, smallest failing program " <>
+          "(#{kind}, #{inspect(details)}):\n#{source}"
+      )
     end
-
-    assert violations == []
   end
 
   # Each program has its own module names and is compiled from a file
