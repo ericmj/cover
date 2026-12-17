@@ -83,16 +83,16 @@ defmodule Cover.InstrumentTest do
         assert_probes("""
         def f(x) do
           id(x) |> # probe
-            Map.put( # probe
-              zero(), # probe
-              1
+            pair( # probe
+              zero() # probe
             )
         end
 
+        defp pair(a, b), do: {a, b} # probe
         defp zero, do: 0 # probe
         """)
 
-      assert body(definitions, {:f, 1}) == "hit() Map.put(hit(id(x)), (hit() zero()), 1)"
+      assert body(definitions, {:f, 1}) == "hit() pair(hit(id(x)), (hit() zero()))"
     end
 
     test "arguments on later lines get probes when they're calls" do
