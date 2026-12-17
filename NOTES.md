@@ -241,7 +241,7 @@ Cover needs Elixir 1.17 or later on Erlang/OTP 27 or later (`elixir: "~> 1.17"` 
 
 Why these minimums:
 
-* OTP 27: `code:coverage_support/0`, `code:set_coverage_mode/1`, the `line_counters` mode and `code:get_coverage(cover_id_line, Mod)` first appear in OTP 27.0. OTP 25 and 26 would need the `counters` fallback of design 3.4, which isn't built, so Elixir 1.17 and 1.18 on OTP 25 and 26, and Elixir 1.19 on OTP 26, aren't supported.
+* OTP 27: `code:coverage_support/0`, `code:set_coverage_mode/1`, the `line_counters` mode and `code:get_coverage(cover_id_line, Mod)` first appear in OTP 27.0. There's no fallback for older OTP (design decision 9), so Elixir 1.17 and 1.18 on OTP 25 and 26, and Elixir 1.19 on OTP 26, aren't supported.
 * Elixir 1.17: the oldest minor that runs on OTP 27. Elixir 1.16 and older support OTP 26 at most, so they're excluded by the OTP requirement, not by the definitions map.
 
 The `elixir_v1` definitions map has the shape the transform needs on every version from 1.17 to main. The differences found, and what was changed for them:

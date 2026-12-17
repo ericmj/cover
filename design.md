@@ -111,8 +111,6 @@ Native `line_counters` by default. They cost nothing measurable in ordinary test
 
 Known cost: CPU-bound code run by many processes at once contends on shared counters (Jason with 18 processes, 14.9x; README 9.6 item 2). Option `counts: false` loads modules in `line` mode instead (a byte store per probe, 1.18x for the same Jason run) and reports covered or not covered, without counts. In `line` mode the VM keeps no probe ids (OTP 27 to 29): `code:get_coverage(cover_id_line, Mod)` raises `badarg`, and `code:get_coverage(line, Mod)` returns `{Line, Covered}` per probe without its file. Collection maps those line numbers through the side table, so a line number that ran in one file of a module is covered in every file of that module with a probe on that line number.
 
-Fallback when `code:coverage_support()` is false (no JIT): the transform emits `:counters.add/3` on a reference fetched from `persistent_term`. Slower (1.12x to 1.43x on the test suites in README 9.3) but correct.
-
 ### 3.5 Collection and export
 
 When the tests start, `start/2` resets the counters of every instrumented module (`code:reset_coverage/1`). Without that, calls made while compiling (macros, module attributes, module bodies) would be counted, and which of them ran depends on which files the run recompiled. Done in the prototype, commit b0a149f.
@@ -139,7 +137,7 @@ Where the side table lives: the transform can add a generated function (`__cover
 
 ## 4. Compatibility
 
-- OTP 27 or later for native coverage (`code:coverage_support/0`); the `counters` fallback works on older OTP.
+- OTP 27 or later with the JIT (`code:coverage_support/0`). There's no fallback for older OTP or VMs without the JIT.
 - Elixir versions: the transform reads the `elixir_v1` map, which is internal. CI runs the fixtures against every supported Elixir version and against Elixir main. Minimum version to be set after M0 shows which versions have the map shape the transform needs.
 
 ## 5. Verification
@@ -156,7 +154,7 @@ Reuses the proofs of concept in README 6 and `verification/`:
 
 **M0: prototype (decides the open technical questions in 3.1, 3.3 and 3.5).** Transform with marker insertion and re-translation, line probes only, native counters, `mix cover` child process with a separate build path, text report. Exit: golden fixtures pass, generative tests find no semantic difference, decimal/hex_solver/ecto run with results equal to plain `mix test`.
 
-**M1: complete line coverage.** HTML, lcov, partitions and merge, thresholds, `counts: false`, `counters` fallback, CI across Elixir versions. Not necessarily a release: the first release may wait for M2.
+**M1: complete line coverage.** HTML, lcov, partitions and merge, thresholds, `counts: false`, CI across Elixir versions. Not necessarily a release: the first release may wait for M2.
 
 **M2: branches and regions.** Branch probes with columns from the AST. Branch probes are a separate kind in the side table: every branch gets one, without the line-probe skipping rules, and line counts keep summing only line probes, so the line report doesn't change. A branch probe adjacent to a line probe on one line shares its counter on OTP without the fix below, which would corrupt both. Needs separate counters for probes on one line: either OTP with https://github.com/erlang/otp/pull/12444, or own counters for the second and later probe on a line on older OTP (README 9.3).
 
@@ -186,3 +184,4 @@ OTP: https://github.com/erlang/otp/pull/12444 (open) gives each probe on one lin
 6. `__struct__/0,1` get no probes; other generated functions keep theirs.
 7. Local macro expansion isn't measured; `defmacrop` gets no probes so it doesn't lower the percentage; Elixir hook in 7.4.
 8. Umbrellas: `mix cover` at the root writes one report for all child apps, with the umbrella's `test_coverage` options (what `mix test --cover --export-coverage default` followed by `mix test.coverage` gives), not one report per app like `mix test --cover`.
+9. No `counters` fallback for OTP before 27 or VMs without the JIT: `mix cover` needs native coverage.
