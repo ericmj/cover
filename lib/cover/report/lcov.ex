@@ -28,7 +28,7 @@ defmodule Cover.Report.Lcov do
 
     points =
       for {module, result} <- Enum.sort(modules),
-          {file, points} <- Cover.Report.branches(result),
+          {file, points} <- result.branches,
           point <- points do
         {file, {module, point}}
       end

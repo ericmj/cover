@@ -35,7 +35,7 @@ defmodule Cover.Report.HTML do
 
   defp module_page(module, %{source: source, files: files} = result, percentage, branch, root) do
     others = files |> Map.keys() |> List.delete(source) |> Enum.sort()
-    branches = Cover.Report.branches(result)
+    branches = result.branches
     branches? = Cover.Report.branches?(%{module => result})
 
     sections =

@@ -33,11 +33,9 @@ defmodule Cover.Report do
     output = Keyword.get(opts, :output, "cover")
     File.mkdir_p!(output)
 
-    modules = Map.new(results, fn {module, result} -> {module, with_branches(result)} end)
-
     File.write!(
       Path.join(output, "cover.etf"),
-      :erlang.term_to_binary(%{version: 2, modules: modules})
+      :erlang.term_to_binary(%{version: 2, modules: results})
     )
 
     for format <- formats, do: write_format(format, results, output)
@@ -75,7 +73,7 @@ defmodule Cover.Report do
 
   defp write_format(:text, results, output) do
     for {module, %{source: source, files: files} = result} <- results do
-      text(source, files, branches(result), Path.join(output, "#{module}.txt"))
+      text(source, files, result.branches, Path.join(output, "#{module}.txt"))
     end
   end
 
@@ -118,14 +116,10 @@ defmodule Cover.Report do
   defp map_paths(modules, fun) do
     Map.new(modules, fn {module, result} ->
       files = Map.new(result.files, fn {file, lines} -> {fun.(file), lines} end)
-      branches = Map.new(branches(result), fn {file, points} -> {fun.(file), points} end)
-
-      {module,
-       %{with_branches(result) | source: fun.(result.source), files: files, branches: branches}}
+      branches = Map.new(result.branches, fn {file, points} -> {fun.(file), points} end)
+      {module, %{result | source: fun.(result.source), files: files, branches: branches}}
     end)
   end
-
-  defp with_branches(result), do: Map.put(result, :branches, branches(result))
 
   defp absolute(export, root) do
     digests = Map.new(export.digests, fn {file, digest} -> {Path.expand(file, root), digest} end)
@@ -410,11 +404,6 @@ defmodule Cover.Report do
     end)
   end
 
-  @doc false
-  # A module's branch points by file. Results without branch data have no
-  # `:branches` key.
-  def branches(result), do: Map.get(result, :branches, %{})
-
   ## Summary
 
   @doc false
@@ -440,7 +429,7 @@ defmodule Cover.Report do
   def branch_percentages(results) do
     {modules, {covered, total}} =
       Enum.map_reduce(results, {0, 0}, fn {module, result}, {all_covered, all_total} ->
-        points = Map.get(branches(result), result.source, [])
+        points = Map.get(result.branches, result.source, [])
         counts = for point <- points, arm <- point.arms, do: arm.count
         total = length(counts)
         covered = Enum.count(counts, &(&1 > 0))
@@ -458,7 +447,7 @@ defmodule Cover.Report do
   # branch columns.
   def branches?(results) do
     Enum.any?(results, fn {_module, result} ->
-      Enum.any?(branches(result), fn {_file, points} -> points != [] end)
+      Enum.any?(result.branches, fn {_file, points} -> points != [] end)
     end)
   end
 

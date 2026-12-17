@@ -20,9 +20,17 @@ defmodule Cover.ReportTest do
     uses = Path.expand(Path.join(dir, "lib/uses.ex"))
 
     %{
-      Own => %{source: own, files: %{own => %{2 => 3, 4 => 0}, kept => %{3 => 1, 5 => 0}}},
-      Own.Other => %{source: own, files: %{own => %{8 => 2}}},
-      Uses => %{source: uses, files: %{uses => %{}, kept => %{3 => 4}}}
+      Own => %{
+        source: own,
+        files: %{own => %{2 => 3, 4 => 0}, kept => %{3 => 1, 5 => 0}},
+        branches: %{own => [], kept => []}
+      },
+      Own.Other => %{source: own, files: %{own => %{8 => 2}}, branches: %{own => []}},
+      Uses => %{
+        source: uses,
+        files: %{uses => %{}, kept => %{3 => 4}},
+        branches: %{uses => [], kept => []}
+      }
     }
   end
 
@@ -62,15 +70,7 @@ defmodule Cover.ReportTest do
       Cover.Report.write(%{modules: modules, not_instrumented: []}, output: dir, summary: false)
       etf = dir |> Path.join("cover.etf") |> File.read!() |> :erlang.binary_to_term()
 
-      # A module without branch data gets an empty `:branches`.
-      assert etf == %{
-               version: 2,
-               modules: %{
-                 modules
-                 | Own.Other => Map.put(modules[Own.Other], :branches, %{}),
-                   Uses => Map.put(modules[Uses], :branches, %{})
-               }
-             }
+      assert etf == %{version: 2, modules: modules}
     end
 
     test "writes each format in a list", %{dir: dir} do
@@ -177,7 +177,8 @@ defmodule Cover.ReportTest do
     defp write_summary(dir, opts) do
       write_sources(dir)
       own = Path.expand(Path.join(dir, "lib/own.ex"))
-      results = %{modules: %{Own => %{source: own, files: %{own => %{2 => 1, 4 => 0}}}}}
+      result = %{source: own, files: %{own => %{2 => 1, 4 => 0}}, branches: %{own => []}}
+      results = %{modules: %{Own => result}}
       Cover.Report.write(Map.put(results, :not_instrumented, []), [output: dir] ++ opts)
       messages()
     end
@@ -266,7 +267,7 @@ defmodule Cover.ReportTest do
       result =
         case lines[:branches] do
           nil ->
-            %{source: own, files: files}
+            %{source: own, files: files, branches: %{}}
 
           branches ->
             %{
@@ -477,7 +478,8 @@ defmodule Cover.ReportTest do
 
     test "writes the records in order of path and line", %{dir: dir} do
       file = Path.expand(Path.join(dir, "lib/a.ex"))
-      Cover.Report.Lcov.write(%{A => %{source: file, files: %{file => %{10 => 1, 9 => 0}}}}, dir)
+      result = %{source: file, files: %{file => %{10 => 1, 9 => 0}}, branches: %{file => []}}
+      Cover.Report.Lcov.write(%{A => result}, dir)
 
       assert File.read!(Path.join(dir, "lcov.info")) == """
              SF:#{dir}/lib/a.ex
