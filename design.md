@@ -183,3 +183,4 @@ OTP: https://github.com/erlang/otp/pull/12444 (open) gives each probe on one lin
 5. Compile-time coverage: opt-in flag, forces a full recompile, documented.
 6. `__struct__/0,1` get no probes; other generated functions keep theirs.
 7. Local macro expansion isn't measured; `defmacrop` gets no probes so it doesn't lower the percentage; Elixir hook in 7.4.
+8. Umbrellas: `mix cover` at the root writes one report for all child apps, with the umbrella's `test_coverage` options (what `mix test --cover --export-coverage default` followed by `mix test.coverage` gives), not one report per app like `mix test --cover`.
