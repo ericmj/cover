@@ -204,7 +204,7 @@ An export is `term_to_binary` of the collected results (`%{modules: ..., not_ins
 
 `mix cover.report` reads every `*.cover` in the output directory, sums counts per `{module, file, line}`, takes the union of the not-instrumented lists, and writes the report with the project's `test_coverage` options, threshold included, as `mix test.coverage` does. Before merging, it compares the digest of every file across exports and stops with `Can't merge the coverage exports <a> and <b>: they were made from different versions of <file>` when one differs: line numbers of different versions don't match, so their counts can't be summed. In an umbrella it runs at the root and reads the root's output directory; `mix test.coverage` reads each child's instead, because Mix's children export to their own directories. With no exports it prints an error and exits 0, as `mix test.coverage` does.
 
-The digests compare sources between exports only. The text report reads the source files when `mix cover.report` runs, so editing a file after the runs misaligns its report without an error. Paths are absolute, so when partitions run in checkouts at different paths, a module's lines from each path stay apart, and the report counts only the lines under the path of the first export.
+The digests compare sources between exports only. The text report reads the source files when `mix cover.report` runs, so editing a file after the runs misaligns its report without an error. Exports store source paths relative to the project root and `mix cover.report` expands them against its own directory, so partitions that ran in checkouts at different paths merge.
 
 ## What doesn't work, or isn't done
 

@@ -86,16 +86,41 @@ defmodule Cover.Report do
   Writes `results` to `path` for `merge/2`, with the MD5 digest of each
   source file the results have lines in. The options of the report that
   merges them apply, as in `mix test.coverage`.
+
+  Source paths are stored relative to the project root, so exports from
+  checkouts at different paths (partitions on different CI machines) merge.
   """
   def export(results, path) do
+    root = root()
+
     digests =
       for {_module, %{files: files}} <- results.modules,
           file <- Map.keys(files),
           into: %{},
-          do: {file, digest(file)}
+          do: {Path.relative_to(file, root), digest(file)}
+
+    modules = map_paths(results.modules, &Path.relative_to(&1, root))
+    export = Map.merge(results, %{version: 1, modules: modules, digests: digests})
 
     File.mkdir_p!(Path.dirname(path))
-    File.write!(path, :erlang.term_to_binary(Map.merge(results, %{version: 1, digests: digests})))
+    File.write!(path, :erlang.term_to_binary(export))
+  end
+
+  # `mix cover` sets COVER_ROOT to the project root for the child VM, where an
+  # umbrella child's exports are written from the child's directory.
+  # `mix cover.report` and the umbrella parent run at the root.
+  defp root, do: System.get_env("COVER_ROOT") || File.cwd!()
+
+  defp map_paths(modules, fun) do
+    Map.new(modules, fn {module, result} ->
+      files = Map.new(result.files, fn {file, lines} -> {fun.(file), lines} end)
+      {module, %{result | source: fun.(result.source), files: files}}
+    end)
+  end
+
+  defp absolute(export, root) do
+    digests = Map.new(export.digests, fn {file, digest} -> {Path.expand(file, root), digest} end)
+    %{export | modules: map_paths(export.modules, &Path.expand(&1, root)), digests: digests}
   end
 
   defp digest(file) do
@@ -113,7 +138,11 @@ defmodule Cover.Report do
   export.
   """
   def merge(paths, opts) do
-    exports = Enum.map(paths, &{&1, &1 |> File.read!() |> :erlang.binary_to_term()})
+    root = root()
+
+    exports =
+      Enum.map(paths, &{&1, &1 |> File.read!() |> :erlang.binary_to_term() |> absolute(root)})
+
     check_digests!(exports)
 
     modules =

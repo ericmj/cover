@@ -294,6 +294,35 @@ defmodule Mix.Tasks.CoverTest do
                "they were made from different versions of lib/sample.ex"
   end
 
+  test "merges exports made in checkouts at different paths" do
+    # Partitions on different CI machines often check out at different paths.
+    [first, second] =
+      for _ <- 1..2 do
+        dir = copy_project()
+
+        File.write!(Path.join(dir, "test/negative_tests.exs"), """
+        defmodule NegativeTest do
+          use ExUnit.Case
+          test "negative", do: assert(Sample.classify(-1) == :negative)
+        end
+        """)
+
+        dir
+      end
+
+    for {dir, partition} <- [{first, "1"}, {second, "2"}] do
+      {output, status} =
+        mix(dir, ["cover", "--partitions", "2", "--exclude", "fail"], partition: partition)
+
+      assert status == 0, output
+    end
+
+    File.cp!(Path.join(second, "cover/2.cover"), Path.join(first, "cover/2.cover"))
+    {output, status} = mix(first, ["cover.report"])
+    assert status == 0, output
+    assert output =~ ~r/\|\s+80\.00%\s+\|\s+Sample\s+\|/
+  end
+
   test "reports covered or not covered with counts: false" do
     dir = copy_project()
     set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0], counts: false]")
