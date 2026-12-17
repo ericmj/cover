@@ -11,7 +11,8 @@ defmodule Sample.MixProject do
         # ERL_COMPILER_OPTIONS from mix cover.
         {:erl_dep, path: "erl_dep", manager: :rebar3}
       ],
-      test_coverage: [tool: Cover],
+      # Tests that check the threshold set their own.
+      test_coverage: [tool: Cover, summary: [threshold: 0]],
       # Test files end in _tests.exs, so Cover's own mix test, which loads
       # every *_test.exs under test/ on Elixir before 1.19, skips them.
       test_pattern: "*_tests.exs",

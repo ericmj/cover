@@ -15,7 +15,9 @@ defmodule Cover.Report do
       * `:lcov`: `<output>/lcov.info` (`Cover.Report.Lcov`)
     * `<output>/cover.etf`, the raw per-line counts as
       `%{version: 1, modules: modules}`
-    * the coverage summary table, unless `summary: false`
+    * the coverage summary table, unless `summary: false`; when the total is
+      below `summary: [threshold: n]` (default 90), a message, and exit
+      status 3 when the VM stops
     * a warning listing the modules that aren't instrumented
 
   Each module's text file and HTML page show the module's own source file,
@@ -241,6 +243,18 @@ defmodule Cover.Report do
     Mix.shell().info("|------------|-#{separator}-|")
     display({total, "Total"}, threshold, width)
     Mix.shell().info("")
+
+    # The message and exit status of Mix's own tool (mix/tasks/test.coverage.ex).
+    # System.at_exit/1 hooks run last registered first, and `mix test`
+    # registers its hook for failed tests after calling this, so status 3
+    # wins over test failures, as with Mix's tool.
+    if total < threshold do
+      Mix.shell().info("Coverage test failed, threshold not met:\n")
+      Mix.shell().info("    Coverage:  #{format_number(total, 6)}%")
+      Mix.shell().info("    Threshold: #{format_number(threshold, 6)}%")
+      Mix.shell().info("")
+      System.at_exit(fn _ -> exit({:shutdown, 3}) end)
+    end
   end
 
   defp display({percentage, name}, threshold, width) do
@@ -249,7 +263,7 @@ defmodule Cover.Report do
     Mix.shell().info([
       "| ",
       color,
-      :io_lib.format("~9.2f", [percentage / 1]),
+      format_number(percentage, 9),
       "%",
       :reset,
       " | ",
@@ -257,4 +271,6 @@ defmodule Cover.Report do
       " |"
     ])
   end
+
+  defp format_number(number, length), do: :io_lib.format("~#{length}.2f", [number / 1])
 end

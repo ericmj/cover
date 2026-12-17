@@ -191,6 +191,42 @@ defmodule Mix.Tasks.CoverTest do
     assert output =~ "1) test fails (SampleTest)"
   end
 
+  test "exits with status 3 when the total is below the threshold" do
+    dir = copy_project()
+    set_test_coverage(dir, "[tool: Cover]")
+
+    # Mix's default threshold is 90%.
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 3, output
+    assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
+    [_, total] = Regex.run(~r/\|\s+(\d+\.\d+)%\s+\|\s+Total\s+\|/, output)
+
+    assert output =~ """
+           Coverage test failed, threshold not met:
+
+               Coverage:  #{String.pad_leading(total, 6)}%
+               Threshold:  90.00%
+           """
+
+    # As with Mix's own tool, the coverage failure decides the status when
+    # tests fail too.
+    {output, status} = mix(dir, ["cover"])
+    assert status == 3, output
+    assert output =~ "1) test fails (SampleTest)"
+
+    # A total equal to the threshold passes.
+    set_test_coverage(dir, "[tool: Cover, summary: [threshold: #{total}]]")
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    refute output =~ "threshold not met"
+
+    set_test_coverage(dir, "[tool: Cover, summary: false]")
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    refute output =~ "| Percentage |"
+    refute output =~ "threshold not met"
+  end
+
   test "doesn't count calls made while compiling" do
     dir = copy_project()
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
@@ -287,6 +323,26 @@ defmodule Mix.Tasks.CoverTest do
     refute output =~ "aren't instrumented"
   end
 
+  test "checks the umbrella's threshold against the total of all apps" do
+    dir = copy_project("umbrella")
+    mix_exs = Path.join(dir, "mix.exs")
+
+    File.write!(
+      mix_exs,
+      String.replace(File.read!(mix_exs), "[threshold: 0]", "[threshold: 50]")
+    )
+
+    {output, status} = mix(dir, ["cover"])
+    assert status == 3, output
+
+    assert output =~ """
+           Coverage test failed, threshold not met:
+
+               Coverage:   42.86%
+               Threshold:  50.00%
+           """
+  end
+
   test "requires Cover as the tool of every umbrella child" do
     dir = copy_project("umbrella")
     mix_exs = Path.join(dir, "apps/beta/mix.exs")
@@ -298,6 +354,21 @@ defmodule Mix.Tasks.CoverTest do
     assert output =~
              "mix cover requires test_coverage: [tool: Cover] in the project configuration " <>
                "of every umbrella child, missing in: beta"
+  end
+
+  defp set_test_coverage(dir, test_coverage) do
+    mix_exs = Path.join(dir, "mix.exs")
+    source = File.read!(mix_exs)
+
+    replaced =
+      Regex.replace(
+        ~r/test_coverage: \[tool: Cover.*\],$/m,
+        source,
+        "test_coverage: #{test_coverage},"
+      )
+
+    assert replaced != source
+    File.write!(mix_exs, replaced)
   end
 
   defp copy_project(name \\ "project") do

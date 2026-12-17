@@ -25,6 +25,13 @@ defmodule Mix.Tasks.Cover do
   directories are instrumented. The child exits with the status of
   `mix test`, and so does this task.
 
+  ## Threshold
+
+  As with `mix test --cover`, when the total coverage is below
+  `test_coverage: [summary: [threshold: n]]` (default 90), the task prints
+  the coverage and the threshold and exits with status 3, also when tests
+  failed. `summary: false` turns off the summary and the threshold.
+
   ## Umbrella projects
 
   At the root of an umbrella, `mix test` runs the tests of each child app

@@ -173,6 +173,13 @@ With `COVER_EXPORT` set (only in umbrellas), the child's callback writes its res
 
 This differs from `mix test --cover` with Mix's own tool in an umbrella: that writes one report per child in `apps/<app>/cover`, each with its own summary and threshold (checked on Elixir 1.20.5 with this repo's umbrella fixture). One report for all children is what `mix test --cover --export-coverage default` followed by `mix test.coverage` gives.
 
+## Threshold
+
+When the total is below `test_coverage: [summary: [threshold: n]]` (default 90), the report prints Mix's "Coverage test failed, threshold not met" message with the coverage and the threshold, and registers `System.at_exit(fn _ -> exit({:shutdown, 3}) end)`, as Mix's tool does (`mix/tasks/test.coverage.ex`). `summary: false` turns off both the table and the check. When tests fail too, the status is 3: `mix test` calls the coverage callback before it registers its own hook for the failures, and `at_exit` hooks run last registered first, so the coverage hook runs last and its status wins. Checked with Mix's own tool on Elixir 1.20.5: `mix test --cover` exits 3 with a failing test and coverage below the threshold. Where the threshold is checked:
+
+* a single project: in the child VM, which exits 3, and `mix cover` exits with the child's status;
+* an umbrella: in `mix cover` after merging the children's results, with the umbrella's options; a child status of 2 for failed tests becomes 3 the same way, because `mix cover` exits through `exit({:shutdown, status})` and the hook runs after it.
+
 ## What doesn't work, or isn't done
 
 * Literal-only bodies (`else :default`, `-> :ok`, a literal `def` body after a multi-line guard) are counted on the line of their clause, as design 3.2 says. The known-difference lists in `test/fixtures/golden/*.known.exs` pin these lines (`TODO` for design 7.3).
@@ -184,7 +191,7 @@ This differs from `mix test --cover` with Mix's own tool in an umbrella: that wr
 * In a definition from a `location: :keep` macro, code the macro takes from the caller with `unquote` keeps the caller's line numbers but is filed under the macro's file, so its counts land on unrelated lines of the macro's file (or nowhere, past its end). When Elixir rewrites the lines of a kept definition, it drops the per-node file (`elixir_quote:linify/3` with `keep`, `lib/elixir/src/elixir_quote.erl:81` in Elixir 1.20.5), so the transform can't tell the two apart. Fixing it needs Elixir to keep the file per node.
 * `mix cover` needs `test_coverage: [tool: Cover]` and `preferred_envs: [cover: :test]`. `mix test --cover` with `tool: Cover` stops with a message pointing to `mix cover`, because the VM isn't in `line_counters` mode.
 * The child inherits `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS` and `COVER_*`, so a test that starts `mix` or `elixir` in a subprocess gets them too. None of the three projects does.
-* Elixir 1.20.5's `mix test` has no `--coverage-format`; `test_coverage: [format: ...]` selects the reports (see "Report formats"). The summary is colored with Mix's default threshold of 90% but never fails the run (thresholds are M1).
+* Elixir 1.20.5's `mix test` has no `--coverage-format`; `test_coverage: [format: ...]` selects the reports (see "Report formats").
 * Partitions aren't done.
 
 ## Workarounds and the Elixir changes they wait for
