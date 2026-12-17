@@ -32,6 +32,19 @@ defmodule Mix.Tasks.Cover do
   the coverage and the threshold and exits with status 3, also when tests
   failed. `summary: false` turns off the summary and the threshold.
 
+  ## Partitions
+
+  As with `mix test --cover`, a run with `--partitions` and
+  `MIX_TEST_PARTITION` (or with `--export-coverage name`, or
+  `test_coverage: [export: name]`) writes its results to
+  `<output>/<name>.cover` instead of a report, where `name` is the
+  partition. Once every partition has run, `mix cover.report` merges the
+  exports and writes the report:
+
+      MIX_TEST_PARTITION=1 mix cover --partitions 2
+      MIX_TEST_PARTITION=2 mix cover --partitions 2
+      mix cover.report
+
   ## Umbrella projects
 
   At the root of an umbrella, `mix test` runs the tests of each child app
@@ -40,7 +53,9 @@ defmodule Mix.Tasks.Cover do
   as its own tests ran them, as with `mix test --cover`. When all tests have
   run, this task writes one report for all children, with the umbrella's
   `test_coverage` options (`:output`, `:summary`, `:ignore_modules`), as
-  `mix test.coverage` does.
+  `mix test.coverage` does. In a partition, it exports the results of all
+  children to the umbrella's output directory instead, for
+  `mix cover.report` at the umbrella root.
   """
 
   # TODO: remove the child VM and separate build path once Mix lets a test_coverage tool declare compile-time instrumentation (design.md 7.2)
@@ -93,7 +108,7 @@ defmodule Mix.Tasks.Cover do
       end
 
     if export do
-      write_umbrella_report(export, config)
+      write_umbrella_report(export, config, args)
     end
 
     if status != 0 do
@@ -134,16 +149,38 @@ defmodule Mix.Tasks.Cover do
 
   # Each child exports its results to `export` when its tests finish (see
   # Cover.start/2). The report uses the umbrella's `test_coverage` options,
-  # as `mix test.coverage` does.
-  defp write_umbrella_report(export, config) do
+  # as `mix test.coverage` does. When `mix test` would export coverage
+  # (`--export-coverage`, partitions), the merged results are exported for
+  # `mix cover.report` instead.
+  defp write_umbrella_report(export, config, args) do
+    opts = config[:test_coverage] || []
+
     case Path.wildcard(Path.join(export, "*.etf")) do
       [] ->
         :ok
 
       paths ->
-        Mix.shell().info("\nGenerating cover results ...\n")
-        Cover.Report.write(Cover.Report.merge(paths), config[:test_coverage] || [])
+        results = Cover.Report.merge(paths)
+
+        if name = export_name(opts, args) do
+          Cover.export(results, name, opts)
+        else
+          Mix.shell().info("\nGenerating cover results ...\n")
+          Cover.Report.write(results, opts)
+        end
     end
+  end
+
+  # The `:export` option `mix test` passes to the coverage tool
+  # (mix/tasks/test.ex): the project's `test_coverage: [export: name]`, else
+  # `--export-coverage`, else the partition in a partitioned run.
+  defp export_name(opts, args) do
+    {parsed, _args, _invalid} =
+      OptionParser.parse(args, switches: [partitions: :integer, export_coverage: :string])
+
+    partitions = parsed[:partitions]
+    partition = is_integer(partitions) and partitions > 1 and System.get_env("MIX_TEST_PARTITION")
+    Keyword.get(opts, :export, parsed[:export_coverage] || partition)
   end
 
   # The transform is compiled into its own library directory, which the

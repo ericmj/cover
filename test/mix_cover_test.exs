@@ -227,6 +227,73 @@ defmodule Mix.Tasks.CoverTest do
     refute output =~ "threshold not met"
   end
 
+  test "exports each partition and merges the exports with mix cover.report" do
+    dir = copy_project()
+
+    # Partitions take test files in sorted order: this file runs in
+    # partition 1, sample_tests.exs in partition 2.
+    File.write!(Path.join(dir, "test/negative_tests.exs"), """
+    defmodule NegativeTest do
+      use ExUnit.Case
+      test "negative", do: assert(Sample.classify(-1) == :negative)
+    end
+    """)
+
+    for partition <- ["1", "2"] do
+      {output, status} =
+        mix(dir, ["cover", "--partitions", "2", "--exclude", "fail"], partition: partition)
+
+      assert status == 0, output
+      assert output =~ ~s(Run "mix cover.report" once all exports complete)
+      refute output =~ "| Percentage |"
+    end
+
+    assert dir |> Path.join("cover/*") |> Path.wildcard() |> Enum.map(&Path.basename/1) ==
+             ["1.cover", "2.cover"]
+
+    {output, status} = mix(dir, ["cover.report"])
+    assert status == 0, output
+    assert output =~ "Importing cover results: cover/1.cover\n"
+    assert output =~ "Importing cover results: cover/2.cover\n"
+    assert output =~ ~r/\|\s+80\.00%\s+\|\s+Sample\s+\|/
+
+    # Counts are summed: partition 1 calls classify/1 once, partition 2 twice.
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
+
+    assert source_lines(report, 3..11) == [
+             "     3..|      if x > 0 do",
+             "        |        :positive",
+             "        |      else",
+             "     2..|        negative(x)",
+             "        |      end",
+             "        |    end",
+             "        |  ",
+             "     1..|    defp negative(0), do: :zero",
+             "     1..|    defp negative(_), do: :negative"
+           ]
+
+    # The threshold applies to the merged report.
+    set_test_coverage(dir, "[tool: Cover, summary: [threshold: 100]]")
+    {output, status} = mix(dir, ["cover.report"])
+    assert status == 3, output
+    assert output =~ "Coverage test failed, threshold not met:"
+
+    # Exports of different sources aren't merged.
+    sample = Path.join(dir, "lib/sample.ex")
+    File.write!(sample, File.read!(sample) <> "# changed\n")
+
+    {output, status} =
+      mix(dir, ["cover", "--partitions", "2", "--exclude", "fail"], partition: "2")
+
+    assert status == 0, output
+    {output, status} = mix(dir, ["cover.report"])
+    assert status == 1, output
+
+    assert output =~
+             "Can't merge the coverage exports cover/1.cover and cover/2.cover: " <>
+               "they were made from different versions of lib/sample.ex"
+  end
+
   test "doesn't count calls made while compiling" do
     dir = copy_project()
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
@@ -323,6 +390,45 @@ defmodule Mix.Tasks.CoverTest do
     refute output =~ "aren't instrumented"
   end
 
+  test "exports the results of all apps of an umbrella in each partition" do
+    dir = copy_project("umbrella")
+
+    # Each app's test files are partitioned in sorted order: alpha_tests.exs
+    # and this file run in partition 1, beta_tests.exs in partition 2.
+    File.write!(Path.join(dir, "apps/beta/test/beta_more_tests.exs"), """
+    defmodule BetaMoreTest do
+      use ExUnit.Case
+      test "quadruples", do: assert(Beta.quadruple(2) == 8)
+    end
+    """)
+
+    for partition <- ["1", "2"] do
+      {output, status} = mix(dir, ["cover", "--partitions", "2"], partition: partition)
+      assert status == 0, output
+      assert output =~ ~s(Run "mix cover.report" once all exports complete)
+    end
+
+    assert dir |> Path.join("cover/*") |> Path.wildcard() |> Enum.map(&Path.basename/1) ==
+             ["1.cover", "2.cover"]
+
+    assert Path.wildcard(Path.join(dir, "apps/*/cover")) == []
+
+    {output, status} = mix(dir, ["cover.report"])
+    assert status == 0, output
+
+    assert output =~ """
+           |------------|---------------------|
+           |      0.00% | Alpha.Shape         |
+           |     50.00% | Alpha               |
+           |     50.00% | Alpha.Shape.Integer |
+           |    100.00% | Beta                |
+           |------------|---------------------|
+           """
+
+    report = File.read!(Path.join(dir, "cover/Elixir.Beta.txt"))
+    assert source_lines(report, 3..3) == ["     2..|      Alpha.double(Alpha.double(x))"]
+  end
+
   test "checks the umbrella's threshold against the total of all apps" do
     dir = copy_project("umbrella")
     mix_exs = Path.join(dir, "mix.exs")
@@ -396,11 +502,16 @@ defmodule Mix.Tasks.CoverTest do
     end
   end
 
-  defp mix(dir, args) do
+  defp mix(dir, args, opts \\ []) do
     System.cmd("mix", args,
       cd: dir,
       stderr_to_stdout: true,
-      env: [{"COVER_PATH", File.cwd!()}, {"MIX_ENV", nil}, {"MIX_BUILD_PATH", nil}]
+      env: [
+        {"COVER_PATH", File.cwd!()},
+        {"MIX_ENV", nil},
+        {"MIX_BUILD_PATH", nil},
+        {"MIX_TEST_PARTITION", opts[:partition]}
+      ]
     )
   end
 end

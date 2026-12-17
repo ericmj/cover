@@ -20,5 +20,5 @@ defmodule Sample.MixProject do
     ]
   end
 
-  def cli, do: [preferred_envs: [cover: :test]]
+  def cli, do: [preferred_envs: [cover: :test, "cover.report": :test]]
 end

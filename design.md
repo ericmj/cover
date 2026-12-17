@@ -121,10 +121,10 @@ At the end of the run, the tool's `start/2` callback (called by `mix test` throu
 
 1. calls `code:get_coverage(cover_id_line, Mod)` for each instrumented module (4.7 ms for ecto, README 5.2);
 2. maps ids through the side table to `{file, line}` and sums per line;
-3. writes an export file (`cover/<partition>.cover`, `term_to_binary` of `%{file => %{line => count}}` plus the source digests);
-4. writes reports unless this is one partition of several.
+3. writes an export file instead of reports when `mix test` gives it an export name (a partition of a partitioned run, or `--export-coverage`): `cover/<name>.cover`, `term_to_binary` of the per-module results (`%{module => %{source: file, files: %{file => %{line => count}}}}`) plus the MD5 digest of each source file;
+4. otherwise writes reports.
 
-`mix cover.report` merges exports by summing counts per `{file, line}`, after checking that each file's digest matches (exports from different sources aren't mergeable).
+`mix cover.report` merges the exports in the output directory by summing counts per `{module, file, line}`, after checking that each file's digest is the same in every export (exports from different sources aren't mergeable), and writes the reports, threshold included, like `mix test.coverage`.
 
 Where the side table lives: the transform can add a generated function (`__cover__/0`) to the module that returns the table as a literal, so it travels with the beam and needs no extra files. The alternative is a file per module in the build directory. To decide in M0.
 

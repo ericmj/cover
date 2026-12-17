@@ -10,7 +10,7 @@ defmodule Cover do
       end
 
       def cli do
-        [preferred_envs: [cover: :test]]
+        [preferred_envs: [cover: :test, "cover.report": :test]]
       end
 
   `mix test --cover` can't drive Cover, because the modules have to be
@@ -33,22 +33,40 @@ defmodule Cover do
     # on which files this run recompiled, so only the test run is reported.
     Cover.Collect.reset(compile_path, consolidation_path)
 
-    # In an umbrella, `mix cover` sets COVER_EXPORT and writes one report for
-    # all children once their tests have run.
-    case System.get_env("COVER_EXPORT") do
-      nil ->
-        fn ->
-          Mix.shell().info("\nGenerating cover results ...\n")
-          results = Cover.Collect.collect(compile_path, consolidation_path)
-          Cover.Report.write(results, opts)
-        end
-
-      dir ->
+    # In an umbrella, `mix cover` sets COVER_EXPORT and writes one report (or
+    # export) for all children once their tests have run. `mix test` sets
+    # `:export` for `--export-coverage` and in each partition of a
+    # partitioned run.
+    cond do
+      dir = System.get_env("COVER_EXPORT") ->
         fn ->
           results = Cover.Collect.collect(compile_path, consolidation_path)
           path = Path.join(dir, "#{Mix.Project.config()[:app]}.etf")
           Cover.Report.export(results, path)
         end
+
+      name = opts[:export] ->
+        fn ->
+          results = Cover.Collect.collect(compile_path, consolidation_path)
+          export(results, name, opts)
+        end
+
+      true ->
+        fn ->
+          Mix.shell().info("\nGenerating cover results ...\n")
+          results = Cover.Collect.collect(compile_path, consolidation_path)
+          Cover.Report.write(results, opts)
+        end
     end
+  end
+
+  @doc false
+  # Writes `<output>/<name>.cover` for `mix cover.report`, with the messages
+  # of Mix's tool.
+  def export(results, name, opts) do
+    Mix.shell().info("\nExporting cover results ...\n")
+    output = Keyword.get(opts, :output, "cover")
+    Cover.Report.export(results, Path.join(output, "#{name}.cover"))
+    Mix.shell().info("Run \"mix cover.report\" once all exports complete")
   end
 end

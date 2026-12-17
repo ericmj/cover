@@ -12,7 +12,7 @@ def project do
 end
 
 def cli do
-  [preferred_envs: [cover: :test]]
+  [preferred_envs: [cover: :test, "cover.report": :test]]
 end
 
 defp deps do
@@ -22,6 +22,11 @@ end
 
 ```console
 mix cover [mix test arguments]
+
+# partitioned runs export their results; mix cover.report merges them
+MIX_TEST_PARTITION=1 mix cover --partitions 2
+MIX_TEST_PARTITION=2 mix cover --partitions 2
+mix cover.report
 ```
 
 `mix cover` runs `mix test --cover` in a child VM that compiles the project

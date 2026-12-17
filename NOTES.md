@@ -18,7 +18,7 @@ Usage in a project:
 
 ```elixir
 def project, do: [test_coverage: [tool: Cover], ...]
-def cli, do: [preferred_envs: [cover: :test]]
+def cli, do: [preferred_envs: [cover: :test, "cover.report": :test]]
 defp deps, do: [{:cover, path: "...", only: :test, runtime: false}]
 ```
 
@@ -180,6 +180,16 @@ When the total is below `test_coverage: [summary: [threshold: n]]` (default 90),
 * a single project: in the child VM, which exits 3, and `mix cover` exits with the child's status;
 * an umbrella: in `mix cover` after merging the children's results, with the umbrella's options; a child status of 2 for failed tests becomes 3 the same way, because `mix cover` exits through `exit({:shutdown, status})` and the hook runs after it.
 
+## Partitions and merging
+
+`mix test` passes the coverage tool an `:export` name: the project's `test_coverage: [export: name]`, else `--export-coverage name`, else `MIX_TEST_PARTITION` when `--partitions` is above 1 (`mix/tasks/test.ex`). With a name, `Cover.start/2` writes `<output>/<name>.cover` instead of a report, and prints Mix's "Run ... once all exports complete" message naming `mix cover.report`. No summary or threshold runs then, as with Mix's tool. In an umbrella, the children still export to `_build/cover_test/cover_export`, and `mix cover` computes the same name from its own arguments, the environment and the umbrella's `test_coverage`, then writes the merged results of all children to the umbrella's `<output>/<name>.cover`. A partition in which no app has test files writes nothing, because `mix test` returns before calling the coverage callback ("There are no tests to run"), the same as with Mix's tool.
+
+An export is `term_to_binary` of the collected results (`%{modules: ..., not_instrumented: ...}`, the shape `Cover.Collect.collect/2` returns) plus `version: 1` and `digests`, the MD5 of each source file the results have lines in, read when the export is written. The extension is `.cover`, not Mix's `.coverdata`, so `mix test.coverage` doesn't try to import it.
+
+`mix cover.report` reads every `*.cover` in the output directory, sums counts per `{module, file, line}`, takes the union of the not-instrumented lists, and writes the report with the project's `test_coverage` options, threshold included, as `mix test.coverage` does. Before merging, it compares the digest of every file across exports and stops with `Can't merge the coverage exports <a> and <b>: they were made from different versions of <file>` when one differs: line numbers of different versions don't match, so their counts can't be summed. In an umbrella it runs at the root and reads the root's output directory; `mix test.coverage` reads each child's instead, because Mix's children export to their own directories. With no exports it prints an error and exits 0, as `mix test.coverage` does.
+
+The digests compare sources between exports only. The text report reads the source files when `mix cover.report` runs, so editing a file after the runs misaligns its report without an error. Paths are absolute, so when partitions run in checkouts at different paths, a module's lines from each path stay apart, and the report counts only the lines under the path of the first export.
+
 ## What doesn't work, or isn't done
 
 * Literal-only bodies (`else :default`, `-> :ok`, a literal `def` body after a multi-line guard) are counted on the line of their clause, as design 3.2 says. The known-difference lists in `test/fixtures/golden/*.known.exs` pin these lines (`TODO` for design 7.3).
@@ -189,10 +199,9 @@ When the total is below `test_coverage: [summary: [threshold: n]]` (default 90),
 * Code a macro generates with the macro's own line (`quote bind_quoted:` assignments) is counted on the macro's line at runtime, for example `Decimal` line 244 with 15,333.
 * `__struct__/0,1` aren't instrumented, so a `defstruct` line isn't executable (design 3.2).
 * In a definition from a `location: :keep` macro, code the macro takes from the caller with `unquote` keeps the caller's line numbers but is filed under the macro's file, so its counts land on unrelated lines of the macro's file (or nowhere, past its end). When Elixir rewrites the lines of a kept definition, it drops the per-node file (`elixir_quote:linify/3` with `keep`, `lib/elixir/src/elixir_quote.erl:81` in Elixir 1.20.5), so the transform can't tell the two apart. Fixing it needs Elixir to keep the file per node.
-* `mix cover` needs `test_coverage: [tool: Cover]` and `preferred_envs: [cover: :test]`. `mix test --cover` with `tool: Cover` stops with a message pointing to `mix cover`, because the VM isn't in `line_counters` mode.
+* `mix cover` needs `test_coverage: [tool: Cover]` and `preferred_envs: [cover: :test]` (and `"cover.report": :test` for `mix cover.report`, because Cover is a test-only dependency). `mix test --cover` with `tool: Cover` stops with a message pointing to `mix cover`, because the VM isn't in `line_counters` mode.
 * The child inherits `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS` and `COVER_*`, so a test that starts `mix` or `elixir` in a subprocess gets them too. None of the three projects does.
 * Elixir 1.20.5's `mix test` has no `--coverage-format`; `test_coverage: [format: ...]` selects the reports (see "Report formats").
-* Partitions aren't done.
 
 ## Workarounds and the Elixir changes they wait for
 

@@ -83,25 +83,74 @@ defmodule Cover.Report do
   defp format_name(:lcov), do: "lcov"
 
   @doc """
-  Writes `results` to `path` for `merge/1`. The options of the report that
+  Writes `results` to `path` for `merge/2`, with the MD5 digest of each
+  source file the results have lines in. The options of the report that
   merges them apply, as in `mix test.coverage`.
   """
   def export(results, path) do
+    digests =
+      for {_module, %{files: files}} <- results.modules,
+          file <- Map.keys(files),
+          into: %{},
+          do: {file, digest(file)}
+
     File.mkdir_p!(Path.dirname(path))
-    File.write!(path, :erlang.term_to_binary(results))
+    File.write!(path, :erlang.term_to_binary(Map.merge(results, %{version: 1, digests: digests})))
+  end
+
+  defp digest(file) do
+    case File.read(file) do
+      {:ok, source} -> :erlang.md5(source)
+      {:error, _} -> nil
+    end
   end
 
   @doc """
-  Reads the exports at `paths` and merges them into one result. The exports
-  have no module in common (one per umbrella child).
+  Reads the exports at `paths` and merges them into one result, summing the
+  counts of each line of each module and file. Raises when a source file's
+  digest differs between two exports, because their lines don't match.
   """
   def merge(paths) do
-    results = Enum.map(paths, &(&1 |> File.read!() |> :erlang.binary_to_term()))
+    exports = Enum.map(paths, &{&1, &1 |> File.read!() |> :erlang.binary_to_term()})
+    check_digests!(exports)
 
-    %{
-      modules: results |> Enum.map(& &1.modules) |> Enum.reduce(%{}, &Map.merge(&2, &1)),
-      not_instrumented: results |> Enum.flat_map(& &1.not_instrumented) |> Enum.sort()
-    }
+    modules =
+      Enum.reduce(exports, %{}, fn {_path, export}, acc ->
+        Map.merge(acc, export.modules, fn _module, a, b ->
+          %{a | files: merge_files(a.files, b.files)}
+        end)
+      end)
+
+    not_instrumented =
+      exports |> Enum.flat_map(fn {_path, export} -> export.not_instrumented end) |> Enum.uniq()
+
+    %{modules: modules, not_instrumented: Enum.sort(not_instrumented)}
+  end
+
+  defp merge_files(a, b) do
+    Map.merge(a, b, fn _file, a_lines, b_lines ->
+      Map.merge(a_lines, b_lines, fn _line, a_count, b_count -> a_count + b_count end)
+    end)
+  end
+
+  defp check_digests!(exports) do
+    Enum.reduce(exports, %{}, fn {path, export}, seen ->
+      Enum.reduce(export.digests, seen, fn {file, digest}, seen ->
+        case seen do
+          %{^file => {^digest, _}} ->
+            seen
+
+          %{^file => {_, other}} ->
+            Mix.raise(
+              "Can't merge the coverage exports #{other} and #{path}: they were made " <>
+                "from different versions of #{Path.relative_to_cwd(file)}"
+            )
+
+          %{} ->
+            Map.put(seen, file, {digest, path})
+        end
+      end)
+    end)
   end
 
   defp reject_ignored(%{modules: modules, not_instrumented: not_instrumented}, opts) do
