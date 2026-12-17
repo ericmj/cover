@@ -109,6 +109,21 @@ defmodule Cover.InstrumentTest do
       end
       """)
     end
+
+    test "map keys on later lines get probes when they're calls" do
+      assert_probes("""
+      def f(x, m) do
+        %{ # probe
+          String.downcase(x) => 1 # probe
+        }
+
+        %{ # probe
+          m
+          | String.upcase(x) => 2 # probe
+        }
+      end
+      """)
+    end
   end
 
   describe "branching constructs" do

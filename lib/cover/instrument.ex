@@ -252,6 +252,7 @@ defmodule Cover.Instrument do
           {{:|, update_meta, [map, pairs]}, seen}
 
         {key, value}, seen ->
+          {key, seen} = expr(key, seen)
           {value, seen} = expr(value, seen)
           {{key, value}, seen}
       end)
@@ -480,6 +481,7 @@ defmodule Cover.Instrument do
 
   defp pairs(pairs, seen) when is_list(pairs) do
     Enum.map_reduce(pairs, seen, fn {key, value}, seen ->
+      {key, seen} = expr(key, seen)
       {value, seen} = expr(value, seen)
       {{key, value}, seen}
     end)
