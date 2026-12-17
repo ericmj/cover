@@ -74,6 +74,140 @@ defmodule Cover.ReportTest do
     end
   end
 
+  describe "HTML" do
+    test "writes an index with each module's percentage and the total", %{dir: dir} do
+      write_sources(dir)
+      Cover.Report.HTML.write(modules(dir), dir)
+      index = File.read!(Path.join(dir, "index.html"))
+
+      rows =
+        Regex.scan(
+          ~r{<tr><td><a href="([^"]+)">([^<]+)</a></td><td class="percentage">([^<]+)</td></tr>},
+          index,
+          capture: :all_but_first
+        )
+
+      assert rows == [
+               ["Elixir.Own.html", "Own", "50.00%"],
+               ["Elixir.Own.Other.html", "Own.Other", "100.00%"],
+               ["Elixir.Uses.html", "Uses", "100.00%"]
+             ]
+
+      assert index =~ ~s(<tfoot><tr><td>Total</td><td class="percentage">66.67%</td></tr></tfoot>)
+      refute index =~ "<script"
+      refute index =~ ~r/(src|href)="https?:/
+    end
+
+    test "writes a page per module with its files, counts and escaped source", %{dir: dir} do
+      write_sources(dir)
+      modules = modules(dir)
+      Cover.Report.HTML.write(modules, dir)
+      page = File.read!(Path.join(dir, "Elixir.Own.html"))
+
+      assert page =~ "<p>50.00% of the lines in #{dir}/lib/own.ex covered</p>"
+
+      # The module's own file first, then the other files, each line with
+      # its count and class.
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+      assert [{own_name, own_rows}, {kept_name, kept_rows}] = html_sections(page)
+      assert own_name == Path.join(dir, "lib/own.ex")
+      assert kept_name == Path.join(dir, "lib/kept.ex")
+
+      for {file, rows} <- [{own, own_rows}, {kept, kept_rows}] do
+        lines = modules[Own].files[file]
+        source = file |> File.read!() |> String.split("\n") |> Enum.drop(-1)
+        assert Enum.map(rows, & &1.line) == Enum.to_list(1..length(source))
+        assert Enum.map(rows, & &1.text) == source
+
+        for %{line: line} = row <- rows do
+          case lines do
+            %{^line => 0} -> assert {row.class, row.count} == {"uncovered", "0"}
+            %{^line => n} -> assert {row.class, row.count} == {"covered", "#{n}"}
+            %{} -> assert {row.class, row.count} == {nil, ""}
+          end
+        end
+      end
+
+      # Source text is escaped.
+      assert page =~ ~s(x &lt;&gt; &quot;&lt;b&gt;&amp;&lt;/b&gt;&quot;)
+      assert page =~ "# &#39;not&#39; executable"
+      assert page =~ "# &lt;script&gt;alert(1)&lt;/script&gt;"
+      refute page =~ "<b>"
+      refute page =~ "<script"
+
+      # A file with no lines and a module with lines only in other files.
+      assert [{"" <> _, uses_rows}, {_, [_, _, %{line: 3, count: "4"} | _]}] =
+               html_sections(File.read!(Path.join(dir, "Elixir.Uses.html")))
+
+      assert Enum.all?(uses_rows, &(&1.class == nil))
+    end
+  end
+
+  defp write_sources(dir) do
+    File.write!(Path.join(dir, "lib/own.ex"), """
+    defmodule Own do
+      def a(x), do: x <> "<b>&</b>"
+      # 'not' executable
+      def b(x) when x < 1, do: x
+    end
+
+    defmodule Own.Other do
+      def c, do: :c
+    end
+    """)
+
+    File.write!(Path.join(dir, "lib/kept.ex"), """
+    defmacro __using__(_) do
+      quote location: :keep do
+        def k, do: "a" <> "b"
+      end
+      # <script>alert(1)</script>
+    end
+    """)
+
+    File.write!(Path.join(dir, "lib/uses.ex"), """
+    defmodule Uses do
+      use Kept
+    end
+    """)
+  end
+
+  # The file sections of an HTML module page as {file, rows}.
+  defp html_sections(page) do
+    [_ | sections] = String.split(page, "<h2>")
+
+    for section <- sections do
+      [name, rest] = String.split(section, "</h2>", parts: 2)
+
+      rows =
+        for [class, line, count, text] <-
+              Regex.scan(
+                ~r{<tr(?: class="(\w+)")?><td class="line">(\d+)</td><td class="count">(\d*)</td><td class="code">(.*)</td></tr>},
+                rest,
+                capture: :all_but_first
+              ) do
+          %{
+            class: if(class == "", do: nil, else: class),
+            line: String.to_integer(line),
+            count: count,
+            text: unescape(text)
+          }
+        end
+
+      {unescape(name), rows}
+    end
+  end
+
+  defp unescape(html) do
+    html
+    |> String.replace("&lt;", "<")
+    |> String.replace("&gt;", ">")
+    |> String.replace("&quot;", "\"")
+    |> String.replace("&#39;", "'")
+    |> String.replace("&amp;", "&")
+  end
+
   # %{file => %{da: %{line => count}, lf: n, lh: n}}
   defp parse_lcov(content) do
     assert String.ends_with?(content, "end_of_record\n")
