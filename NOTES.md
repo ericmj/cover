@@ -104,14 +104,14 @@ So the instrumented test run costs 1.00x to 1.07x, and the parent `mix cover` VM
 Other costs:
 
 * Compiling: ecto `mix compile --force` (project only), 5 interleaved runs each, median 1.03 s plain and 1.25 s with the transform (1.22x), load 7.3 to 7.6 (`bench/results/compile_ecto.tsv`). The transform translates each module a second time and the forms go through `erl_lint` (README 2.8).
-* Beam size: total `.beam` bytes of the project's own ebin, plain vs `_build/cover_test`: decimal 260,068 → 281,176 (+8.1%), hex_solver 458,588 → 486,384 (+6.1%), ecto 1,963,616 → 2,102,780 (+7.1%).
-* The first `mix cover` compiles every dep into `_build/cover_test` once.
+* Beam size: total `.beam` bytes of the project's own ebin, plain vs `_build/test/cover`: decimal 260,068 → 281,176 (+8.1%), hex_solver 458,588 → 486,384 (+6.1%), ecto 1,963,616 → 2,102,780 (+7.1%).
+* The first `mix cover` compiles every dep into `_build/test/cover` once.
 
 ## Answers to the open questions
 
 ### Design 3.1: does `MIX_BUILD_PATH` keep deps and the project consistent?
 
-Yes. `MIX_BUILD_PATH=_build/cover_test` gives the child its own deps, project and consolidated protocols, and Mix's staleness tracking works inside it: later runs recompile nothing. `_build/test` is never touched (`test/mix_cover_test.exs` checks it). Three things in 3.1 didn't work as written:
+Yes. `MIX_BUILD_PATH=_build/test/cover` gives the child its own deps, project and consolidated protocols, and Mix's staleness tracking works inside it: later runs recompile nothing. The child never compiles into `_build/test/lib` (`test/mix_cover_test.exs` checks it), and `mix test` and `mix compile` without Cover don't touch `_build/test/cover`. Three things in 3.1 didn't work as written:
 
 1. `ERL_LIBS` alone doesn't make the transform available. Mix prunes code paths that aren't deps before compiling (`compile.all.ex:53`), so the child VM loads the module at start with `-eval code:ensure_loaded(cover_transform)` in `ELIXIR_ERL_OPTIONS`. A loaded module stays loaded after its path is removed.
 2. The transform can't be a module of the Cover package (`src/`): when the child compiles the `cover` dep, Mix purges a module before compiling a source file of the same name (`compile.erlang.ex:95`), and then no parse transform is loaded. It lives in `priv/cover_transform.erl`, and `mix cover` compiles it into the child's build.
@@ -169,7 +169,7 @@ HTML: `cover/index.html` lists each module, sorted by name, with the percentage 
 
 Each child's `Cover.start/2` resets the counters of the modules in its own compile path before its tests and collects them right after, so a module's counts come from its own app's tests: calls from another app's tests aren't counted, which matches what Mix's docs say about `mix test --cover` in umbrellas ("coverage itself is not measured across the projects"). Collection only looks at beams in the child's compile path (with consolidated protocols taken from the child's consolidation path), so a protocol of app A consolidated into app B's consolidation path isn't reported twice.
 
-With `COVER_EXPORT` set (only in umbrellas), the child's callback writes its results to `_build/cover_test/cover_export/<app>.etf` instead of a report. When the child VM exits, `mix cover` merges the exports and writes one report in the umbrella root's `cover/`, with the umbrella's `test_coverage` options, as `mix test.coverage` does with exported coverage. The export directory is emptied before each run, so an app whose tests didn't run (`mix cover apps/a/test`) isn't in the report.
+With `COVER_EXPORT` set (only in umbrellas), the child's callback writes its results to `_build/test/cover/cover_export/<app>.etf` instead of a report. When the child VM exits, `mix cover` merges the exports and writes one report in the umbrella root's `cover/`, with the umbrella's `test_coverage` options, as `mix test.coverage` does with exported coverage. The export directory is emptied before each run, so an app whose tests didn't run (`mix cover apps/a/test`) isn't in the report.
 
 This differs from `mix test --cover` with Mix's own tool in an umbrella: that writes one report per child in `apps/<app>/cover`, each with its own summary and threshold (checked on Elixir 1.20.5 with this repo's umbrella fixture). One report for all children is what `mix test --cover --export-coverage default` followed by `mix test.coverage` gives.
 
@@ -182,7 +182,7 @@ When the total is below `test_coverage: [summary: [threshold: n]]` (default 90),
 
 ## `counts: false`
 
-`test_coverage: [counts: false]` makes `mix cover` start the child VM with `+JPcover line` instead of `+JPcover line_counters` (design 3.4). The build in `_build/cover_test` is the same for both modes: the mode is chosen when modules are loaded, not when they're compiled. In an umbrella the umbrella's option decides, because the child apps share one VM.
+`test_coverage: [counts: false]` makes `mix cover` start the child VM with `+JPcover line` instead of `+JPcover line_counters` (design 3.4). The build in `_build/test/cover` is the same for both modes: the mode is chosen when modules are loaded, not when they're compiled. In an umbrella the umbrella's option decides, because the child apps share one VM.
 
 What the VM returns in `line` mode, checked on OTP 27.3.4.18, 28.5 and 29.2 with a module compiled with `line_coverage` and loaded under `+JPcover line`:
 
@@ -198,7 +198,7 @@ The file is lost, so when a module has probes on the same line number in two fil
 
 ## Partitions and merging
 
-`mix test` passes the coverage tool an `:export` name: the project's `test_coverage: [export: name]`, else `--export-coverage name`, else `MIX_TEST_PARTITION` when `--partitions` is above 1 (`mix/tasks/test.ex`). With a name, `Cover.start/2` writes `<output>/<name>.cover` instead of a report, and prints Mix's "Run ... once all exports complete" message naming `mix cover.report`. No summary or threshold runs then, as with Mix's tool. In an umbrella, the children still export to `_build/cover_test/cover_export`, and `mix cover` computes the same name from its own arguments, the environment and the umbrella's `test_coverage`, then writes the merged results of all children to the umbrella's `<output>/<name>.cover`. A partition in which no app has test files writes nothing, because `mix test` returns before calling the coverage callback ("There are no tests to run"), the same as with Mix's tool.
+`mix test` passes the coverage tool an `:export` name: the project's `test_coverage: [export: name]`, else `--export-coverage name`, else `MIX_TEST_PARTITION` when `--partitions` is above 1 (`mix/tasks/test.ex`). With a name, `Cover.start/2` writes `<output>/<name>.cover` instead of a report, and prints Mix's "Run ... once all exports complete" message naming `mix cover.report`. No summary or threshold runs then, as with Mix's tool. In an umbrella, the children still export to `_build/test/cover/cover_export`, and `mix cover` computes the same name from its own arguments, the environment and the umbrella's `test_coverage`, then writes the merged results of all children to the umbrella's `<output>/<name>.cover`. A partition in which no app has test files writes nothing, because `mix test` returns before calling the coverage callback ("There are no tests to run"), the same as with Mix's tool.
 
 An export is `term_to_binary` of the collected results (`%{modules: ..., not_instrumented: ...}`, the shape `Cover.Collect.collect/2` returns) plus `version: 1` and `digests`, the MD5 of each source file the results have lines in, read when the export is written. The extension is `.cover`, not Mix's `.coverdata`, so `mix test.coverage` doesn't try to import it.
 

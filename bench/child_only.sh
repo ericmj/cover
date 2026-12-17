@@ -33,12 +33,12 @@ child() {
   local dir="$WORK_DIR/$1"
   shift
   env COVER_TOOL=cover \
-    MIX_BUILD_PATH="$dir/_build/cover_test" \
+    MIX_BUILD_PATH="$dir/_build/test/cover" \
     ERL_COMPILER_OPTIONS='[{parse_transform,cover_transform}]' \
-    ERL_LIBS="$dir/_build/cover_test/cover_transform" \
+    ERL_LIBS="$dir/_build/test/cover/cover_transform" \
     ELIXIR_ERL_OPTIONS='+JPcover line_counters -eval code:ensure_loaded(cover_transform)' \
     COVER_ROOT="$dir" \
-    COVER_EXCLUDE="$dir/deps:$dir/_build/cover_test" \
+    COVER_EXCLUDE="$dir/deps:$dir/_build/test/cover" \
     "$@"
 }
 

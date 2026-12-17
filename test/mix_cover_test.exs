@@ -45,7 +45,7 @@ defmodule Mix.Tasks.CoverTest.Project do
            ]
 
     # Instrumented beams live in their own build path.
-    assert File.exists?(Path.join(dir, "_build/cover_test/lib/sample/ebin/Elixir.Sample.beam"))
+    assert File.exists?(Path.join(dir, "_build/test/cover/lib/sample/ebin/Elixir.Sample.beam"))
     refute File.exists?(Path.join(dir, "_build/test/lib/sample"))
   end
 
@@ -411,7 +411,7 @@ defmodule Mix.Tasks.CoverTest.Umbrella do
            ]
 
     # Every module of the apps is instrumented, in the cover build path.
-    assert File.exists?(Path.join(dir, "_build/cover_test/lib/beta/ebin/Elixir.Beta.beam"))
+    assert File.exists?(Path.join(dir, "_build/test/cover/lib/beta/ebin/Elixir.Beta.beam"))
     refute output =~ "aren't instrumented"
   end
 end

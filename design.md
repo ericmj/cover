@@ -52,7 +52,7 @@ Constraints that shape the rest of this section:
 
 Proposal: `mix cover` starts `mix test` in a child OS process with
 
-- `MIX_BUILD_PATH` (or `MIX_BUILD_ROOT`) pointing at a separate build directory, for example `_build/cover_test`, so instrumented beams live apart and Mix's own staleness tracking works within that directory;
+- `MIX_BUILD_PATH` (or `MIX_BUILD_ROOT`) pointing at a separate build directory, for example `_build/test/cover`, so instrumented beams live apart and Mix's own staleness tracking works within that directory;
 - `ERL_COMPILER_OPTIONS` naming the transform;
 - `ERL_LIBS` (or `-pa`) so the transform module loads before anything compiles;
 - `ELIXIR_ERL_OPTIONS="+JPcover line_counters"` so instrumented modules load with native counters.

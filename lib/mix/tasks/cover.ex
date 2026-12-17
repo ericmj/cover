@@ -13,8 +13,8 @@ defmodule Mix.Tasks.Cover do
 
   The tests run in a child OS process with:
 
-    * `MIX_BUILD_PATH` set to `_build/cover_test`, so instrumented beams never
-      mix with the ones in `_build/test`
+    * `MIX_BUILD_PATH` set to `_build/test/cover`, so instrumented beams never
+      mix with the ones in `_build/test/lib`
     * `ERL_COMPILER_OPTIONS` naming the `cover_transform` parse transform, and
       `ERL_LIBS` pointing at a copy of it, so every module the child compiles
       goes through it
@@ -83,7 +83,7 @@ defmodule Mix.Tasks.Cover do
     # `counts: false` stores one byte per probe instead of a shared counter,
     # which CPU-bound code run by many processes at once contends on.
     mode = if Keyword.get(opts, :counts, true), do: "line_counters", else: "line"
-    build = Path.join(Path.dirname(Mix.Project.build_path()), "cover_test")
+    build = Path.join(Mix.Project.build_path(), "cover")
     libs = prepare_build(build, config)
     export = Mix.Project.umbrella?(config) && Path.join(build, "cover_export")
 

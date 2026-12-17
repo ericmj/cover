@@ -30,7 +30,7 @@ mix cover.report
 ```
 
 `mix cover` runs `mix test --cover` in a child VM that compiles the project
-into `_build/cover_test` with Cover's parse transform, and writes a text
+into `_build/test/cover` with Cover's parse transform, and writes a text
 report per module to `cover/` in the format of `mix test --cover
 --coverage-format text`.
 
