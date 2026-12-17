@@ -93,6 +93,145 @@ defmodule Cover.ReportTest do
     end
   end
 
+  describe "summary" do
+    setup do
+      shell = Mix.shell()
+      Mix.shell(Mix.Shell.Process)
+      on_exit(fn -> Mix.shell(shell) end)
+    end
+
+    # One module with one of its two lines covered: 50% in total.
+    defp write_summary(dir, opts) do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      results = %{modules: %{Own => %{source: own, files: %{own => %{2 => 1, 4 => 0}}}}}
+      Cover.Report.write(Map.put(results, :not_instrumented, []), [output: dir] ++ opts)
+      messages()
+    end
+
+    defp messages do
+      receive do
+        {:mix_shell, :info, [message]} -> [IO.iodata_to_binary(message) | messages()]
+      after
+        0 -> []
+      end
+    end
+
+    test "passes when the total equals the threshold", %{dir: dir} do
+      # A total below the threshold registers exit status 3 for the test VM,
+      # so `mix cover` tests check that end to end.
+      messages = write_summary(dir, summary: [threshold: 50])
+      assert Enum.any?(messages, &(&1 =~ ~r/\|\s+50\.00%\s+\|\s+Own\s+\|/))
+      assert Enum.any?(messages, &(&1 =~ ~r/\|\s+50\.00%\s+\|\s+Total\s+\|/))
+      refute Enum.any?(messages, &(&1 =~ "threshold not met"))
+    end
+
+    test "prints no summary and checks no threshold with summary: false", %{dir: dir} do
+      messages = write_summary(dir, summary: false)
+      refute Enum.any?(messages, &(&1 =~ "| Percentage |"))
+      refute Enum.any?(messages, &(&1 =~ "threshold not met"))
+    end
+  end
+
+  describe "export/2 and merge/2" do
+    # Exports `lines` of Own in lib/own.ex and lib/kept.ex.
+    defp export(dir, name, lines, not_instrumented \\ []) do
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+      files = %{own => lines[:own], kept => lines[:kept]}
+
+      results = %{
+        modules: %{Own => %{source: own, files: files}},
+        not_instrumented: not_instrumented
+      }
+
+      path = Path.join(dir, "cover/#{name}.cover")
+      Cover.Report.export(results, path)
+      path
+    end
+
+    test "sums the counts of each module, file and line", %{dir: dir} do
+      write_sources(dir)
+      a = export(dir, "a", [own: %{2 => 3, 4 => 0}, kept: %{3 => 1}], [{:a, :erlang}])
+
+      b =
+        export(dir, "b", [own: %{2 => 1, 4 => 2}, kept: %{3 => 0, 5 => 1}], [
+          {:a, :erlang},
+          {B, :no_debug_info}
+        ])
+
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+
+      assert Cover.Report.merge([a, b], []) == %{
+               modules: %{
+                 Own => %{
+                   source: own,
+                   files: %{own => %{2 => 4, 4 => 2}, kept => %{3 => 1, 5 => 1}}
+                 }
+               },
+               not_instrumented: [{B, :no_debug_info}, {:a, :erlang}]
+             }
+    end
+
+    test "counts a line as 1 when it ran in any export with counts: false", %{dir: dir} do
+      write_sources(dir)
+      a = export(dir, "a", own: %{2 => 1, 4 => 0}, kept: %{3 => 3})
+      b = export(dir, "b", own: %{2 => 1, 4 => 0}, kept: %{3 => 0})
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+
+      assert Cover.Report.merge([a, b], counts: false).modules[Own].files ==
+               %{own => %{2 => 1, 4 => 0}, kept => %{3 => 1}}
+    end
+
+    test "stores paths relative to the project root", %{dir: dir} do
+      # Partitions on different CI machines often check out at different
+      # paths. An export stores paths relative to the directory it was
+      # written from, and merge/2 expands them against its own.
+      write_sources(dir)
+      a = export(dir, "a", own: %{2 => 1}, kept: %{})
+      relative = Path.join(dir, "lib/own.ex")
+      kept = Path.join(dir, "lib/kept.ex")
+
+      assert %{modules: %{Own => %{source: ^relative, files: files}}, digests: digests} =
+               a |> File.read!() |> :erlang.binary_to_term()
+
+      assert Map.keys(files) == Enum.sort([relative, kept])
+      assert Map.keys(digests) == Enum.sort([relative, kept])
+
+      # An export from a checkout elsewhere, with the same sources.
+      other =
+        :erlang.term_to_binary(%{
+          version: 1,
+          modules: %{Own => %{source: relative, files: %{relative => %{2 => 2}}}},
+          not_instrumented: [],
+          digests: Map.take(digests, [relative])
+        })
+
+      b = Path.join(dir, "cover/b.cover")
+      File.write!(b, other)
+      own = Path.expand(relative)
+
+      assert Cover.Report.merge([a, b], []).modules[Own] ==
+               %{source: own, files: %{own => %{2 => 3}, Path.expand(kept) => %{}}}
+    end
+
+    test "raises when a source file differs between two exports", %{dir: dir} do
+      write_sources(dir)
+      a = export(dir, "a", own: %{2 => 1}, kept: %{})
+      own = Path.join(dir, "lib/own.ex")
+      File.write!(own, File.read!(own) <> "# changed\n")
+      b = export(dir, "b", own: %{2 => 1}, kept: %{})
+
+      message =
+        "Can't merge the coverage exports #{a} and #{b}: " <>
+          "they were made from different versions of #{own}"
+
+      assert_raise Mix.Error, message, fn -> Cover.Report.merge([a, b], []) end
+    end
+  end
+
   describe "lcov" do
     test "writes one record per source file with the summed counts", %{dir: dir} do
       modules = modules(dir)
