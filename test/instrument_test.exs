@@ -1,0 +1,557 @@
+defmodule Cover.InstrumentTest do
+  use ExUnit.Case, async: true
+
+  import Cover.TestHelpers, only: [compile_string: 2, purge: 1]
+
+  # Each test compiles a module in the test VM, reads its expanded
+  # definitions from the debug info and instruments them with
+  # Cover.Instrument.definitions/3. assert_probes/1 compares the lines that
+  # get probes with the lines marked `# probe` (or `# probes: N` for N
+  # probes) in the source. The rules are in design.md 3.2 and NOTES.md
+  # "Line counting as built".
+
+  describe "statements" do
+    test "every statement of a body gets a probe on its first line" do
+      assert_probes("""
+      def f(x) do
+        a = id(x) # probe
+        b = # probe
+          a
+        {a, b} # probe
+      end
+      """)
+    end
+
+    test "a statement starts on the line of its first sub-expression" do
+      # The pipeline's input and the left side of `=` come before the line
+      # of the call or the match. The probe before the statement is on the
+      # input's line, and the stage gets its own (see "calls").
+      {definitions, _probes} =
+        assert_probes("""
+        def f(x) do
+          x # probe
+          |> id() # probe
+        end
+
+        def g(x) do
+          {a, # probe
+           b} = x
+          a + b # probe
+        end
+        """)
+
+      assert body(definitions, {:f, 1}) == "hit() id(hit(x))"
+    end
+
+    test "a literal body is counted on its clause's line" do
+      # Literals carry no line, so the clause's line is used (design.md 7.3).
+      assert_probes("""
+      def f(:a), do: :ok # probe
+
+      def f(x) # probe
+          when is_integer(x) and
+                 x > 0 do
+        :positive
+      end
+
+      def g(x) do
+        case x do # probe
+          1 -> # probe
+            :one
+        end
+      end
+      """)
+    end
+  end
+
+  describe "calls" do
+    test "a call on a line no probe counted yet gets a probe after its first argument" do
+      {definitions, _probes} =
+        assert_probes("""
+        def f(s) do
+          s # probe
+          |> String.trim() # probe
+          |> String.upcase() # probe
+        end
+        """)
+
+      assert body(definitions, {:f, 1}) == "hit() String.upcase(hit(String.trim(hit(s))))"
+    end
+
+    test "a call without arguments gets a probe before it" do
+      {definitions, _probes} =
+        assert_probes("""
+        def f(x) do
+          id(x) |> # probe
+            Map.put( # probe
+              zero(), # probe
+              1
+            )
+        end
+
+        defp zero, do: 0 # probe
+        """)
+
+      assert body(definitions, {:f, 1}) == "hit() Map.put(hit(id(x)), (hit() zero()), 1)"
+    end
+
+    test "arguments on later lines get probes when they're calls" do
+      assert_probes("""
+      def f(x) do
+        Map.put( # probe
+          %{},
+          id(x), # probe
+          [
+            x,
+            id(x) # probe
+          ]
+        )
+      end
+      """)
+    end
+  end
+
+  describe "branching constructs" do
+    test "a branching construct on a line no probe counted yet gets a probe before it" do
+      {definitions, _probes} =
+        assert_probes("""
+        def f(x) do
+          id( # probe
+            case x do # probe
+              1 -> id(1) # probe
+              _ -> id(2) # probe
+            end
+          )
+        end
+        """)
+
+      assert body(definitions, {:f, 1}) =~ "hit() id((hit() case x do"
+    end
+
+    test "a case on a later line than its subject counts that line after the subject" do
+      # The `&&` on line 4 runs once its left operand (lines 2 to 4) ran.
+      {definitions, _probes} =
+        assert_probes("""
+        def f(x) do
+          if x do # probe
+            id(x) # probe
+          end && id(x) # probe
+        end
+        """)
+
+      assert body(definitions, {:f, 1}) =~ ~r/^hit\(\) case hit\(case x do .* end\) do /
+    end
+
+    test "case, receive and fn clause bodies get probes" do
+      assert_probes("""
+      def f(x) do
+        case x do # probe
+          1 ->
+            id(1) # probe
+        end
+
+        receive do # probe
+          {:msg, value} ->
+            id(value) # probe
+        after
+          0 ->
+            id(0) # probe
+        end
+
+        Enum.map([x], fn # probe
+          y -> id(y) # probe
+        end)
+      end
+      """)
+    end
+
+    test "cond conditions and bodies get probes, a literal condition doesn't" do
+      # The variable `y` gets a probe as a condition only.
+      assert_probes("""
+      def f(x, y) do
+        cond do # probe
+          x == 1 -> :one # probe
+          y -> # probe
+            id(2) # probe
+          true ->
+            id(3) # probe
+        end
+      end
+      """)
+    end
+
+    test "with clauses, bodies and else clauses get probes" do
+      # The clauses on lines of their own evaluate variables only, which
+      # get probes as clauses.
+      assert_probes("""
+      def f(x) do
+        with {:ok, a} <- x, # probe
+             {:ok, b} <- a, # probe
+             c = b do # probe
+          id(c) # probe
+        else
+          :error ->
+            id(:error) # probe
+        end
+      end
+      """)
+    end
+
+    test "for generators, filters, bodies and reduce clauses get probes" do
+      # The generators and the filter on lines of their own evaluate
+      # variables only, which get probes as steps.
+      assert_probes("""
+      def f(list) do
+        for x <- list, # probe
+            y <- x, # probe
+            <<z <- y>>, # probe
+            z do # probe
+          id(z) # probe
+        end
+      end
+
+      def g(list) do
+        for x <- list, reduce: 0 do # probe
+          acc ->
+            acc + x # probe
+        end
+      end
+      """)
+    end
+
+    test "try bodies and rescue, catch, else and after clauses get probes" do
+      assert_probes("""
+      def f(x) do
+        try do # probe
+          id(x) # probe
+        rescue
+          e in ArgumentError ->
+            id(e) # probe
+        catch
+          :thrown ->
+            id(:caught) # probe
+        else
+          value ->
+            id(value) # probe
+        after
+          id(:after) # probe
+        end
+      end
+      """)
+    end
+  end
+
+  describe "one probe per line and path" do
+    test "a probe is skipped when an earlier probe on the same path counted its line" do
+      assert_probes("""
+      def f(x) do
+        x |> id() |> id() # probe
+        if x, do: id(1), else: id(2) # probe
+      end
+      """)
+    end
+
+    test "probes in different branches on one line are all kept" do
+      # A branch may not run, so a probe in one never replaces a probe in
+      # another.
+      assert_probes("""
+      def f(x) do
+        case x do # probe
+          1 -> id(1); _ -> id(2) # probes: 2
+        end
+      end
+      """)
+    end
+
+    test "a probe on every path removes an earlier branch's probe on its line" do
+      # `b |> id()` runs in a branch of the first `&&`, on the line of the
+      # second `&&`, whose probe runs on every path once its left operand
+      # ran. The branch's probe is removed and the ids are numbered again.
+      {definitions, probes} =
+        assert_probes("""
+        def f(a, b) do
+          a && # probe
+            b |> id() && # probe
+            id(b) # probe
+        end
+        """)
+
+      assert Enum.map(probes, &elem(&1, 0)) == Enum.to_list(1..length(probes))
+      assert hit_ids(definitions) == Enum.map(probes, &elem(&1, 0))
+      # The removed probe was the one after `b`.
+      assert body(definitions, {:f, 2}) =~
+               ~r/^hit\(\) case hit\(case a do .* -> id\(b\) end\) do /
+    end
+
+    test "an anonymous function's probes are independent of the probes around it" do
+      # The function's body may run any number of times, or never: the
+      # probe of `|> id()` on its last line is neither skipped nor replaces
+      # the body's probe.
+      assert_probes("""
+      def f(list) do
+        Enum.map(list, fn x -> # probe
+          id(x) end) |> id() # probes: 2
+      end
+      """)
+    end
+  end
+
+  describe "definitions without probes" do
+    test "macros" do
+      assert_probes("""
+      defmacro m(x) do
+        quote do: unquote(x) * 2
+      end
+      """)
+    end
+
+    test "clauses generated for default arguments" do
+      # f/1 only calls f/2. A `super` the user writes keeps its probe.
+      {definitions, _probes} =
+        assert_probes("""
+        def f(a, b \\\\ 2) do
+          a + b # probe
+        end
+
+        def g(x), do: x # probe
+        defoverridable g: 1
+        def g(x), do: super(x) # probe
+        """)
+
+      assert body(definitions, {:f, 1}) =~ ~r/^super\(\w+, 2\)$/
+    end
+
+    test "__struct__/0 and __struct__/1" do
+      {definitions, _probes} =
+        assert_probes("""
+        defstruct a: 1
+
+        def new, do: %__MODULE__{} # probe
+        """)
+
+      assert {:__struct__, 0} in Enum.map(definitions, &elem(&1, 0))
+      assert {:__struct__, 1} in Enum.map(definitions, &elem(&1, 0))
+    end
+
+    test "a body that is a variable from a macro's context" do
+      # A pass-through variable is code the macro generated, not the user's.
+      macros =
+        compile_module("""
+        defmacro identity(name) do
+          quote do
+            def unquote(name)(x), do: x
+          end
+        end
+        """)
+
+      assert_probes("""
+      require #{inspect(macros)}
+      #{inspect(macros)}.identity(:generated)
+
+      def written(x), do: x # probe
+      """)
+    end
+
+    test "definitions include? rejects" do
+      assert_probes(
+        """
+        def f(x) do
+          id(x)
+        end
+
+        def g(x) do
+          id(x) # probe
+        end
+        """,
+        fn {name, _arity}, _file -> name != :f end
+      )
+    end
+  end
+
+  describe "lines in other files" do
+    test "a clause from a location: :keep macro is filed under the macro's file" do
+      # Elixir stores the macro's file relative to the current directory.
+      kept_file = Path.join(File.cwd!(), "tmp/#{inspect(__MODULE__)}/kept.ex")
+
+      kept =
+        compile_module(
+          """
+          defmacro __using__(_opts) do
+            quote location: :keep do
+              def kept(x) do
+                id(x)
+              end
+
+              def handle(:known), do: :known
+            end
+          end
+          """,
+          kept_file
+        )
+
+      own_file = unit_path("own.ex")
+
+      {_source, _definitions, probes} =
+        instrument(
+          """
+          use #{inspect(kept)}
+
+          def handle(_other), do: :unknown
+          """,
+          file: own_file
+        )
+
+      # The macro's kept/1 and handle/1 clauses at their lines in its file,
+      # the caller's handle/1 clause and id/1 in the caller's file.
+      assert Enum.sort(for {_id, file, line} <- probes, do: {file, line}) ==
+               Enum.sort([{kept_file, 5}, {kept_file, 8}, {own_file, 4}, {own_file, 6}])
+
+      # include? gets each clause's file: the caller's own clause of
+      # handle/1 stays instrumented without the macro's.
+      {_source, _definitions, probes} =
+        instrument(
+          """
+          use #{inspect(kept)}
+
+          def handle(_other), do: :unknown
+          """,
+          file: own_file,
+          include?: fn _tuple, file -> file == own_file end
+        )
+
+      assert Enum.sort(for {_id, file, line} <- probes, do: {file, line}) ==
+               [{own_file, 4}, {own_file, 6}]
+    end
+
+    test "a clause under @file is filed under that file" do
+      own_file = unit_path("own.ex")
+      other_file = unit_path("other.eex")
+
+      {_source, _definitions, probes} =
+        instrument(
+          """
+          @file #{inspect(other_file)}
+          def literal, do: :ok
+
+          @file {#{inspect(other_file)}, 20}
+          def kept_line, do: :ok
+
+          @file #{inspect(other_file)}
+          def call(x) do
+            id(x)
+          end
+          """,
+          file: own_file
+        )
+
+      # `@file` without a line gives the clause line 0, so literal/0's
+      # literal body has no line to count on. kept_line/0's literal body is
+      # counted on the line `@file` gives, call/1's statement on its own line
+      # in the other file, and id/1 is in the module's own file.
+      assert Enum.sort(for {_id, file, line} <- probes, do: {file, line}) ==
+               Enum.sort([{other_file, 20}, {other_file, 10}, {own_file, 13}])
+    end
+  end
+
+  ## Helpers
+
+  @id "defp id(x), do: x"
+
+  defp unit_path(name) do
+    Path.join([System.tmp_dir!(), "cover_unit_#{System.unique_integer([:positive])}", name])
+  end
+
+  # Compiles `body` as a module of its own, outside the transform's root.
+  # Returns the module, which stays loaded for the test.
+  defp compile_module(body, file \\ nil) do
+    name = Module.concat(__MODULE__, "M#{System.unique_integer([:positive])}")
+    file = file || unit_path("#{inspect(name)}.ex")
+    source = "defmodule #{inspect(name)} do\n#{body}\nend\n"
+    {[{^name, _binary}], _} = Code.with_diagnostics(fn -> compile_string(source, file) end)
+    on_exit(fn -> purge([name]) end)
+    name
+  end
+
+  # Compiles `body` as a module of its own, with `id/1` defined after it,
+  # and instruments its definitions. Returns the module source, the
+  # instrumented definitions and the probes.
+  defp instrument(body, opts) do
+    name = Module.concat(__MODULE__, "M#{System.unique_integer([:positive])}")
+    file = opts[:file] || unit_path("#{inspect(name)}.ex")
+    include? = opts[:include?] || fn _tuple, _file -> true end
+    source = "defmodule #{inspect(name)} do\n#{body}\n#{@id}\nend\n"
+    {[{^name, binary}], _} = Code.with_diagnostics(fn -> compile_string(source, file) end)
+    purge([name])
+
+    {:ok, {^name, [debug_info: {:debug_info_v1, backend, data}]}} =
+      :beam_lib.chunks(binary, [:debug_info])
+
+    {:ok, %{definitions: definitions, file: ^file}} =
+      backend.debug_info(:elixir_v1, name, data, [])
+
+    {definitions, probes} = Cover.Instrument.definitions(definitions, file, include?)
+    {source, definitions, probes}
+  end
+
+  # Asserts that the lines with probes in the module's own file, apart from
+  # `id/1`'s, are the lines marked `# probe` or `# probes: N`. Returns the
+  # instrumented definitions and the probes.
+  defp assert_probes(body, include? \\ nil) do
+    {source, definitions, probes} = instrument(body, include?: include?)
+    lines = String.split(source, "\n")
+    text = &String.trim(Enum.at(lines, &1 - 1))
+
+    marked =
+      for {line_text, line} <- Enum.with_index(lines, 1),
+          match <- [Regex.run(~r/# probes?(?:: (\d+))?$/, line_text)],
+          match do
+        n = Enum.at(match, 1)
+        {line, if(n, do: String.to_integer(n), else: 1), text.(line)}
+      end
+
+    actual =
+      probes
+      |> Enum.reject(fn {_id, _file, line} -> Enum.at(lines, line - 1) == @id end)
+      |> Enum.frequencies_by(fn {_id, _file, line} -> line end)
+      |> Enum.sort()
+      |> Enum.map(fn {line, n} -> {line, n, text.(line)} end)
+
+    assert actual == marked
+    {definitions, probes}
+  end
+
+  # The instrumented body of the first clause of `tuple` as code on one
+  # line, with `hit()` for a probe before an expression and `hit(expr)` for
+  # a probe after `expr`.
+  defp body(definitions, tuple) do
+    {^tuple, _kind, _meta, [{_clause_meta, _args, _guards, body} | _]} =
+      List.keyfind(definitions, tuple, 0)
+
+    body
+    |> Macro.prewalk(fn
+      {{:., _, [:cover_probe, :hit]}, _, [_id | args]} -> {:hit, [], args}
+      {form, _meta, args} -> {form, [], args}
+      other -> other
+    end)
+    |> Macro.to_string()
+    |> String.replace(~r/\s+/, " ")
+    |> String.replace(~r/\( | \)/, fn paren -> String.trim(paren) end)
+  end
+
+  # The ids of the probes in `definitions`, sorted.
+  defp hit_ids(definitions) do
+    for {_tuple, _kind, _meta, clauses} <- definitions,
+        {_clause_meta, _args, _guards, body} <- clauses,
+        reduce: [] do
+      ids ->
+        {_, ids} =
+          Macro.prewalk(body, ids, fn
+            {{:., _, [:cover_probe, :hit]}, _, [id | _]} = ast, ids -> {ast, [id | ids]}
+            ast, ids -> {ast, ids}
+          end)
+
+        ids
+    end
+    |> Enum.sort()
+  end
+end
