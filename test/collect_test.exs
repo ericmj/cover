@@ -152,7 +152,7 @@ defmodule Cover.CollectTest do
       # Mox.defmock/2 defines a module in the caller's compile path with
       # deps/mox/lib/mox.ex as its source.
       mock = name("Mock")
-      dep = Path.join(System.tmp_dir!(), "cover_collect_dep")
+      dep = Path.expand(Path.join(System.tmp_dir!(), "cover_collect_dep"))
 
       write_beams(
         paths.compile_path,
