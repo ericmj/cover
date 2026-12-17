@@ -125,6 +125,13 @@ defmodule Golden.OnLoad do
   def load, do: :persistent_term.put(Golden.OnLoad, :loaded) # cov: 1
 end
 
+defmodule Golden.Overridden do
+  def value(x), do: x # cov: 1
+  defoverridable value: 1
+
+  def value(x), do: super(x) # cov: 1
+end
+
 defmodule Golden.ConstructsCalls do
   def run do
     alias Golden.Constructs, as: C
@@ -152,6 +159,7 @@ defmodule Golden.ConstructsCalls do
     C.anonymous(&Function.identity/1, 1)
     C.variables(1, 2)
     C.inlining(1)
+    Golden.Overridden.value(1)
     :ok
   end
 end

@@ -130,10 +130,12 @@ defmodule Cover.Instrument do
     end
   end
 
-  # Clauses generated for default arguments only call the full clause.
-  defp def_clause({_meta, _args, _guards, {:super, super_meta, _}} = clause) do
-    if Keyword.get(super_meta, :default), do: clause, else: instrument_def_clause(clause)
-  end
+  # Clauses generated for default arguments only call the full clause, with
+  # more arguments. A `super` the user writes takes as many arguments as its
+  # clause.
+  defp def_clause({_meta, args, _guards, {:super, _, super_args}} = clause)
+       when length(super_args) > length(args),
+       do: clause
 
   defp def_clause(clause), do: instrument_def_clause(clause)
 
