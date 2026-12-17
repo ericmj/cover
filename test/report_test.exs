@@ -93,6 +93,61 @@ defmodule Cover.ReportTest do
     end
   end
 
+  describe "text" do
+    setup do
+      shell = Mix.shell()
+      Mix.shell(Mix.Shell.Process)
+      on_exit(fn -> Mix.shell(shell) end)
+    end
+
+    test "appends a section per file with branch points", %{dir: dir} do
+      write_sources(dir)
+      modules = modules(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+
+      ok = %{
+        line: 4,
+        column: 3,
+        construct: :case,
+        arms: [
+          %{label: "{:ok, _}", line: 4, column: 7, count: 3},
+          %{label: "{:error, _}", line: 5, column: 7, count: 0}
+        ]
+      }
+
+      branches = %{
+        own => [ok, point(2, nil, [1, 0], :if)],
+        kept => [point(3, 9, [2, 2], :&&)]
+      }
+
+      text = fn modules, output ->
+        results = %{modules: modules, not_instrumented: []}
+        Cover.Report.write(results, output: output, summary: false)
+        text = File.read!(Path.join(output, "Elixir.Own.txt"))
+        String.replace(text, ~r/by COVER .*\n/, "by COVER\n")
+      end
+
+      without = text.(modules, Path.join(dir, "without"))
+      with = text.(put_in(modules[Own][:branches], branches), Path.join(dir, "with"))
+
+      # The file sections stay byte for byte the same.
+      assert with == """
+             #{without}
+             Branches in #{own}
+             2:- if  a0=1 a1=0
+             4:3 case  {:ok, _}=3 {:error, _}=0
+
+             Branches in #{kept}
+             3:9 &&  a0=2 a1=2
+             """
+
+      # A module without points, or with an empty list for a file.
+      empty = put_in(modules[Own][:branches], %{own => []})
+      assert text.(empty, Path.join(dir, "empty")) == without
+    end
+  end
+
   describe "summary" do
     setup do
       shell = Mix.shell()

@@ -70,8 +70,8 @@ defmodule Cover.Report do
   end
 
   defp write_format(:text, results, output) do
-    for {module, %{source: source, files: files}} <- results do
-      text(source, files, Path.join(output, "#{module}.txt"))
+    for {module, %{source: source, files: files} = result} <- results do
+      text(source, files, branches(result), Path.join(output, "#{module}.txt"))
     end
   end
 
@@ -238,8 +238,10 @@ defmodule Cover.Report do
   # Each section has the layout of OTP cover's analyse_to_file/3 without the
   # html option. The module's own source file comes first, then each other
   # file the module has lines in (`location: :keep`, EEx templates), sorted,
-  # each after a blank line.
-  defp text(source, files, path) do
+  # each after a blank line. A section per file with branch points follows,
+  # in the same order, with one line per point: its position, construct and
+  # each arm's label and count.
+  defp text(source, files, branches, path) do
     {{y, mo, d}, {h, mi, s}} = :calendar.local_time()
     pad = &String.pad_leading(Integer.to_string(&1), 2, "0")
     timestamp = "#{y}-#{pad.(mo)}-#{pad.(d)} at #{pad.(h)}:#{pad.(mi)}:#{pad.(s)}"
@@ -250,8 +252,35 @@ defmodule Cover.Report do
         section(file, Map.fetch!(files, file), timestamp)
       end
 
-    File.write!(path, Enum.intersperse(sections, "\n"))
+    branch_sections =
+      for file <- [source | others],
+          points = Map.get(branches, file, []),
+          points != [],
+          do: branch_section(file, points)
+
+    File.write!(path, Enum.intersperse(sections ++ branch_sections, "\n"))
   end
+
+  defp branch_section(file, points) do
+    lines =
+      for point <- Enum.sort_by(points, &{&1.line, &1.column}) do
+        [
+          [Integer.to_string(point.line), ":", column(point.column), " "],
+          to_string(point.construct),
+          " ",
+          for(
+            arm <- point.arms,
+            do: [" ", to_string(arm.label), "=", Integer.to_string(arm.count)]
+          ),
+          "\n"
+        ]
+      end
+
+    ["Branches in ", file, "\n", lines]
+  end
+
+  defp column(nil), do: "-"
+  defp column(column), do: Integer.to_string(column)
 
   defp section(file, lines, timestamp) do
     header = [
