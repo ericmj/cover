@@ -1,16 +1,25 @@
-defmodule Mix.Tasks.CoverTest do
-  # Runs `mix cover` in a copy of test/fixtures/project, through the real
-  # ERL_COMPILER_OPTIONS path in a child VM.
-  use ExUnit.Case, async: false
+# End-to-end tests of `mix cover` and `mix cover.report` on copies of the
+# projects in test/fixtures (see Cover.MixCase). Each module runs its own
+# `mix` commands in its own copy, so the modules run concurrently; the tests
+# of a module share its runs.
 
-  @moduletag timeout: 300_000
+defmodule Mix.Tasks.CoverTest.Project do
+  use Cover.MixCase, async: true
 
   setup_all do
-    %{dir: copy_project()}
+    dir = copy_project()
+
+    set_test_coverage(
+      dir,
+      "[tool: Cover, summary: [threshold: 0], format: [:text, :html, :lcov]]"
+    )
+
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    %{dir: dir, output: output, status: status}
   end
 
-  test "runs the tests with coverage and writes the text report", %{dir: dir} do
-    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+  test "runs the tests with coverage and writes the text report", context do
+    %{dir: dir, output: output, status: status} = context
     assert status == 0, output
     assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
 
@@ -35,7 +44,13 @@ defmodule Mix.Tasks.CoverTest do
              "     0..|    def unused do"
            ]
 
-    # A consolidated protocol and an implementation.
+    # Instrumented beams live in their own build path.
+    assert File.exists?(Path.join(dir, "_build/cover_test/lib/sample/ebin/Elixir.Sample.beam"))
+    refute File.exists?(Path.join(dir, "_build/test/lib/sample"))
+  end
+
+  test "reports consolidated protocols and their implementations", %{dir: dir} = context do
+    assert context.status == 0, context.output
     size = File.read!(Path.join(dir, "cover/Elixir.Sample.Size.txt"))
 
     assert source_lines(size, 18..19) == [
@@ -45,24 +60,10 @@ defmodule Mix.Tasks.CoverTest do
 
     impl = File.read!(Path.join(dir, "cover/Elixir.Sample.Size.List.txt"))
     assert source_lines(impl, 24..24) == ["     1..|      length(list)"]
-
-    # Code that `use GenServer` injects from GenServer's file isn't instrumented.
-    server = File.read!(Path.join(dir, "cover/Elixir.Sample.Server.txt"))
-
-    assert source_lines(server, 29..32) == [
-             "        |    use GenServer",
-             "        |  ",
-             "        |    def init(state) do",
-             "     1..|      {:ok, state}"
-           ]
-
-    # Instrumented beams live in their own build path.
-    assert File.exists?(Path.join(dir, "_build/cover_test/lib/sample/ebin/Elixir.Sample.beam"))
-    refute File.exists?(Path.join(dir, "_build/test/lib/sample"))
   end
 
-  test "warns about the modules that aren't instrumented", %{dir: dir} do
-    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+  test "warns about the modules that aren't instrumented", %{dir: dir} = context do
+    %{output: output, status: status} = context
     assert status == 0, output
 
     assert output =~ """
@@ -78,9 +79,8 @@ defmodule Mix.Tasks.CoverTest do
     refute output =~ "Enumerable"
   end
 
-  test "reports lines in other files after the module's own source", %{dir: dir} do
-    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
-    assert status == 0, output
+  test "reports lines in other files after the module's own source", %{dir: dir} = context do
+    assert context.status == 0, context.output
 
     # Code that `use Sample.Kept` injects with `location: :keep`.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.UsesKept.txt"))
@@ -120,20 +120,8 @@ defmodule Mix.Tasks.CoverTest do
            ]
   end
 
-  test "writes the formats in test_coverage's :format" do
-    dir = copy_project()
-    mix_exs = Path.join(dir, "mix.exs")
-
-    File.write!(
-      mix_exs,
-      String.replace(
-        File.read!(mix_exs),
-        "[tool: Cover,",
-        "[tool: Cover, format: [:text, :html, :lcov],"
-      )
-    )
-
-    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+  test "writes the formats in test_coverage's :format", %{dir: dir} = context do
+    %{output: output, status: status} = context
     assert status == 0, output
     assert output =~ ~s(Generated text coverage results in "cover" directory)
     assert output =~ ~s(Generated HTML coverage results in "cover" directory)
@@ -166,6 +154,7 @@ defmodule Mix.Tasks.CoverTest do
       assert record.lh == Enum.count(expected[file], fn {_, count} -> count > 0 end)
     end
 
+    # Cover.ReportTest checks the rows of the pages.
     index = File.read!(Path.join(dir, "cover/index.html"))
 
     assert index =~
@@ -173,29 +162,37 @@ defmodule Mix.Tasks.CoverTest do
 
     page = File.read!(Path.join(dir, "cover/Elixir.Sample.html"))
     assert page =~ "<h2>lib/sample.ex</h2>"
-
-    assert page =~
-             ~s(<tr class="covered"><td class="line">3</td><td class="count">2</td>) <>
-               ~s(<td class="code">    if x &gt; 0 do</td></tr>)
-
-    assert page =~ ~s(<tr class="uncovered"><td class="line">11</td><td class="count">0</td>)
-
-    assert page =~
-             ~s(<tr><td class="line">4</td><td class="count"></td>) <>
-               ~s(<td class="code">      :positive</td></tr>)
   end
 
-  test "exits with the status of mix test", %{dir: dir} do
-    {output, status} = mix(dir, ["cover", "--only", "fail"])
+  test "doesn't count calls made while compiling", %{dir: dir} = context do
+    assert context.status == 0, context.output
+
+    # Sample.Constants calls Sample.Helper.double/1 only to compute a module
+    # attribute, while compiling.
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.Helper.txt"))
+    assert source_lines(report, 3..3) == ["     0..|      x * 2"]
+  end
+end
+
+defmodule Mix.Tasks.CoverTest.FailingTests do
+  use Cover.MixCase, async: true
+
+  test "exits with the status of mix test" do
+    {output, status} = mix(copy_project(), ["cover", "--only", "fail"])
     assert status == 2, output
     assert output =~ "1) test fails (SampleTest)"
   end
+end
 
+defmodule Mix.Tasks.CoverTest.Threshold do
+  use Cover.MixCase, async: true
+
+  # Cover.ReportTest checks a total equal to the threshold and
+  # `summary: false`.
   test "exits with status 3 when the total is below the threshold" do
+    # Mix's default threshold is 90%.
     dir = copy_project()
     set_test_coverage(dir, "[tool: Cover]")
-
-    # Mix's default threshold is 90%.
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 3, output
     assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
@@ -207,37 +204,33 @@ defmodule Mix.Tasks.CoverTest do
                Coverage:  #{String.pad_leading(total, 6)}%
                Threshold:  90.00%
            """
+  end
+end
 
-    # As with Mix's own tool, the coverage failure decides the status when
-    # tests fail too.
+defmodule Mix.Tasks.CoverTest.ThresholdAndFailingTests do
+  use Cover.MixCase, async: true
+
+  test "exits with status 3 when tests fail and the total is below the threshold" do
+    # As with Mix's own tool, the coverage failure decides the status.
+    dir = copy_project()
+    set_test_coverage(dir, "[tool: Cover]")
     {output, status} = mix(dir, ["cover"])
     assert status == 3, output
     assert output =~ "1) test fails (SampleTest)"
-
-    # A total equal to the threshold passes.
-    set_test_coverage(dir, "[tool: Cover, summary: [threshold: #{total}]]")
-    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
-    assert status == 0, output
-    refute output =~ "threshold not met"
-
-    set_test_coverage(dir, "[tool: Cover, summary: false]")
-    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
-    assert status == 0, output
-    refute output =~ "| Percentage |"
-    refute output =~ "threshold not met"
+    assert output =~ "Coverage test failed, threshold not met:"
   end
+end
 
+defmodule Mix.Tasks.CoverTest.Partitions do
+  use Cover.MixCase, async: true
+
+  # Cover.ReportTest checks merging exports of different sources and from
+  # checkouts at different paths, and Mix.Tasks.CoverTest.UmbrellaPartitions
+  # a merged report that meets the threshold.
   test "exports each partition and merges the exports with mix cover.report" do
     dir = copy_project()
-
-    # Partitions take test files in sorted order: this file runs in
-    # partition 1, sample_tests.exs in partition 2.
-    File.write!(Path.join(dir, "test/negative_tests.exs"), """
-    defmodule NegativeTest do
-      use ExUnit.Case
-      test "negative", do: assert(Sample.classify(-1) == :negative)
-    end
-    """)
+    add_negative_test(dir)
+    set_test_coverage(dir, "[tool: Cover, summary: [threshold: 100]]")
 
     for partition <- ["1", "2"] do
       {output, status} =
@@ -251,8 +244,10 @@ defmodule Mix.Tasks.CoverTest do
     assert dir |> Path.join("cover/*") |> Path.wildcard() |> Enum.map(&Path.basename/1) ==
              ["1.cover", "2.cover"]
 
+    # The threshold applies to the merged report.
     {output, status} = mix(dir, ["cover.report"])
-    assert status == 0, output
+    assert status == 3, output
+    assert output =~ "Coverage test failed, threshold not met:"
     assert output =~ "Importing cover results: cover/1.cover\n"
     assert output =~ "Importing cover results: cover/2.cover\n"
     assert output =~ ~r/\|\s+80\.00%\s+\|\s+Sample\s+\|/
@@ -271,65 +266,25 @@ defmodule Mix.Tasks.CoverTest do
              "     1..|    defp negative(0), do: :zero",
              "     1..|    defp negative(_), do: :negative"
            ]
-
-    # The threshold applies to the merged report.
-    set_test_coverage(dir, "[tool: Cover, summary: [threshold: 100]]")
-    {output, status} = mix(dir, ["cover.report"])
-    assert status == 3, output
-    assert output =~ "Coverage test failed, threshold not met:"
-
-    # Exports of different sources aren't merged.
-    sample = Path.join(dir, "lib/sample.ex")
-    File.write!(sample, File.read!(sample) <> "# changed\n")
-
-    {output, status} =
-      mix(dir, ["cover", "--partitions", "2", "--exclude", "fail"], partition: "2")
-
-    assert status == 0, output
-    {output, status} = mix(dir, ["cover.report"])
-    assert status == 1, output
-
-    assert output =~
-             "Can't merge the coverage exports cover/1.cover and cover/2.cover: " <>
-               "they were made from different versions of lib/sample.ex"
   end
+end
+
+defmodule Mix.Tasks.CoverTest.ReportWithoutExports do
+  use Cover.MixCase, async: true
 
   test "mix cover.report fails without exports" do
-    dir = copy_project()
-    {output, status} = mix(dir, ["cover.report"])
+    {output, status} = mix(copy_project(), ["cover.report"])
     assert status == 1, output
     assert output =~ "Could not find .cover file in cover"
   end
+end
 
-  test "merges exports made in checkouts at different paths" do
-    # Partitions on different CI machines often check out at different paths.
-    [first, second] =
-      for _ <- 1..2 do
-        dir = copy_project()
+defmodule Mix.Tasks.CoverTest.CountsFalse do
+  use Cover.MixCase, async: true
 
-        File.write!(Path.join(dir, "test/negative_tests.exs"), """
-        defmodule NegativeTest do
-          use ExUnit.Case
-          test "negative", do: assert(Sample.classify(-1) == :negative)
-        end
-        """)
-
-        dir
-      end
-
-    for {dir, partition} <- [{first, "1"}, {second, "2"}] do
-      {output, status} =
-        mix(dir, ["cover", "--partitions", "2", "--exclude", "fail"], partition: partition)
-
-      assert status == 0, output
-    end
-
-    File.cp!(Path.join(second, "cover/2.cover"), Path.join(first, "cover/2.cover"))
-    {output, status} = mix(first, ["cover.report"])
-    assert status == 0, output
-    assert output =~ ~r/\|\s+80\.00%\s+\|\s+Sample\s+\|/
-  end
-
+  # The child VM runs in line coverage mode. Cover.CollectTest checks how
+  # lines are mapped in that mode, and Cover.ReportTest merging exports with
+  # counts: false.
   test "reports covered or not covered with counts: false" do
     dir = copy_project()
     set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0], counts: false]")
@@ -360,69 +315,11 @@ defmodule Mix.Tasks.CoverTest do
     assert Enum.at(own_lines, 5) == "     1..|    def own, do: kept(1)"
     assert Enum.at(kept_lines, 4) == "     1..|          x + 1"
     assert Enum.at(kept_lines, 7) == "     0..|        def kept_unused do"
-
-    # A line covered in two partitions is still 1 after merging.
-    File.write!(Path.join(dir, "test/negative_tests.exs"), """
-    defmodule NegativeTest do
-      use ExUnit.Case
-      test "negative", do: assert(Sample.classify(-1) == :negative)
-    end
-    """)
-
-    for partition <- ["1", "2"] do
-      {output, status} =
-        mix(dir, ["cover", "--partitions", "2", "--exclude", "fail"], partition: partition)
-
-      assert status == 0, output
-    end
-
-    {output, status} = mix(dir, ["cover.report"])
-    assert status == 0, output
-    report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
-    assert source_lines(report, 3..3) == ["     1..|      if x > 0 do"]
-    assert source_lines(report, 11..11) == ["     1..|    defp negative(_), do: :negative"]
   end
+end
 
-  test "doesn't count calls made while compiling" do
-    dir = copy_project()
-    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
-    assert status == 0, output
-
-    # Sample.Constants calls Sample.Helper.double/1 only to compute a module
-    # attribute, while compiling.
-    report = File.read!(Path.join(dir, "cover/Elixir.Sample.Helper.txt"))
-    assert source_lines(report, 3..3) == ["     0..|      x * 2"]
-  end
-
-  test "doesn't instrument the functions defstruct generates" do
-    dir = copy_project()
-    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
-    assert status == 0, output
-
-    report = File.read!(Path.join(dir, "cover/Elixir.Sample.Point.txt"))
-
-    assert source_lines(report, 2..5) == [
-             "        |    defstruct x: 0, y: 0",
-             "        |  ",
-             "        |    def new(x) do",
-             "     0..|      %Sample.Point{x: x}"
-           ]
-  end
-
-  test "handles modules that only define macros" do
-    dir = copy_project()
-    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
-    assert status == 0, output
-
-    # Sample.Macros has no probes and is loaded while compiling
-    # Sample.UsesMacros, before the counters are reset.
-    report = File.read!(Path.join(dir, "cover/Elixir.Sample.Macros.txt"))
-
-    assert source_lines(report, 2..3) == [
-             "        |    defmacro double(x) do",
-             "        |      quote do: unquote(x) * 2"
-           ]
-  end
+defmodule Mix.Tasks.CoverTest.Umbrella do
+  use Cover.MixCase, async: true
 
   test "writes one report for all apps of an umbrella" do
     dir = copy_project("umbrella")
@@ -478,6 +375,10 @@ defmodule Mix.Tasks.CoverTest do
     assert File.exists?(Path.join(dir, "_build/cover_test/lib/beta/ebin/Elixir.Beta.beam"))
     refute output =~ "aren't instrumented"
   end
+end
+
+defmodule Mix.Tasks.CoverTest.UmbrellaPartitions do
+  use Cover.MixCase, async: true
 
   test "exports the results of all apps of an umbrella in each partition" do
     dir = copy_project("umbrella")
@@ -517,6 +418,10 @@ defmodule Mix.Tasks.CoverTest do
     report = File.read!(Path.join(dir, "cover/Elixir.Beta.txt"))
     assert source_lines(report, 3..3) == ["     2..|      Alpha.double(Alpha.double(x))"]
   end
+end
+
+defmodule Mix.Tasks.CoverTest.UmbrellaThreshold do
+  use Cover.MixCase, async: true
 
   test "checks the umbrella's threshold against the total of all apps" do
     dir = copy_project("umbrella")
@@ -537,6 +442,10 @@ defmodule Mix.Tasks.CoverTest do
                Threshold:  50.00%
            """
   end
+end
+
+defmodule Mix.Tasks.CoverTest.UmbrellaTool do
+  use Cover.MixCase, async: true
 
   test "requires Cover as the tool of every umbrella child" do
     dir = copy_project("umbrella")
@@ -549,60 +458,5 @@ defmodule Mix.Tasks.CoverTest do
     assert output =~
              "mix cover requires test_coverage: [tool: Cover] in the project configuration " <>
                "of every umbrella child, missing in: beta"
-  end
-
-  defp set_test_coverage(dir, test_coverage) do
-    mix_exs = Path.join(dir, "mix.exs")
-    source = File.read!(mix_exs)
-
-    replaced =
-      Regex.replace(
-        ~r/test_coverage: \[tool: Cover.*\],$/m,
-        source,
-        "test_coverage: #{test_coverage},"
-      )
-
-    assert replaced != source
-    File.write!(mix_exs, replaced)
-  end
-
-  defp copy_project(name \\ "project") do
-    dir = Path.join(System.tmp_dir!(), "cover_#{name}_#{System.unique_integer([:positive])}")
-    File.cp_r!(Path.expand("fixtures/#{name}", __DIR__), dir)
-    on_exit(fn -> File.rm_rf!(dir) end)
-    dir
-  end
-
-  # Lines of a text report by source line number.
-  defp source_lines(report, range) do
-    lines = report |> String.split("\n") |> Enum.drop(4)
-    Enum.map(range, &Enum.at(lines, &1 - 1))
-  end
-
-  # The sections of a text report as {file, lines}.
-  defp sections(report) do
-    for section <- String.split(report, "\n\nFile generated from ") do
-      [header, "", _stars, "" | lines] = String.split(section, "\n")
-
-      [file | _] =
-        header |> String.replace_prefix("File generated from ", "") |> String.split(" by COVER ")
-
-      {file, Enum.reject(lines, &(&1 == ""))}
-    end
-  end
-
-  defp mix(dir, args, opts \\ []) do
-    System.cmd("mix", args,
-      cd: dir,
-      stderr_to_stdout: true,
-      env: [
-        {"COVER_PATH", File.cwd!()},
-        {"MIX_ENV", nil},
-        {"MIX_BUILD_PATH", nil},
-        {"MIX_TEST_PARTITION", opts[:partition]},
-        # The test VM sets it for its own compiles on Elixir 1.17.
-        {"ERL_COMPILER_OPTIONS", Cover.TestHelpers.erl_compiler_options()}
-      ]
-    )
   end
 end

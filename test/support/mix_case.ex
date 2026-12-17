@@ -1,0 +1,99 @@
+defmodule Cover.MixCase do
+  @moduledoc false
+
+  # Runs `mix cover` and `mix cover.report` in copies of the projects in
+  # test/fixtures, through the real ERL_COMPILER_OPTIONS path in a child VM.
+  # Each test module makes its own copy, so the modules run concurrently.
+
+  use ExUnit.CaseTemplate
+
+  using do
+    quote do
+      import Cover.MixCase
+
+      @moduletag timeout: 300_000
+    end
+  end
+
+  @doc """
+  Copies the fixture project `name` to a new temporary directory, which is
+  removed when the test (or the module, from `setup_all`) ends.
+  """
+  def copy_project(name \\ "project") do
+    dir = Path.join(System.tmp_dir!(), "cover_#{name}_#{System.unique_integer([:positive])}")
+    File.cp_r!(Path.expand("../fixtures/#{name}", __DIR__), dir)
+    ExUnit.Callbacks.on_exit(fn -> File.rm_rf!(dir) end)
+    dir
+  end
+
+  @doc """
+  Replaces the `test_coverage` options in the project's mix.exs.
+  """
+  def set_test_coverage(dir, test_coverage) do
+    mix_exs = Path.join(dir, "mix.exs")
+    source = File.read!(mix_exs)
+
+    replaced =
+      Regex.replace(
+        ~r/test_coverage: \[tool: Cover.*\],$/m,
+        source,
+        "test_coverage: #{test_coverage},"
+      )
+
+    ExUnit.Assertions.assert(replaced != source)
+    File.write!(mix_exs, replaced)
+  end
+
+  @doc """
+  Adds a test file that runs in partition 1 of 2: partitions take test files
+  in sorted order, and sample_tests.exs runs in partition 2.
+  """
+  def add_negative_test(dir) do
+    File.write!(Path.join(dir, "test/negative_tests.exs"), """
+    defmodule NegativeTest do
+      use ExUnit.Case
+      test "negative", do: assert(Sample.classify(-1) == :negative)
+    end
+    """)
+  end
+
+  @doc """
+  Lines of a text report by source line number.
+  """
+  def source_lines(report, range) do
+    lines = report |> String.split("\n") |> Enum.drop(4)
+    Enum.map(range, &Enum.at(lines, &1 - 1))
+  end
+
+  @doc """
+  The sections of a text report as `{file, lines}`.
+  """
+  def sections(report) do
+    for section <- String.split(report, "\n\nFile generated from ") do
+      [header, "", _stars, "" | lines] = String.split(section, "\n")
+
+      [file | _] =
+        header |> String.replace_prefix("File generated from ", "") |> String.split(" by COVER ")
+
+      {file, Enum.reject(lines, &(&1 == ""))}
+    end
+  end
+
+  @doc """
+  Runs `mix` with `args` in `dir`. Returns `{output, exit_status}`.
+  """
+  def mix(dir, args, opts \\ []) do
+    System.cmd("mix", args,
+      cd: dir,
+      stderr_to_stdout: true,
+      env: [
+        {"COVER_PATH", File.cwd!()},
+        {"MIX_ENV", nil},
+        {"MIX_BUILD_PATH", nil},
+        {"MIX_TEST_PARTITION", opts[:partition]},
+        # The test VM sets it for its own compiles on Elixir 1.17.
+        {"ERL_COMPILER_OPTIONS", Cover.TestHelpers.erl_compiler_options()}
+      ]
+    )
+  end
+end
