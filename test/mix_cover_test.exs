@@ -62,6 +62,30 @@ defmodule Mix.Tasks.CoverTest do
     refute File.exists?(Path.join(dir, "_build/test/lib/sample"))
   end
 
+  test "warns about the modules that aren't instrumented", %{dir: dir} do
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+
+    assert output =~ """
+           these modules aren't instrumented and are missing from the coverage results:
+
+             * Sample.NoDebugInfo (compiled without debug info)
+             * :sample_erl (Erlang module)
+           """
+
+    refute File.exists?(Path.join(dir, "cover/Elixir.Sample.NoDebugInfo.txt"))
+
+    export = :erlang.binary_to_term(File.read!(Path.join(dir, "cover/cover.etf")))
+
+    assert export.not_instrumented == [
+             {Sample.NoDebugInfo, :no_debug_info},
+             {:sample_erl, :erlang}
+           ]
+
+    # Consolidated protocols from Elixir and deps aren't the project's.
+    refute output =~ "Enumerable"
+  end
+
   test "exits with the status of mix test", %{dir: dir} do
     {output, status} = mix(dir, ["cover", "--only", "fail"])
     assert status == 2, output

@@ -9,22 +9,26 @@ defmodule Cover.Report do
     * `<output>/<module>.txt` per module, in the format of Mix's
       `--coverage-format text` (OTP cover's text analysis)
     * `<output>/cover.etf`, the raw per-line counts as
-      `%{version: 1, modules: results}`
+      `%{version: 1, modules: modules, not_instrumented: not_instrumented}`
     * the coverage summary table, unless `summary: false`
+    * a warning listing the modules that aren't instrumented
 
   Each module's text file and percentage cover the lines of the module's own
   source file.
   """
-  def write(results, opts) do
+  def write(%{modules: results, not_instrumented: not_instrumented}, opts) do
     output = Keyword.get(opts, :output, "cover")
     File.mkdir_p!(output)
 
     ignore = opts[:ignore_modules] || []
     results = Map.reject(results, fn {module, _} -> ignored?(module, ignore) end)
 
+    not_instrumented =
+      Enum.reject(not_instrumented, fn {module, _} -> ignored?(module, ignore) end)
+
     File.write!(
       Path.join(output, "cover.etf"),
-      :erlang.term_to_binary(%{version: 1, modules: results})
+      :erlang.term_to_binary(%{version: 1, modules: results, not_instrumented: not_instrumented})
     )
 
     for {module, %{source: source, files: files}} <- results do
@@ -35,6 +39,8 @@ defmodule Cover.Report do
       summary(results, summary)
     end
 
+    warn_not_instrumented(not_instrumented)
+
     Mix.shell().info("Generated text coverage results in #{inspect(output)} directory")
     :ok
   end
@@ -42,6 +48,28 @@ defmodule Cover.Report do
   defp ignored?(module, ignores), do: Enum.any?(ignores, &ignored_any?(module, &1))
   defp ignored_any?(module, %Regex{} = re), do: Regex.match?(re, inspect(module))
   defp ignored_any?(module, other), do: module == other
+
+  defp warn_not_instrumented([]), do: :ok
+
+  defp warn_not_instrumented(not_instrumented) do
+    modules =
+      for {module, reason} <- not_instrumented do
+        ["\n  * ", inspect(module), " (", reason(reason), ")"]
+      end
+
+    IO.warn(
+      IO.iodata_to_binary([
+        "these modules aren't instrumented and are missing from the coverage results:\n",
+        modules,
+        "\n"
+      ]),
+      []
+    )
+  end
+
+  defp reason(:no_debug_info), do: "compiled without debug info"
+  defp reason(:erlang), do: "Erlang module"
+  defp reason(:excluded), do: "source file outside the instrumented directories"
 
   ## Text
 

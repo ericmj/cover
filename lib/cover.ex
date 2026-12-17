@@ -27,15 +27,15 @@ defmodule Cover do
       )
     end
 
-    paths = [compile_path, Mix.Project.consolidation_path()]
+    consolidation_path = Mix.Project.consolidation_path()
 
     # Counts from compiling (macros, module attributes, module bodies) depend
     # on which files this run recompiled, so only the test run is reported.
-    Cover.Collect.reset(paths)
+    Cover.Collect.reset(compile_path, consolidation_path)
 
     fn ->
       Mix.shell().info("\nGenerating cover results ...\n")
-      results = Cover.Collect.collect(paths)
+      results = Cover.Collect.collect(compile_path, consolidation_path)
       Cover.Report.write(results, opts)
     end
   end

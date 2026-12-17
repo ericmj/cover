@@ -2,35 +2,40 @@ defmodule Cover.Collect do
   @moduledoc false
 
   @doc """
-  Reads the counters of every instrumented module whose beam is in `paths`.
+  Reads the counters of every module whose beam is in `compile_path`, taking
+  a protocol's beam from `consolidation_path` when it was consolidated, as
+  Mix does.
 
-  Returns `%{module => %{source: file, files: %{file => %{line => count}}}}`,
-  where `source` is the module's own source file. Every line with a probe is
-  present; a line's count is the sum of its probes' counters.
-
-  Beams in later paths win over earlier ones, so a consolidated protocol
-  replaces the protocol module from the compile path, as in Mix.
+  Returns `%{modules: modules, not_instrumented: not_instrumented}`.
+  `modules` is `%{module => %{source: file, files: %{file => %{line => count}}}}`
+  for every instrumented module, where `source` is the module's own source
+  file. Every line with a probe is present; a line's count is the sum of its
+  probes' counters. `not_instrumented` is `[{module, reason}]` for the
+  modules without a probe table, where `reason` is `:no_debug_info`,
+  `:erlang` or `:excluded` (the transform didn't include its source file).
   """
-  def collect(paths) do
-    paths
-    |> beams()
-    |> Enum.flat_map(fn {module, beam} ->
-      case table(module, beam) do
-        {:ok, table} -> [{module, lines(module, table)}]
-        :error -> []
-      end
-    end)
-    |> Map.new()
+  def collect(compile_path, consolidation_path) do
+    {modules, not_instrumented} =
+      compile_path
+      |> beams(consolidation_path)
+      |> Enum.reduce({%{}, []}, fn {module, beam}, {modules, not_instrumented} ->
+        case table(module, beam) do
+          {:ok, table} -> {Map.put(modules, module, lines(module, table)), not_instrumented}
+          :error -> {modules, [{module, reason(beam)} | not_instrumented]}
+        end
+      end)
+
+    %{modules: modules, not_instrumented: Enum.sort(not_instrumented)}
   end
 
   @doc """
   Sets the counters of every loaded, instrumented module whose beam is in
-  `paths` to zero.
+  `compile_path` to zero.
   """
-  def reset(paths) do
+  def reset(compile_path, consolidation_path) do
     # A module without probes (only macros, for example) is loaded without
     # coverage, and code:reset_coverage/1 rejects it.
-    for {module, beam} <- beams(paths),
+    for {module, beam} <- beams(compile_path, consolidation_path),
         :erlang.module_loaded(module),
         {:ok, {_files, probes}} <- [table(module, beam)],
         tuple_size(probes) > 0 do
@@ -49,12 +54,13 @@ defmodule Cover.Collect do
     lines(module, table)
   end
 
-  defp beams(paths) do
-    for path <- paths,
-        file <- ls(path),
-        Path.extname(file) == ".beam",
-        into: %{},
-        do: {file |> Path.rootname() |> String.to_atom(), Path.join(path, file)}
+  defp beams(compile_path, consolidation_path) do
+    consolidated = ls(consolidation_path)
+
+    for file <- ls(compile_path), Path.extname(file) == ".beam", into: %{} do
+      path = if file in consolidated, do: consolidation_path, else: compile_path
+      {file |> Path.rootname() |> String.to_atom(), Path.join(path, file)}
+    end
   end
 
   defp ls(path) do
@@ -78,6 +84,14 @@ defmodule Cover.Collect do
     case Keyword.fetch(attributes, Cover.Transform.attribute()) do
       {:ok, [{1, files, probes}]} -> {:ok, {files, probes}}
       _ -> :error
+    end
+  end
+
+  defp reason(beam) do
+    case :beam_lib.chunks(String.to_charlist(beam), [:debug_info]) do
+      {:ok, {_, [debug_info: {:debug_info_v1, :elixir_erl, :none}]}} -> :no_debug_info
+      {:ok, {_, [debug_info: {:debug_info_v1, :elixir_erl, _}]}} -> :excluded
+      _ -> :erlang
     end
   end
 
