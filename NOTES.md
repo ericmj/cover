@@ -204,9 +204,9 @@ Why these minimums:
 
 The `elixir_v1` definitions map has the shape the transform needs on every version from 1.17 to main. The differences found, and what was changed for them:
 
-* Elixir 1.17 doesn't put `default: true` in the metadata of the `super` call a default-argument clause makes (1.18 and later do). `Cover.Instrument` now recognizes those clauses by the `super` call having more arguments than the clause, which holds on every version: a `super` the user writes must have the clause's arity (`elixir_expand:resolve_super/3`). `Golden.Overridden` in `test/fixtures/golden/constructs.ex` checks that a user's `super` keeps its probe.
+* Elixir 1.17 doesn't put `default: true` in the metadata of the `super` call a default-argument clause makes (1.18.2 and later do). `Cover.Instrument` now recognizes those clauses by the `super` call having more arguments than the clause, which holds on every version: a `super` the user writes must have the clause's arity (`elixir_expand:resolve_super/3`). `Golden.Overridden` in `test/fixtures/golden/constructs.ex` checks that a user's `super` keeps its probe.
 * Elixir 1.17 reads `ERL_COMPILER_OPTIONS` on every compile instead of caching it in the `elixir_erl_compiler` persistent term. `mix cover` sets the variable for the whole child VM, so it works unchanged; the test helper now sets the variable as well as the cache.
-* Mix before 1.19 loads every `*_test.exs` under `test/` and has no `test_load_filters`, so the sample project's test file is now `test/fixtures/project/test/sample_tests.exs` and the sample project sets `test_pattern` and `test_load_filters` for it.
+* Mix before 1.19 loads every `*_test.exs` under `test/` and has no `test_load_filters`, so the fixture projects' test files end in `_tests.exs` (`test/fixtures/project/test/sample_tests.exs`, and `alpha_tests.exs` and `beta_tests.exs` in the umbrella fixture) and each fixture project sets `test_pattern` and `test_load_filters` for them.
 * ExUnit's summary line differs in 1.19 and 1.20, so `test/mix_cover_test.exs` no longer matches it.
 
 Not in the matrix: Elixir 1.21, which has only a release candidate (v1.21.0-rc.0, 2026-11-30). Add it with OTP 27, 28 and 29 when 1.21.0 is released.
