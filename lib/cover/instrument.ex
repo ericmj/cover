@@ -155,14 +155,25 @@ defmodule Cover.Instrument do
 
   # Each clause has its own file: a macro with `location: :keep` can define
   # one clause of a function and the caller another. A function with two or
-  # more instrumented clauses is a branch point at its first one.
+  # more instrumented clauses the user wrote is a branch point at its first
+  # one, with an arm for each of them.
   defp definition({{name, _arity} = tuple, kind, meta, clauses}, file, include?) do
     seq = next_seq()
-    clauses = Enum.map(clauses, &included_clause(&1, tuple, file, include?))
+
+    clauses =
+      for clause <- clauses do
+        case included_clause(clause, tuple, file, include?) do
+          {{clause_meta, _, _, _} = clause, file} when file != nil ->
+            if written?(clause_meta), do: {clause, file}, else: {clause, nil}
+
+          other ->
+            other
+        end
+      end
 
     clauses =
       case for({clause, file} <- clauses, file, do: {clause, file}) do
-        [{{first_meta, _, _, _}, first_file} | _] = instrumented when length(instrumented) > 1 ->
+        [{{first_meta, _, _, _}, first_file} | _] = written when length(written) > 1 ->
           Process.put({__MODULE__, :file}, first_file)
           point = clause_position(first_meta)
 
@@ -546,7 +557,7 @@ defmodule Cover.Instrument do
           {{:else, clauses}, [clauses_seen | branches]}
       end)
 
-    {steps, matched} = with_step_arms(steps)
+    {steps, matched} = with_step_arms(steps, written?(meta))
 
     opts =
       Enum.map(opts, fn
@@ -691,12 +702,23 @@ defmodule Cover.Instrument do
 
   # Kernel's if, unless, &&, ||, and, or, ! and !! arrive as a case. Elixir
   # 1.20 marks them with `type_check: {:case, op}`; before, they're
-  # recognised by the shape of their clauses. `!` and `!!` aren't points.
+  # recognised by the shape of their clauses, or by `optimize_boolean`, which
+  # only Kernel sets, when a boolean condition made them a false/true case.
+  # `!` and `!!` aren't points. Kernel's cases have no column and are points,
+  # unless a macro generated them, which Elixir marks with `generated: true`
+  # (from 1.20 on for Kernel's cases); other cases without a column come from
+  # a macro and aren't.
   defp case_arms(seq, meta, original, clauses) do
     specs =
-      case case_kind(meta, original) do
+      case Keyword.get(meta, :generated) != true and case_kind(meta, original) do
+        false ->
+          []
+
         :case ->
-          for {clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)}
+          if written?(meta) or Keyword.get(meta, :optimize_boolean) == true,
+            do:
+              for({clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)}),
+            else: []
 
         :if ->
           [{1, "truthy"}, {0, "falsy"}]
@@ -775,6 +797,10 @@ defmodule Cover.Instrument do
   defp var?(_ast), do: false
 
   defp cond_arms(seq, meta, original, clauses) do
+    if written?(meta), do: written_cond_arms(seq, meta, original, clauses), else: clauses
+  end
+
+  defp written_cond_arms(seq, meta, original, clauses) do
     point = position(meta)
     {:->, _, [[last], _]} = List.last(original)
     # Elixir raises CondClauseError when no condition is truthy, unless the
@@ -816,7 +842,7 @@ defmodule Cover.Instrument do
     clauses = if is_list(clauses), do: clauses, else: []
     after_clauses = Keyword.get(opts, :after, [])
 
-    if length(clauses) + length(after_clauses) < 2 do
+    if length(clauses) + length(after_clauses) < 2 or not written?(meta) do
       opts
     else
       if_point(point, fn ->
@@ -838,6 +864,7 @@ defmodule Cover.Instrument do
   # body only raised shows it untaken.
   defp try_arms(seq, meta, opts) do
     point = position(meta)
+    written? = written?(meta)
 
     handlers =
       for {key, {_seq, clauses}} <- opts,
@@ -846,7 +873,7 @@ defmodule Cover.Instrument do
           do: {key, clause}
 
     {completed, arms} =
-      if handlers != [] and elem(point, 0) do
+      if handlers != [] and written? and elem(point, 0) do
         {line, column} = point
         completed = new_branch_probe(line)
         {completed, [{"completed", line, column, {:probe, completed}}]}
@@ -866,8 +893,11 @@ defmodule Cover.Instrument do
           {clauses, clause_arms} = clause_probes(clauses, specs, point)
           {{key, clauses}, arms ++ clause_arms}
 
-        {:else, {else_seq, [{:->, else_meta, _} | _] = clauses}}, arms ->
+        {:else, {else_seq, [{:->, else_meta, _} | _] = clauses}}, arms when written? ->
           {{:else, clause_arms(else_seq, else_meta, :else, clauses)}, arms}
+
+        {:else, {_seq, clauses}}, arms ->
+          {{:else, clauses}, arms}
 
         {key, {_seq, clauses}}, arms when key in [:rescue, :catch] ->
           {{key, clauses}, arms}
@@ -885,7 +915,7 @@ defmodule Cover.Instrument do
   # reach probe on the right side. A step whose left side is a variable is
   # compiled as `=` and can't fail. Returns the steps and the "matched"
   # probe of the last step, if it's a point, for the `do` body.
-  defp with_step_arms(steps) do
+  defp with_step_arms(steps, written?) do
     Enum.flat_map_reduce(steps, nil, fn {step_seq, step}, pending ->
       prefix = List.wrap(pending)
 
@@ -893,7 +923,7 @@ defmodule Cover.Instrument do
         {:<-, meta, [left, right]} when step_seq != nil ->
           {line, column} = point = position(meta)
 
-          if line && not var?(left) do
+          if (written? and line) && not var?(left) do
             reach = new_branch_probe(line)
             matched = new_branch_probe(line)
 
@@ -917,8 +947,12 @@ defmodule Cover.Instrument do
 
   # A point with an arm for each clause, when there are two or more.
   defp clause_arms(seq, meta, construct, clauses) do
-    specs = for {clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)}
-    add_clause_arms(seq, position(meta), construct, clauses, specs)
+    if written?(meta) do
+      specs = for {clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)}
+      add_clause_arms(seq, position(meta), construct, clauses, specs)
+    else
+      clauses
+    end
   end
 
   # `specs` lists `{clause_index, label}` in arm order.
@@ -1017,6 +1051,10 @@ defmodule Cover.Instrument do
   defp branch_after(id, line, ast), do: {{:., [], [@marker, :branch]}, [line: line], [id, ast]}
 
   ## Positions
+
+  # Nodes from the parser have a column and nodes from `quote` don't, so a
+  # construct without one comes from a macro.
+  defp written?(meta), do: Keyword.has_key?(meta, :column)
 
   defp position(meta), do: {line(meta), column(meta)}
 

@@ -208,7 +208,7 @@ The digests compare sources between exports only. The text report reads the sour
 
 ## Branch coverage (M2): instrumentation and measurements
 
-Built as design-m2.md sections 1 to 3 and 3.5 say; the reports (section 4) are separate work. Branch probes are placed in `Cover.Instrument` after the line probes of the code around them, so line probes are unchanged: every `# cov:` annotation of the golden fixtures passes as before, and decimal's and hex_solver's (`--exclude property`) per-line counts in `cover/cover.etf` are identical to main's (`--seed 0`). ecto's differ on 45 lines between main and this branch, and on 232 lines between two runs of main.
+Built as design-m2.md sections 1 to 3 and 3.5 say, with the reports of section 4 merged from their own branch. Only control flow the user wrote is a branch point, recognised by two signals (design-m2.md 1): a construct without `:column` came from `quote`, and a Kernel `if`/`unless`/`&&`/`||`/`and`/`or` whose expanded `case` has `generated: true` came from a macro that generated it. So a `Logger` call, the functions `defprotocol` and `defimpl` generate, and the control flow a project's own macros generate (including `quote location: :keep`) have no branch points; their lines keep their line probes. Checked on Elixir 1.17.3, 1.19.5 and 1.20.5: every parser-produced `case`, `cond`, `with`, `receive`, `try`, `fn` and `def` clause has a column, and none produced by `quote` has one. Branch probes are placed in `Cover.Instrument` after the line probes of the code around them, so line probes are unchanged: every `# cov:` annotation of the golden fixtures passes as before, and decimal's and hex_solver's (`--exclude property`) per-line counts in `cover/cover.etf` are identical to main's (`--seed 0`). ecto's differ on 45 lines between main and this branch, and on 232 lines between two runs of main.
 
 Verification, all on Elixir 1.20.5 with OTP 29.2:
 
@@ -249,7 +249,7 @@ Beam size (`.beam` bytes of the project's ebin in `_build/test/cover`) and branc
 | ecto | 2,104,888 | 2,606,120 (+23.8%) | 1,562 | 4,204 | 2,280 (54.2%) |
 | Jason | 444,568 | 852,912 (+91.9%) | 145 | 3,400 | 3,198 (94.1%) |
 
-Most of the growth is the probe table: in decimal the `Attr` chunk goes from 13,284 to 111,051 bytes and `Code` from 51,424 to 66,890. Jason's decoder has functions of dozens of clauses that macros generate on one line, so 145 points have 3,400 arms, nearly all on lines with other probes.
+Most of the growth is the probe table: in decimal the `Attr` chunk goes from 13,284 to 111,051 bytes and `Code` from 51,424 to 66,890. Jason's decoder has functions of dozens of clauses that macros generate on one line, so 145 points have 3,400 arms, nearly all on lines with other probes. These measurements were taken before branch points were limited to control flow the user wrote, which leaves out macro-generated clauses like those.
 
 ## What doesn't work, or isn't done
 
@@ -276,6 +276,7 @@ Most of the growth is the probe table: in decimal the `Attr` chunk goes from 13,
 * Windows: `mix cover` starts the child through `mix.bat`, which `cmd.exe` runs. Arguments with `cmd` metacharacters (`&`, `|`, `<`, `>`, `^`, `%`) and no space are interpreted by `cmd.exe`, and Elixir installed under a path with parentheses (`C:\Program Files (x86)`) fails. Planned before the first release: start `erl.exe` directly instead of `mix.bat`.
 * Elixir 1.20.5's `mix test` has no `--coverage-format`; `test_coverage: [format: ...]` selects the reports (see "Report formats").
 * Before Elixir 1.20, `if`, `unless`, `and`, `or`, `!` and `!!` whose condition returns a boolean (a comparison, a type check such as `is_nil/1`, `not`) arrive as `case cond do false -> ...; true -> ... end` without the `type_check: {:case, op}` marker 1.20 adds: `elixir_expand:expand_case/5` rewrites their clauses (`lib/elixir/src/elixir_expand.erl:775` at v1.19.5), and a written `case` has the same shape. Cover reports them as `:case` points with a `false` and a `true` arm, in that order. The counts are correct; the construct and labels differ from 1.20, an `if` lists its false arm first, and `!` on a boolean is a point. With other conditions the shape names the operator, as design-m2.md 1 says, except that `if c, do: true, else: false`, `if c, do: false, else: true` and the same `unless` forms have the shape of `!!c` and `!c` and get no point (`test/fixtures/golden/branches.ex` pins an `if` and an `unless` form).
+* Before Elixir 1.20, Kernel's `if`, `unless`, `&&`, `||`, `and` and `or` cases carry no `generated: true` even when a macro generated them with `quote generated: true`, so those are still branch points there (for example the `||` in the `impl_for!/1` that `defprotocol` generates, a point with two arms on the `defprotocol` line). From 1.20 on Elixir marks them and they aren't points.
 
 ## Workarounds and the Elixir changes they wait for
 

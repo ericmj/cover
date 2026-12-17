@@ -521,37 +521,26 @@ defmodule Cover.InstrumentTest do
     end
 
     test "the arms of a function with clauses in two files are at its point" do
-      kept_file = Path.join(File.cwd!(), "tmp/#{inspect(__MODULE__)}/kept_point.ex")
-
-      kept =
-        compile_module(
-          """
-          defmacro __using__(_opts) do
-            quote location: :keep do
-              def handle(:known), do: :known
-            end
-          end
-          """,
-          kept_file
-        )
+      own_file = unit_path("own.ex")
+      other_file = unit_path("other.ex")
 
       {_source, _definitions, _probes, %{points: points}} =
         instrument_all(
           """
-          use #{inspect(kept)}
+          @file {#{inspect(other_file)}, 20}
+          def handle(:known), do: :known
 
-          # On line 5, where the macro's file has no clause.
           def handle(_other), do: :unknown
           """,
-          file: unit_path("own.ex")
+          file: own_file
         )
 
-      # The point is at the first clause, in the macro's file, and the
-      # caller's clause reports that position instead of a line of its own
-      # file.
-      assert [{^kept_file, 4, nil, :def, arms}] = points
+      # The point is at the first clause, on the line `@file` gives in the
+      # other file, and the clause in the module's own file (line 5) reports
+      # that position instead of a line of its own file.
+      assert [{^other_file, 20, nil, :def, arms}] = points
 
-      assert [{"handle(:known)", 4, nil, {:probe, _}}, {"handle(_other)", 4, nil, {:probe, _}}] =
+      assert [{"handle(:known)", 20, nil, {:probe, _}}, {"handle(_other)", 20, nil, {:probe, _}}] =
                arms
     end
 

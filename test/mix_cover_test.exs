@@ -552,14 +552,28 @@ defmodule Mix.Tasks.CoverTest.Umbrella do
     assert output =~ "==> alpha"
     assert output =~ "==> beta"
 
-    assert output =~ """
-           |------------|----------|---------------------|
-           |      0.00% |    0.00% | Alpha.Shape         |
-           |     50.00% |        - | Alpha               |
-           |     50.00% |    0.00% | Alpha.Shape.Integer |
-           |    100.00% |        - | Beta                |
-           |------------|----------|---------------------|
-           """
+    # The umbrella has no branch points the user wrote, except that before
+    # Elixir 1.20 the `||` Alpha.Shape's generated impl_for!/1 has isn't
+    # marked generated.
+    if Version.match?(System.version(), "< 1.20.0") do
+      assert output =~ """
+             |------------|----------|---------------------|
+             |      0.00% |    0.00% | Alpha.Shape         |
+             |     50.00% |        - | Alpha               |
+             |     50.00% |        - | Alpha.Shape.Integer |
+             |    100.00% |        - | Beta                |
+             |------------|----------|---------------------|
+             """
+    else
+      assert output =~ """
+             |------------|---------------------|
+             |      0.00% | Alpha.Shape         |
+             |     50.00% | Alpha               |
+             |     50.00% | Alpha.Shape.Integer |
+             |    100.00% | Beta                |
+             |------------|---------------------|
+             """
+    end
 
     assert dir
            |> Path.join("cover/*.txt")
@@ -653,11 +667,16 @@ defmodule Mix.Tasks.CoverTest.UmbrellaPartitions do
     {output, status} = mix(dir, ["cover.report"])
     assert status == 0, output
 
+    # Before Elixir 1.20, Alpha.Shape has the point of a generated `||` that
+    # isn't marked generated.
+    alpha_shape =
+      if Version.match?(System.version(), "< 1.20.0"), do: "   0.00%", else: "       -"
+
     assert output =~ """
            |------------|----------|---------------------|
-           |      0.00% |    0.00% | Alpha.Shape         |
+           |      0.00% | #{alpha_shape} | Alpha.Shape         |
            |     50.00% |        - | Alpha               |
-           |     50.00% |    0.00% | Alpha.Shape.Integer |
+           |     50.00% |        - | Alpha.Shape.Integer |
            |    100.00% |  100.00% | Beta                |
            |------------|----------|---------------------|
            """

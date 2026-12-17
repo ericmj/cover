@@ -120,6 +120,97 @@ defmodule Cover.TransformTest do
              own.module_info(:attributes)[Cover.Transform.attribute()]
   end
 
+  describe "branch points only for code the user wrote" do
+    test "a Logger call, a protocol and its implementation have none" do
+      own = name("Logs")
+      protocol = name("Protocol")
+      file = instrumented_path("#{inspect(own)}.ex")
+
+      compile(
+        """
+        defmodule #{inspect(own)} do
+          require Logger
+          def log(x), do: Logger.debug("x: \#{x}")
+        end
+
+        defprotocol #{inspect(protocol)} do
+          def area(shape)
+        end
+
+        defimpl #{inspect(protocol)}, for: Integer do
+          def area(x), do: x * x
+        end
+        """,
+        file
+      )
+
+      assert points(own) == []
+      assert points(Module.concat(protocol, Integer)) == []
+
+      # Before Elixir 1.20, the `||` in the protocol's generated impl_for!/1
+      # isn't marked generated.
+      if Version.match?(System.version(), "< 1.20.0"),
+        do: assert([{1, 6, nil, :||, [_, _]}] = points(protocol)),
+        else: assert(points(protocol) == [])
+    end
+
+    test "a project macro's case and multi-clause function have none" do
+      macros = name("Macros")
+      own = name("Own")
+
+      compile(
+        """
+        defmodule #{inspect(macros)} do
+          defmacro generate do
+            quote do
+              def generated(x) do
+                case x do
+                  1 -> :one
+                  _ -> :other
+                end
+              end
+
+              def clauses(1), do: :one
+              def clauses(_), do: :other
+            end
+          end
+        end
+        """,
+        instrumented_path("#{inspect(macros)}.ex")
+      )
+
+      compile(
+        """
+        defmodule #{inspect(own)} do
+          require #{inspect(macros)}
+          #{inspect(macros)}.generate()
+
+          def written(x) do
+            case x do
+              1 -> :one
+              _ -> :other
+            end
+          end
+
+          def written_clauses(1), do: :one
+          def written_clauses(_), do: :other
+        end
+        """,
+        instrumented_path("#{inspect(own)}.ex")
+      )
+
+      # Only the code written in the module.
+      assert [{1, 6, 5, :case, [_, _]}, {1, 12, 7, :def, [_, _]}] = Enum.sort(points(own))
+    end
+  end
+
+  defp points(module) do
+    [{2, _files, _probes, points, _own_count, _hash}] =
+      module.module_info(:attributes)[Cover.Transform.attribute()]
+
+    points
+  end
+
   defp name(suffix),
     do: Module.concat(__MODULE__, "#{suffix}#{System.unique_integer([:positive])}")
 
