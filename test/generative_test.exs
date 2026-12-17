@@ -22,7 +22,8 @@ defmodule Cover.GenerativeTest do
   #     probe there: literals have no position in the expanded AST, so their
   #     count goes to the enclosing clause's line (design.md 3.2). That line
   #     (a `->` written on the line before the literal) may then have a count
-  #     without a region, if it equals the literal's count.
+  #     without a region, if it equals the literal's count. In every build,
+  #     and with `counts: false` the oracle's count capped at 1.
   #
   # GEN_PROGRAMS and GEN_SEED change the number of programs and the seed.
   # The programs are checked in @chunks test modules, which run in parallel:
@@ -346,15 +347,12 @@ defmodule Cover.GenerativeTest do
         do: [],
         else: [{:arms, source, variant: variant, oracle: oracle_points, cover: cover_points}]
 
-    count_violations =
-      if variant == :counts_false,
-        do: [],
-        else: count_violations(source, regions, hits, counts, in_f?)
+    count_violations = count_violations(source, regions, hits, counts, in_f?, cap)
 
     semantic ++ arm_violations ++ count_violations
   end
 
-  defp count_violations(source, regions, hits, counts, in_f?) do
+  defp count_violations(source, regions, hits, counts, in_f?, cap) do
     lines = String.split(source, "\n")
 
     oracle_lines =
@@ -370,7 +368,7 @@ defmodule Cover.GenerativeTest do
             String.slice(text, (column - 1)..-1//1) =~ ~r/^(:\w|\d|nil\b)/
           end)
 
-        {line, {positions |> Enum.map(&Map.get(hits, &1, 0)) |> Enum.max(), literal?}}
+        {line, {positions |> Enum.map(&Map.get(hits, &1, 0)) |> Enum.max() |> cap.(), literal?}}
       end)
 
     (Map.keys(oracle_lines) ++ Enum.filter(Map.keys(counts), in_f?))
@@ -431,7 +429,7 @@ defmodule Cover.GenerativeTest.CountsFalse do
 
   @moduletag timeout: :infinity
 
-  test "with counts: false, arms are 1 where the oracle counted them" do
+  test "with counts: false, lines and arms are 1 where the oracle counted them" do
     Cover.GenerativeTest.check_counts_false()
   end
 end
