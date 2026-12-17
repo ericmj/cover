@@ -13,7 +13,7 @@
 %%
 %% TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 -module(cover_transform).
--export([parse_transform/2, included/1]).
+-export([parse_transform/2, included/1, config/0]).
 
 -define(ATTRIBUTE, cover_probes).
 
