@@ -83,12 +83,25 @@ defmodule Cover.TestHelpers do
   Parses `# cov: N ...` annotations into `%{line => [counts]}`.
   """
   def annotations(source) do
+    annotated(source, ~r/# cov: ([0-9 ]+?)\s*(?:# line: \d+)?$/, fn counts ->
+      counts |> String.split() |> Enum.map(&String.to_integer/1)
+    end)
+  end
+
+  @doc """
+  Parses `# line: N` annotations into `%{line => count}`.
+  """
+  def line_annotations(source) do
+    annotated(source, ~r/# line: (\d+)$/, &String.to_integer/1)
+  end
+
+  defp annotated(source, regex, fun) do
     source
     |> String.split("\n")
     |> Enum.with_index(1)
     |> Enum.flat_map(fn {text, line} ->
-      case Regex.run(~r/# cov: ([0-9 ]+)$/, text) do
-        [_, counts] -> [{line, counts |> String.split() |> Enum.map(&String.to_integer/1)}]
+      case Regex.run(regex, text) do
+        [_, value] -> [{line, fun.(value)}]
         nil -> []
       end
     end)

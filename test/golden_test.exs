@@ -9,7 +9,8 @@ defmodule Cover.GoldenTest do
   #   * the AST oracle must agree with every `# cov:` annotation, so the
   #     annotations describe what ran
   #   * Cover's line counts must agree with the annotations: a line's count is
-  #     its first region's count, and a line without annotations has no probe
+  #     its `# line: N` annotation if it has one, otherwise its first region's
+  #     count, and a line without annotations has no probe
   #
   # Lines where Cover is expected to differ are listed in the fixture's
   # `.known.exs` file with the reason. The list is strict: a listed line that
@@ -21,6 +22,7 @@ defmodule Cover.GoldenTest do
     test "golden fixture #{Path.basename(fixture)}" do
       source = File.read!(@fixture)
       expected = annotations(source)
+      line_expected = line_annotations(source)
 
       oracle = oracle_counts(source, @fixture)
       assert oracle == expected, "the oracle disagrees with the annotations"
@@ -32,13 +34,20 @@ defmodule Cover.GoldenTest do
       purge(modules)
 
       known = known(@fixture)
-      lines = (Map.keys(expected) ++ Map.keys(actual)) |> Enum.uniq() |> Enum.sort()
+
+      lines =
+        (Map.keys(expected) ++ Map.keys(line_expected) ++ Map.keys(actual))
+        |> Enum.uniq()
+        |> Enum.sort()
+
       driver_start = driver_start(source)
 
       failures =
         for line <- lines, line < driver_start, reduce: [] do
           acc ->
-            want = with [first | _] <- expected[line], do: first
+            want =
+              Map.get_lazy(line_expected, line, fn -> with [n | _] <- expected[line], do: n end)
+
             got = actual[line]
 
             case {want == got, Map.has_key?(known, line)} do
