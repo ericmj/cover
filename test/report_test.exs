@@ -514,6 +514,101 @@ defmodule Cover.ReportTest do
 
       assert Enum.all?(uses_rows, &(&1.class == nil))
     end
+
+    # Own has 4 of the 8 arms in its own file taken, Own.Other and Uses have
+    # no points.
+    defp branch_modules(dir) do
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      [arm | arms] = point(2, 3, [1, 0]).arms
+
+      points = [
+        %{point(2, 3, [1, 0]) | arms: [%{arm | label: "<b>&"} | arms]},
+        point(4, 3, [0, 0]),
+        point(2, 9, [1, 1], :if),
+        # A point on a line without a probe.
+        point(3, nil, [0, 1])
+      ]
+
+      put_in(modules(dir)[Own][:branches], %{own => points})
+    end
+
+    test "writes each module's branch percentage to the index", %{dir: dir} do
+      write_sources(dir)
+      Cover.Report.HTML.write(branch_modules(dir), dir)
+      index = File.read!(Path.join(dir, "index.html"))
+
+      assert index =~ "<thead><tr><th>Module</th><th>Coverage</th><th>Branches</th></tr></thead>"
+
+      rows =
+        Regex.scan(
+          ~r{<tr><td><a href="[^"]+">([^<]+)</a></td><td class="percentage">[^<]+</td><td class="percentage">([^<]+)</td></tr>},
+          index,
+          capture: :all_but_first
+        )
+
+      assert rows == [["Own", "50.00%"], ["Own.Other", "-"], ["Uses", "-"]]
+
+      assert index =~
+               ~s(<td>Total</td><td class="percentage">66.67%</td><td class="percentage">50.00%</td></tr>)
+    end
+
+    test "writes the branches of each line with points", %{dir: dir} do
+      write_sources(dir)
+      Cover.Report.HTML.write(branch_modules(dir), dir)
+      page = File.read!(Path.join(dir, "Elixir.Own.html"))
+      assert page =~ "<p>50.00% of the branches in #{dir}/lib/own.ex covered</p>"
+
+      rows =
+        Regex.scan(
+          ~r{<tr(?: class="(\w+)")?><td class="line">(\d+)</td><td class="count">(\d*)</td><td class="branches">([\d/]*)</td>},
+          page,
+          capture: :all_but_first
+        )
+
+      # The lines of lib/own.ex, then those of lib/kept.ex, which has no
+      # points. A line that ran with an untaken arm, or has no probe, is
+      # partial.
+      assert Enum.take(rows, 9) == [
+               ["", "1", "", ""],
+               ["partial", "2", "3", "3/4"],
+               ["partial", "3", "", "1/2"],
+               ["uncovered", "4", "0", "0/2"],
+               ["", "5", "", ""],
+               ["", "6", "", ""],
+               ["", "7", "", ""],
+               ["", "8", "", ""],
+               ["", "9", "", ""]
+             ]
+
+      assert ["covered", "3", "1", ""] in Enum.drop(rows, 9)
+
+      # Each point and arm under the line, sorted by column.
+      assert page =~ """
+             &lt;/b&gt;&quot;</td></tr>
+             <tr class="details"><td></td><td></td><td></td><td><details><summary>Branches</summary>
+             <ul>
+             <li>case at 2:3
+             <ul>
+             <li>&lt;b&gt;&amp; at 2:3: 1</li>
+             <li>a1 at 2:4: 0</li>
+             </ul></li>
+             <li>if at 2:9
+             <ul>
+             <li>a0 at 2:9: 1</li>
+             <li>a1 at 2:10: 1</li>
+             </ul></li>
+             </ul></details></td></tr>
+             <tr class="partial"><td class="line">3</td>\
+             """
+
+      assert page =~ "<li>case at 3\n<ul>\n<li>a0 at 3: 0</li>"
+
+      # A module without points has no branch column.
+      other = File.read!(Path.join(dir, "Elixir.Own.Other.html"))
+      refute other =~ ~s(class="branches")
+      refute other =~ "of the branches"
+      assert [{_, [_ | _]}] = html_sections(other)
+    end
   end
 
   # A branch point in the shape of `Cover.Collect`, with arms labelled

@@ -6,11 +6,15 @@ defmodule Cover.Report.HTML do
   `Cover.Collect.collect/2`) to `output`:
 
     * `index.html`, each module's percentage and the total, as in the
-      summary, linking to the module's page
+      summary, linking to the module's page, and the branch percentages when
+      a module has branch points
     * `<module>.html` per module, with the module's own source file and then
       each other file the module has lines in, sorted, as in the text
       report. Each line shows its count and is marked covered, uncovered or
-      not executable.
+      not executable. When the module has branch points, each line with
+      points shows the arms taken out of all arms of its points, is marked
+      partial when it ran and an arm wasn't taken, and has a `<details>`
+      row under it listing each point and arm with its position and count.
 
   File paths are shown relative to the current directory, the project root.
   """
@@ -18,35 +22,52 @@ defmodule Cover.Report.HTML do
     root = File.cwd!()
     {percentages, total} = Cover.Report.percentages(modules)
     percentages = Map.new(percentages, fn {percentage, module} -> {module, percentage} end)
+    {branch_percentages, branch_total} = Cover.Report.branch_percentages(modules)
 
     for {module, result} <- modules do
-      page = module_page(module, result, percentages[module], root)
+      page = module_page(module, result, percentages[module], branch_percentages[module], root)
       File.write!(Path.join(output, "#{module}.html"), page)
     end
 
-    File.write!(Path.join(output, "index.html"), index(modules, percentages, total))
+    branches = Cover.Report.branches?(modules) && {branch_percentages, branch_total}
+    File.write!(Path.join(output, "index.html"), index(modules, percentages, total, branches))
   end
 
-  defp module_page(module, %{source: source, files: files}, percentage, root) do
+  defp module_page(module, %{source: source, files: files} = result, percentage, branch, root) do
     others = files |> Map.keys() |> List.delete(source) |> Enum.sort()
+    branches = Cover.Report.branches(result)
+    branches? = Cover.Report.branches?(%{module => result})
 
     sections =
       for file <- [source | others] do
-        section(Path.relative_to(file, root), file, Map.fetch!(files, file))
+        points = branches? && Map.get(branches, file, [])
+        section(Path.relative_to(file, root), file, Map.fetch!(files, file), points)
       end
 
     name = inspect(module)
+    source_name = escape(Path.relative_to(source, root))
+
+    branch =
+      if branch do
+        ["<p>", percentage(branch), " of the branches in ", source_name, " covered</p>\n"]
+      else
+        []
+      end
 
     page(name, [
       ~s(<p><a href="index.html">All modules</a></p>\n),
       ["<h1>", escape(name), "</h1>\n"],
-      ["<p>", percentage(percentage), " of the lines in "],
-      [escape(Path.relative_to(source, root)), " covered</p>\n"],
+      ["<p>", percentage(percentage), " of the lines in ", source_name, " covered</p>\n"],
+      branch,
       sections
     ])
   end
 
-  defp index(modules, percentages, total) do
+  # `branches` is false without branch points, else the branch percentages
+  # and total of Cover.Report.branch_percentages/1.
+  defp index(modules, percentages, total, branches) do
+    {branch_percentages, branch_total} = branches || {%{}, nil}
+
     rows =
       modules
       |> Map.keys()
@@ -56,24 +77,36 @@ defmodule Cover.Report.HTML do
 
         [
           [~s(<tr><td><a href="), href, ~s(">), escape(inspect(module)), "</a></td>"],
-          [~s(<td class="percentage">), percentage(percentages[module]), "</td></tr>\n"]
+          [~s(<td class="percentage">), percentage(percentages[module]), "</td>"],
+          branch_column(branches, branch_percentages[module]),
+          "</tr>\n"
         ]
       end)
 
     page("Coverage", [
       "<h1>Coverage</h1>\n",
       ~s(<table class="index">\n),
-      "<thead><tr><th>Module</th><th>Coverage</th></tr></thead>\n",
+      ["<thead><tr><th>Module</th><th>Coverage</th>", branch_header(branches), "</tr></thead>\n"],
       ["<tbody>\n", rows, "</tbody>\n"],
-      [~s(<tfoot><tr><td>Total</td><td class="percentage">), percentage(total)],
-      "</td></tr></tfoot>\n</table>\n"
+      [~s(<tfoot><tr><td>Total</td><td class="percentage">), percentage(total), "</td>"],
+      [branch_column(branches, branch_total), "</tr></tfoot>\n</table>\n"]
     ])
   end
 
-  defp section(name, file, lines) do
+  defp branch_header(false), do: []
+  defp branch_header(_branches), do: "<th>Branches</th>"
+
+  defp branch_column(false, _percentage), do: []
+  defp branch_column(_branches, nil), do: ~s(<td class="percentage">-</td>)
+
+  defp branch_column(_branches, percentage) do
+    [~s(<td class="percentage">), percentage(percentage), "</td>"]
+  end
+
+  defp section(name, file, lines, points) do
     rows =
       case File.read(file) do
-        {:ok, source} -> source_rows(source, lines)
+        {:ok, source} -> source_rows(source, lines, points)
         {:error, _} -> []
       end
 
@@ -85,26 +118,72 @@ defmodule Cover.Report.HTML do
     ]
   end
 
-  defp source_rows(source, lines) do
+  # `points` is false when the module has no branch points, and then the
+  # table has no branch column.
+  defp source_rows(source, lines, points) do
+    points_by_line = if points, do: Enum.group_by(points, & &1.line), else: %{}
+
     source
     |> String.split(~r/\r?\n/)
     |> drop_final_empty()
     |> Enum.with_index(1)
     |> Enum.map(fn {text, line} ->
+      line_points = Map.get(points_by_line, line, [])
+      arms = Enum.flat_map(line_points, & &1.arms)
+      taken = Enum.count(arms, &(&1.count > 0))
+
       {class, count} =
         case lines do
           %{^line => 0} -> {~s( class="uncovered"), "0"}
-          %{^line => count} -> {~s( class="covered"), Integer.to_string(count)}
+          %{^line => count} when taken < length(arms) -> {~s( class="partial"), int(count)}
+          %{^line => count} -> {~s( class="covered"), int(count)}
+          %{} when taken < length(arms) -> {~s( class="partial"), ""}
           %{} -> {"", ""}
         end
 
+      branches =
+        cond do
+          !points -> []
+          arms == [] -> ~s(<td class="branches"></td>)
+          true -> [~s(<td class="branches">), int(taken), "/", int(length(arms)), "</td>"]
+        end
+
       [
-        ["<tr", class, ~s(><td class="line">), Integer.to_string(line), "</td>"],
-        [~s(<td class="count">), count, "</td>"],
-        [~s(<td class="code">), escape(text), "</td></tr>\n"]
+        ["<tr", class, ~s(><td class="line">), int(line), "</td>"],
+        [~s(<td class="count">), count, "</td>", branches],
+        [~s(<td class="code">), escape(text), "</td></tr>\n"],
+        details(line_points)
       ]
     end)
   end
+
+  defp details([]), do: []
+
+  defp details(points) do
+    items =
+      for point <- Enum.sort_by(points, & &1.column) do
+        arms =
+          for arm <- point.arms do
+            label = escape(to_string(arm.label))
+            ["<li>", label, " at ", position(arm), ": ", int(arm.count), "</li>\n"]
+          end
+
+        [
+          ["<li>", escape(to_string(point.construct)), " at ", position(point), "\n"],
+          ["<ul>\n", arms, "</ul></li>\n"]
+        ]
+      end
+
+    [
+      ~s(<tr class="details"><td></td><td></td><td></td><td>),
+      ["<details><summary>Branches</summary>\n<ul>\n", items, "</ul></details></td></tr>\n"]
+    ]
+  end
+
+  defp position(%{line: line, column: nil}), do: int(line)
+  defp position(%{line: line, column: column}), do: [int(line), ":", int(column)]
+
+  defp int(integer), do: Integer.to_string(integer)
 
   defp drop_final_empty(lines) do
     case List.last(lines) do
@@ -141,21 +220,24 @@ defmodule Cover.Report.HTML do
       """
       </title>
       <style>
-      :root { color-scheme: light dark; --fg: #1f2328; --bg: #ffffff; --muted: #6e7781; --rule: #d0d7de; --covered: #dafbe1; --uncovered: #ffebe9; }
-      @media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --bg: #0d1117; --muted: #8b949e; --rule: #30363d; --covered: #12361f; --uncovered: #4a1a1c; } }
+      :root { color-scheme: light dark; --fg: #1f2328; --bg: #ffffff; --muted: #6e7781; --rule: #d0d7de; --covered: #dafbe1; --uncovered: #ffebe9; --partial: #fff8c5; }
+      @media (prefers-color-scheme: dark) { :root { --fg: #e6edf3; --bg: #0d1117; --muted: #8b949e; --rule: #30363d; --covered: #12361f; --uncovered: #4a1a1c; --partial: #3b2e00; } }
       body { margin: 2rem 1rem; font-family: system-ui, sans-serif; color: var(--fg); background: var(--bg); }
       a { color: inherit; }
       h2 { margin-top: 2rem; font-size: 1rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
       table { border-collapse: collapse; }
       div.scroll { overflow-x: auto; }
       table.index th, table.index td { padding: 0.25rem 1rem 0.25rem 0; text-align: left; border-bottom: 1px solid var(--rule); }
-      table.index td.percentage, table.index th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+      table.index td.percentage, table.index th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
       table.index tfoot td { font-weight: 600; border-bottom: none; }
       table.source { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.4; }
       table.source td { padding: 0 0.5rem; white-space: pre; vertical-align: top; }
-      table.source td.line, table.source td.count { text-align: right; color: var(--muted); user-select: none; }
+      table.source td.line, table.source td.count, table.source td.branches { text-align: right; color: var(--muted); user-select: none; }
       tr.covered td.count, tr.covered td.code { background: var(--covered); }
       tr.uncovered td.count, tr.uncovered td.code { background: var(--uncovered); }
+      tr.partial td.count, tr.partial td.branches, tr.partial td.code { background: var(--partial); }
+      table.source tr.details td { white-space: normal; font-family: system-ui, sans-serif; }
+      tr.details ul { margin: 0.25rem 0; padding-left: 1.5rem; }
       </style>
       </head>
       <body>
