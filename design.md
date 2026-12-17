@@ -130,10 +130,12 @@ Where the side table lives: the transform can add a generated function (`__cover
 
 ### 3.6 Reports
 
-- HTML: one page per source file with per-line counts and a summary index. Static files, no JavaScript needed.
-- lcov `.info`: `SF`, `DA` and `LF`/`LH` records; branch records (`BRDA`) in M2.
+- HTML: one page per module with per-line counts, showing the module's own source file and then the other files it has lines in, as the text report does, and an index with each module's percentage and the total. Static files, no JavaScript.
+- lcov `.info`: one `SF` record per source file with the lines of every module that has lines in it, `DA` and `LF`/`LH` records, paths relative to the project root; branch records (`BRDA`) in M2.
 - Text: same format as Mix's `--coverage-format text`, so agents' existing grep patterns keep working.
 - Summary and threshold in the terminal, with Mix's current options (`summary: [threshold: n]`).
+
+`test_coverage: [format: ...]` selects the reports, like Mix's `:format` (`:html` or `:text`), and also takes `:lcov` and a list, for example `format: [:html, :lcov]`. The default is `:text`. On Elixir 1.21 and later, `mix test --coverage-format html|text` (and so `mix cover --coverage-format ...`) replaces the project's `:format` with that one format, as Mix passes it to the tool. Details in NOTES.md, "Report formats".
 
 ## 4. Compatibility
 

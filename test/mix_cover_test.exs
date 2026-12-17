@@ -120,6 +120,71 @@ defmodule Mix.Tasks.CoverTest do
            ]
   end
 
+  test "writes the formats in test_coverage's :format" do
+    dir = copy_project()
+    mix_exs = Path.join(dir, "mix.exs")
+
+    File.write!(
+      mix_exs,
+      String.replace(
+        File.read!(mix_exs),
+        "[tool: Cover]",
+        "[tool: Cover, format: [:text, :html, :lcov]]"
+      )
+    )
+
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    assert output =~ ~s(Generated text coverage results in "cover" directory)
+    assert output =~ ~s(Generated HTML coverage results in "cover" directory)
+    assert output =~ ~s(Generated lcov coverage results in "cover" directory)
+    assert File.exists?(Path.join(dir, "cover/Elixir.Sample.txt"))
+
+    # lcov has the counts of cover.etf, summed per file, with paths relative
+    # to the project root (the directory of the absolute paths in cover.etf,
+    # which may differ from `dir` by a symlink).
+    %{modules: modules} =
+      dir |> Path.join("cover/cover.etf") |> File.read!() |> :erlang.binary_to_term()
+
+    root = String.replace_suffix(modules[Sample].source, "/lib/sample.ex", "")
+
+    expected =
+      for {_module, %{files: files}} <- modules, {file, lines} <- files, reduce: %{} do
+        acc ->
+          file = Path.relative_to(file, root)
+          Map.update(acc, file, lines, &Map.merge(&1, lines, fn _, a, b -> a + b end))
+      end
+
+    records = Cover.TestHelpers.parse_lcov(File.read!(Path.join(dir, "cover/lcov.info")))
+    assert Map.keys(records) == Map.keys(expected)
+    assert "lib/sample.ex" in Map.keys(records)
+    assert "lib/template.eex" in Map.keys(records)
+
+    for {file, record} <- records do
+      assert record.da == expected[file], file
+      assert record.lf == map_size(expected[file])
+      assert record.lh == Enum.count(expected[file], fn {_, count} -> count > 0 end)
+    end
+
+    index = File.read!(Path.join(dir, "cover/index.html"))
+
+    assert index =~
+             ~s(<a href="Elixir.Sample.html">Sample</a></td><td class="percentage">60.00%)
+
+    page = File.read!(Path.join(dir, "cover/Elixir.Sample.html"))
+    assert page =~ "<h2>lib/sample.ex</h2>"
+
+    assert page =~
+             ~s(<tr class="covered"><td class="line">3</td><td class="count">2</td>) <>
+               ~s(<td class="code">    if x &gt; 0 do</td></tr>)
+
+    assert page =~ ~s(<tr class="uncovered"><td class="line">11</td><td class="count">0</td>)
+
+    assert page =~
+             ~s(<tr><td class="line">4</td><td class="count"></td>) <>
+               ~s(<td class="code">      :positive</td></tr>)
+  end
+
   test "exits with the status of mix test", %{dir: dir} do
     {output, status} = mix(dir, ["cover", "--only", "fail"])
     assert status == 2, output

@@ -6,19 +6,25 @@ defmodule Cover.Report do
   @doc """
   Writes the reports for `results` (see `Cover.Collect.collect/2`):
 
-    * `<output>/<module>.txt` per module, in the format of Mix's
-      `--coverage-format text` (OTP cover's text analysis)
+    * the reports selected by `:format`, one of `:text` (the default),
+      `:html` and `:lcov`, or a list of them:
+      * `:text`: `<output>/<module>.txt` per module, in the format of Mix's
+        `--coverage-format text` (OTP cover's text analysis)
+      * `:html`: `<output>/index.html` and `<output>/<module>.html` per
+        module (`Cover.Report.HTML`)
+      * `:lcov`: `<output>/lcov.info` (`Cover.Report.Lcov`)
     * `<output>/cover.etf`, the raw per-line counts as
       `%{version: 1, modules: modules}`
     * the coverage summary table, unless `summary: false`
     * a warning listing the modules that aren't instrumented
 
-  Each module's text file shows the module's own source file, followed by
-  every other file the module has lines in (`location: :keep`, EEx
-  templates). The percentages cover the lines of the module's own source
-  file.
+  Each module's text file and HTML page show the module's own source file,
+  followed by every other file the module has lines in (`location: :keep`,
+  EEx templates). The percentages cover the lines of the module's own
+  source file.
   """
   def write(results, opts) do
+    formats = formats(Keyword.get(opts, :format, :text))
     %{modules: results, not_instrumented: not_instrumented} = reject_ignored(results, opts)
     output = Keyword.get(opts, :output, "cover")
     File.mkdir_p!(output)
@@ -28,9 +34,7 @@ defmodule Cover.Report do
       :erlang.term_to_binary(%{version: 1, modules: results})
     )
 
-    for {module, %{source: source, files: files}} <- results do
-      text(source, files, Path.join(output, "#{module}.txt"))
-    end
+    for format <- formats, do: write_format(format, results, output)
 
     if summary = Keyword.get(opts, :summary, true) do
       summary(results, summary)
@@ -38,9 +42,43 @@ defmodule Cover.Report do
 
     warn_not_instrumented(not_instrumented)
 
-    Mix.shell().info("Generated text coverage results in #{inspect(output)} directory")
+    for format <- formats do
+      Mix.shell().info(
+        "Generated #{format_name(format)} coverage results in #{inspect(output)} directory"
+      )
+    end
+
     :ok
   end
+
+  @formats [:text, :html, :lcov]
+
+  # `mix test --coverage-format html|text` (Elixir 1.21 and later) replaces
+  # the project's `:format` with one of them.
+  defp formats(format) do
+    formats = format |> List.wrap() |> Enum.uniq()
+
+    if formats == [] or Enum.any?(formats, &(&1 not in @formats)) do
+      Mix.raise(
+        "Unknown coverage format #{inspect(format)}, expected :text, :html, :lcov or a list of them"
+      )
+    end
+
+    formats
+  end
+
+  defp write_format(:text, results, output) do
+    for {module, %{source: source, files: files}} <- results do
+      text(source, files, Path.join(output, "#{module}.txt"))
+    end
+  end
+
+  defp write_format(:html, results, output), do: Cover.Report.HTML.write(results, output)
+  defp write_format(:lcov, results, output), do: Cover.Report.Lcov.write(results, output)
+
+  defp format_name(:text), do: "text"
+  defp format_name(:html), do: "HTML"
+  defp format_name(:lcov), do: "lcov"
 
   @doc """
   Writes `results` to `path` for `merge/1`. The options of the report that

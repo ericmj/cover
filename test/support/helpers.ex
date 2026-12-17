@@ -117,6 +117,36 @@ defmodule Cover.TestHelpers do
     |> Map.new()
   end
 
+  @doc """
+  Parses lcov `content` into `%{file => %{da: %{line => count}, lf: n, lh: n}}`.
+  """
+  def parse_lcov(content) do
+    import ExUnit.Assertions
+    assert String.ends_with?(content, "end_of_record\n")
+
+    content
+    |> String.split("end_of_record\n", trim: true)
+    |> Map.new(fn record ->
+      ["SF:" <> file | fields] = String.split(record, "\n", trim: true)
+
+      record =
+        Enum.reduce(fields, %{da: %{}}, fn
+          "DA:" <> da, acc ->
+            [line, count] = da |> String.split(",") |> Enum.map(&String.to_integer/1)
+            refute Map.has_key?(acc.da, line)
+            put_in(acc, [:da, line], count)
+
+          "LF:" <> n, acc ->
+            Map.put(acc, :lf, String.to_integer(n))
+
+          "LH:" <> n, acc ->
+            Map.put(acc, :lh, String.to_integer(n))
+        end)
+
+      {file, record}
+    end)
+  end
+
   def purge(modules) do
     for module <- modules do
       :code.purge(module)

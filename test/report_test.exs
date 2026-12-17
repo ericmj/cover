@@ -1,6 +1,8 @@
 defmodule Cover.ReportTest do
   use ExUnit.Case, async: true
 
+  import Cover.TestHelpers, only: [parse_lcov: 1]
+
   # Source files live under the current directory, so report paths are
   # relative to it as in a project.
   setup do
@@ -22,6 +24,73 @@ defmodule Cover.ReportTest do
       Own.Other => %{source: own, files: %{own => %{8 => 2}}},
       Uses => %{source: uses, files: %{uses => %{}, kept => %{3 => 4}}}
     }
+  end
+
+  describe "write/2" do
+    setup do
+      shell = Mix.shell()
+      Mix.shell(Mix.Shell.Process)
+      on_exit(fn -> Mix.shell(shell) end)
+    end
+
+    defp write(dir, opts) do
+      write_sources(dir)
+      results = %{modules: modules(dir), not_instrumented: []}
+      Cover.Report.write(results, [output: dir, summary: false] ++ opts)
+      dir |> File.ls!() |> Enum.sort()
+    end
+
+    defp generated do
+      receive do
+        {:mix_shell, :info, ["Generated " <> rest]} -> [rest | generated()]
+      after
+        0 -> []
+      end
+    end
+
+    test "writes text by default", %{dir: dir} do
+      assert write(dir, []) ==
+               ["Elixir.Own.Other.txt", "Elixir.Own.txt", "Elixir.Uses.txt", "cover.etf", "lib"]
+
+      assert generated() == ["text coverage results in #{inspect(dir)} directory"]
+    end
+
+    test "writes each format in a list", %{dir: dir} do
+      assert write(dir, format: [:lcov, :html, :text, :lcov]) == [
+               "Elixir.Own.Other.html",
+               "Elixir.Own.Other.txt",
+               "Elixir.Own.html",
+               "Elixir.Own.txt",
+               "Elixir.Uses.html",
+               "Elixir.Uses.txt",
+               "cover.etf",
+               "index.html",
+               "lcov.info",
+               "lib"
+             ]
+
+      assert generated() == [
+               "lcov coverage results in #{inspect(dir)} directory",
+               "HTML coverage results in #{inspect(dir)} directory",
+               "text coverage results in #{inspect(dir)} directory"
+             ]
+    end
+
+    # What `mix test --coverage-format html` passes on Elixir 1.21 and later.
+    test "writes a single format", %{dir: dir} do
+      assert write(dir, format: :html) ==
+               ["Elixir.Own.Other.html", "Elixir.Own.html", "Elixir.Uses.html"] ++
+                 ["cover.etf", "index.html", "lib"]
+    end
+
+    test "raises on an unknown format before writing anything", %{dir: dir} do
+      message =
+        "Unknown coverage format [:text, :json], expected :text, :html, :lcov or a list of them"
+
+      assert_raise Mix.Error, message, fn -> write(dir, format: [:text, :json]) end
+      assert_raise Mix.Error, ~r/format \[\]/, fn -> write(dir, format: []) end
+      assert File.ls!(dir) == ["lib"]
+    end
   end
 
   describe "lcov" do
@@ -206,32 +275,5 @@ defmodule Cover.ReportTest do
     |> String.replace("&quot;", "\"")
     |> String.replace("&#39;", "'")
     |> String.replace("&amp;", "&")
-  end
-
-  # %{file => %{da: %{line => count}, lf: n, lh: n}}
-  defp parse_lcov(content) do
-    assert String.ends_with?(content, "end_of_record\n")
-
-    content
-    |> String.split("end_of_record\n", trim: true)
-    |> Map.new(fn record ->
-      ["SF:" <> file | fields] = String.split(record, "\n", trim: true)
-
-      record =
-        Enum.reduce(fields, %{da: %{}}, fn
-          "DA:" <> da, acc ->
-            [line, count] = da |> String.split(",") |> Enum.map(&String.to_integer/1)
-            refute Map.has_key?(acc.da, line)
-            put_in(acc, [:da, line], count)
-
-          "LF:" <> n, acc ->
-            Map.put(acc, :lf, String.to_integer(n))
-
-          "LH:" <> n, acc ->
-            Map.put(acc, :lh, String.to_integer(n))
-        end)
-
-      {file, record}
-    end)
   end
 end

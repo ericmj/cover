@@ -28,3 +28,6 @@ mix cover [mix test arguments]
 into `_build/cover_test` with Cover's parse transform, and writes a text
 report per module to `cover/` in the format of `mix test --cover
 --coverage-format text`.
+
+`test_coverage: [tool: Cover, format: [:text, :html, :lcov]]` also writes an
+HTML report and `cover/lcov.info`; `:format` takes one format or a list.
