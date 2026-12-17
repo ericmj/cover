@@ -9,7 +9,7 @@ defmodule Cover.Report do
     * `<output>/<module>.txt` per module, in the format of Mix's
       `--coverage-format text` (OTP cover's text analysis)
     * `<output>/cover.etf`, the raw per-line counts as
-      `%{version: 1, modules: modules, not_instrumented: not_instrumented}`
+      `%{version: 1, modules: modules}`
     * the coverage summary table, unless `summary: false`
     * a warning listing the modules that aren't instrumented
 
@@ -25,7 +25,7 @@ defmodule Cover.Report do
 
     File.write!(
       Path.join(output, "cover.etf"),
-      :erlang.term_to_binary(%{version: 1, modules: results, not_instrumented: not_instrumented})
+      :erlang.term_to_binary(%{version: 1, modules: results})
     )
 
     for {module, %{source: source, files: files}} <- results do
@@ -43,12 +43,12 @@ defmodule Cover.Report do
   end
 
   @doc """
-  Writes `results` to `path` for `merge/1`, without the modules that
-  `opts[:ignore_modules]` names.
+  Writes `results` to `path` for `merge/1`. The options of the report that
+  merges them apply, as in `mix test.coverage`.
   """
-  def export(results, opts, path) do
+  def export(results, path) do
     File.mkdir_p!(Path.dirname(path))
-    File.write!(path, :erlang.term_to_binary(reject_ignored(results, opts)))
+    File.write!(path, :erlang.term_to_binary(results))
   end
 
   @doc """

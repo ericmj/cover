@@ -75,13 +75,6 @@ defmodule Mix.Tasks.CoverTest do
 
     refute File.exists?(Path.join(dir, "cover/Elixir.Sample.NoDebugInfo.txt"))
 
-    export = :erlang.binary_to_term(File.read!(Path.join(dir, "cover/cover.etf")))
-
-    assert export.not_instrumented == [
-             {Sample.NoDebugInfo, :no_debug_info},
-             {:sample_erl, :erlang}
-           ]
-
     # Consolidated protocols from Elixir and deps aren't the project's.
     refute output =~ "Enumerable"
   end

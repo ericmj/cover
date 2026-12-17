@@ -47,7 +47,7 @@ defmodule Cover do
         fn ->
           results = Cover.Collect.collect(compile_path, consolidation_path)
           path = Path.join(dir, "#{Mix.Project.config()[:app]}.etf")
-          Cover.Report.export(results, opts, path)
+          Cover.Report.export(results, path)
         end
     end
   end
