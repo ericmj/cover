@@ -49,12 +49,12 @@ defmodule Cover.InstrumentTest do
       {definitions, _probes} =
         assert_probes("""
         def f(m, fun) do
-          Map.fetch!(m, :k) # probe
+          id(m) # probe
           |> fun.() # probe
         end
         """)
 
-      assert body(definitions, {:f, 2}) == "hit() fun.(hit(Map.fetch!(m, :k)))"
+      assert body(definitions, {:f, 2}) == "hit() fun.(hit(id(m)))"
     end
 
     test "a literal body is counted on its clause's line" do
