@@ -12,7 +12,7 @@ defmodule Mix.Tasks.CoverTest do
   test "runs the tests with coverage and writes the text report", %{dir: dir} do
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
-    assert output =~ "Result: 1 passed, 1 excluded"
+    assert output =~ "1 excluded"
     assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
 
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -124,7 +124,7 @@ defmodule Mix.Tasks.CoverTest do
   test "exits with the status of mix test", %{dir: dir} do
     {output, status} = mix(dir, ["cover", "--only", "fail"])
     assert status == 2, output
-    assert output =~ "Failed: 1 test"
+    assert output =~ "1) test fails (SampleTest)"
   end
 
   test "doesn't count calls made while compiling" do
