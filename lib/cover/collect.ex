@@ -95,9 +95,22 @@ defmodule Cover.Collect do
     end
   end
 
-  defp lines(module, {files, probes}) do
+  defp lines(module, {_files, probes} = table) do
     loaded? = :erlang.module_loaded(module) and tuple_size(probes) > 0
-    {count, add} = counter(loaded? and :code.get_coverage_mode(module), module)
+    table_lines(table, coverage(loaded? and :code.get_coverage_mode(module), module))
+  end
+
+  defp coverage(:line_counters, module),
+    do: {:line_counters, :code.get_coverage(:cover_id_line, module)}
+
+  defp coverage(:line, module), do: {:line, :code.get_coverage(:line, module)}
+  defp coverage(_not_loaded, _module), do: :not_loaded
+
+  @doc false
+  # The counts of a probe table's lines, from what code:get_coverage/2
+  # returned for the module in its coverage mode, or `:not_loaded`.
+  def table_lines({files, probes}, coverage) do
+    {count, add} = counter(coverage)
     empty = files |> Tuple.to_list() |> Map.new(&{&1, %{}})
 
     lines =
@@ -114,13 +127,13 @@ defmodule Cover.Collect do
 
   # Returns a function from a probe's id and line to its count, and the
   # function that adds the counts of the probes on one line.
-  defp counter(:line_counters, module) do
+  defp counter({:line_counters, coverage}) do
     # The compiler can copy a probe: into every place it inlines a function
     # (`@compile {:inline, ...}`), and when it duplicates a block for
     # different paths through a clause. Each copy has its own counter with
     # the same id.
     counts =
-      Enum.reduce(:code.get_coverage(:cover_id_line, module), %{}, fn {id, count}, acc ->
+      Enum.reduce(coverage, %{}, fn {id, count}, acc ->
         Map.update(acc, id, count, &(&1 + count))
       end)
 
@@ -132,10 +145,10 @@ defmodule Cover.Collect do
   # code:get_coverage(line, Mod) returns `{line, covered}` for each probe,
   # without its file. A line is covered (1) in every file of the module where
   # it has a probe when any probe on that line number ran.
-  defp counter(:line, module) do
-    covered = for {line, true} <- :code.get_coverage(:line, module), into: MapSet.new(), do: line
+  defp counter({:line, coverage}) do
+    covered = for {line, true} <- coverage, into: MapSet.new(), do: line
     {fn _id, line -> if MapSet.member?(covered, line), do: 1, else: 0 end, &max/2}
   end
 
-  defp counter(_not_loaded, _module), do: {fn _id, _line -> 0 end, &+/2}
+  defp counter(:not_loaded), do: {fn _id, _line -> 0 end, &+/2}
 end

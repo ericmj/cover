@@ -1,0 +1,219 @@
+defmodule Cover.CollectTest do
+  use ExUnit.Case, async: true
+
+  import Cover.TestHelpers
+
+  describe "table_lines/2" do
+    # Probes 1 and 2 are on line 3 of own.ex, probe 3 on line 5 of own.ex,
+    # probes 4 and 5 on lines 5 and 7 of kept.ex.
+    @table {{"/own.ex", "/kept.ex"}, {{1, 3}, {1, 3}, {1, 5}, {2, 5}, {2, 7}}}
+
+    test "sums the counters of each probe and of the probes on each line" do
+      # Probe 1 has two counters, as when the compiler copied it. Probe 5
+      # has none, as when the compiler removed the code it was in.
+      coverage = {:line_counters, [{1, 2}, {2, 1}, {3, 0}, {4, 5}, {1, 3}]}
+
+      assert Cover.Collect.table_lines(@table, coverage) == %{
+               source: "/own.ex",
+               files: %{"/own.ex" => %{3 => 6, 5 => 0}, "/kept.ex" => %{5 => 5, 7 => 0}}
+             }
+    end
+
+    test "with counts: false, a line is covered in every file with a probe on it" do
+      # In line mode the VM reports each probe's line and whether it ran,
+      # without its file: line 5 ran in one of the files.
+      coverage = {:line, [{3, true}, {3, false}, {5, false}, {5, true}, {7, false}]}
+
+      assert Cover.Collect.table_lines(@table, coverage) == %{
+               source: "/own.ex",
+               files: %{"/own.ex" => %{3 => 1, 5 => 1}, "/kept.ex" => %{5 => 1, 7 => 0}}
+             }
+    end
+
+    test "counts 0 for every line of a module that isn't loaded" do
+      assert Cover.Collect.table_lines(@table, :not_loaded) == %{
+               source: "/own.ex",
+               files: %{"/own.ex" => %{3 => 0, 5 => 0}, "/kept.ex" => %{5 => 0, 7 => 0}}
+             }
+    end
+
+    test "keeps the module's own file when its probes are all in other files" do
+      table = {{"/uses.ex", "/kept.ex"}, {{2, 3}}}
+
+      assert Cover.Collect.table_lines(table, {:line_counters, [{1, 1}]}) ==
+               %{source: "/uses.ex", files: %{"/uses.ex" => %{}, "/kept.ex" => %{3 => 1}}}
+    end
+  end
+
+  describe "collect/2" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "cover_collect_#{System.unique_integer([:positive])}")
+      compile_path = Path.join(dir, "ebin")
+      consolidation_path = Path.join(dir, "consolidated")
+      File.mkdir_p!(compile_path)
+      File.mkdir_p!(consolidation_path)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      %{compile_path: compile_path, consolidation_path: consolidation_path}
+    end
+
+    test "reads the counters of the modules in the compile path", paths do
+      called = name("Called")
+      unloaded = name("Unloaded")
+
+      write_beams(
+        paths.compile_path,
+        compile_instrumented("""
+        defmodule #{inspect(called)} do
+          def run(x) do
+            x + 1
+          end
+
+          def unused do
+            :unused
+          end
+        end
+
+        defmodule #{inspect(unloaded)} do
+          def run, do: :run
+        end
+        """)
+      )
+
+      purge([unloaded])
+      assert called.run(1) == 2
+      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path)
+      file = instrumented_path("#{inspect(called)}.ex")
+
+      assert results.modules[called] == %{source: file, files: %{file => %{3 => 1, 6 => 0}}}
+
+      # A module that isn't loaded has its probe table read from its beam.
+      assert results.modules[unloaded] == %{source: file, files: %{file => %{12 => 0}}}
+      assert results.not_instrumented == []
+    end
+
+    test "lists the modules without a probe table and why", paths do
+      no_debug_info = name("NoDebugInfo")
+      excluded = name("Excluded")
+      erlang = :"cover_collect_test_#{System.unique_integer([:positive])}"
+
+      write_beams(
+        paths.compile_path,
+        compile_instrumented("""
+        defmodule #{inspect(no_debug_info)} do
+          @compile {:debug_info, false}
+          def run, do: :run
+        end
+        """)
+      )
+
+      write_beams(
+        paths.compile_path,
+        compile_string(
+          "defmodule #{inspect(excluded)} do\n  def run, do: :run\nend\n",
+          Path.join(System.tmp_dir!(), "cover_collect_excluded.ex")
+        )
+      )
+
+      source = Path.join(paths.compile_path, "#{erlang}.erl")
+      File.write!(source, "-module(#{erlang}).\n-export([run/0]).\nrun() -> run.\n")
+      {:ok, ^erlang, binary} = :compile.noenv_file(String.to_charlist(source), [:binary])
+      write_beams(paths.compile_path, [{erlang, binary}])
+      purge([no_debug_info, excluded])
+
+      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path)
+      assert results.modules == %{}
+
+      assert results.not_instrumented ==
+               Enum.sort([
+                 {no_debug_info, :no_debug_info},
+                 {excluded, :excluded},
+                 {erlang, :erlang}
+               ])
+    end
+
+    test "takes a module's beam from the consolidation path when it's there", paths do
+      protocol = name("Protocol")
+      other = name("Other")
+      body = "do\n  def run, do: :run\nend\n"
+
+      # The beam in the compile path is instrumented, the consolidated one
+      # isn't, so the module is reported as not instrumented.
+      write_beams(
+        paths.compile_path,
+        compile_instrumented("defmodule #{inspect(protocol)} #{body}")
+      )
+
+      purge([protocol])
+
+      write_beams(
+        paths.consolidation_path,
+        compile_string(
+          "defmodule #{inspect(protocol)} #{body}",
+          Path.join(System.tmp_dir!(), "cover_collect_consolidated.ex")
+        )
+      )
+
+      # A consolidated beam without one in the compile path (a protocol of
+      # Elixir or a dep) isn't the project's.
+      write_beams(
+        paths.consolidation_path,
+        compile_instrumented("defmodule #{inspect(other)} #{body}")
+      )
+
+      purge([protocol, other])
+      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path)
+      assert results == %{modules: %{}, not_instrumented: [{protocol, :excluded}]}
+    end
+  end
+
+  describe "reset/2" do
+    test "sets the counters of the loaded modules to zero" do
+      dir = Path.join(System.tmp_dir!(), "cover_reset_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      counted = name("Counted")
+      macros = name("Macros")
+
+      write_beams(
+        dir,
+        compile_instrumented("""
+        defmodule #{inspect(counted)} do
+          def run, do: :run
+        end
+
+        defmodule #{inspect(macros)} do
+          defmacro run, do: :run
+        end
+        """)
+      )
+
+      file = instrumented_path("#{inspect(counted)}.ex")
+      counted.run()
+      assert Cover.Collect.module(counted).files == %{file => %{2 => 1}}
+
+      # A module without probes is loaded without coverage, and resetting
+      # it would raise.
+      assert :erlang.module_loaded(macros)
+      assert Cover.Collect.reset(dir, Path.join(dir, "consolidated")) == :ok
+      assert Cover.Collect.module(counted).files == %{file => %{2 => 0}}
+    end
+  end
+
+  defp name(suffix),
+    do: Module.concat(__MODULE__, "#{suffix}#{System.unique_integer([:positive])}")
+
+  # Compiles `source` under the transform's root, as a file named after the
+  # first module in it, and unloads the modules when the test ends.
+  defp compile_instrumented(source) do
+    [_, first] = Regex.run(~r/defmodule (\S+)/, source)
+    modules = compile_string(source, instrumented_path("#{first}.ex"))
+    on_exit(fn -> purge(Enum.map(modules, &elem(&1, 0))) end)
+    modules
+  end
+
+  defp write_beams(dir, modules) do
+    for {module, binary} <- modules do
+      File.write!(Path.join(dir, "#{module}.beam"), binary)
+    end
+  end
+end
