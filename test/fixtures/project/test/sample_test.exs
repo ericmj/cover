@@ -5,6 +5,7 @@ defmodule SampleTest do
     assert Sample.classify(1) == :positive
     assert Sample.classify(0) == :zero
     assert Sample.Size.size([1, 2]) == 2
+    assert :erl_dep.double(2) == 4
     assert {:ok, _} = GenServer.start_link(Sample.Server, :state)
   end
 

@@ -73,22 +73,32 @@ defmodule Mix.Tasks.Cover do
     end
   end
 
-  # The transform is compiled into its own library directory so that VMs
-  # without the project's code path (rebar3 compiling Erlang deps) can load it
-  # too. Instrumented beams depend on Cover's version, so the project's own
-  # apps are recompiled when Cover changes.
+  # The transform is compiled into its own library directory, which the
+  # child VM gets in ERL_LIBS, and copied into the build's lib directory,
+  # which Mix passes as ERL_LIBS to rebar3 when it compiles Erlang deps.
+  # Instrumented beams depend on Cover's version, so the project's own apps
+  # are recompiled when Cover changes.
   defp prepare_build(build, config) do
     libs = Path.join(build, "cover_transform")
     ebin = Path.join([libs, "cover_transform", "ebin"])
+    build_ebin = Path.join([build, "lib", "cover_transform", "ebin"])
     stamp = Path.join(build, ".cover_stamp")
     source = Application.app_dir(:cover, "priv/cover_transform.erl")
     digest = digest(source)
 
     if File.read(stamp) != {:ok, digest} do
       for app <- project_apps(config), do: File.rm_rf!(Path.join([build, "lib", to_string(app)]))
-      File.rm_rf!(libs)
+
+      for dir <- [libs, Path.dirname(build_ebin)], do: File.rm_rf!(dir)
       File.mkdir_p!(ebin)
+      File.mkdir_p!(build_ebin)
       compile_transform(source, ebin)
+
+      File.cp!(
+        Path.join(ebin, "cover_transform.beam"),
+        Path.join(build_ebin, "cover_transform.beam")
+      )
+
       File.write!(stamp, digest)
     end
 

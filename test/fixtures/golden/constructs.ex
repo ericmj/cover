@@ -102,6 +102,10 @@ defmodule Golden.Constructs do
 
   defp fetch(0), do: :error # cov: 1
   defp fetch(a), do: {:ok, a} # cov: 2
+
+  def variables(cond, case) do
+    cond + case # cov: 1
+  end
 end
 
 defmodule Golden.ConstructsCalls do
@@ -129,6 +133,7 @@ defmodule Golden.ConstructsCalls do
     C.defaults(1)
     C.defaults(1, 3)
     C.anonymous(&Function.identity/1, 1)
+    C.variables(1, 2)
     :ok
   end
 end

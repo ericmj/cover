@@ -199,8 +199,8 @@ defmodule Cover.Instrument do
   # A branching construct that starts on a line no probe counted yet (as an
   # argument, for example) gets a probe before it runs, so its line counts
   # the times it was evaluated and not the times one of its clauses ran.
-  defp expr({form, _meta, _args} = ast, seen)
-       when form in [:case, :cond, :receive, :try, :with, :for, :fn] do
+  defp expr({form, _meta, args} = ast, seen)
+       when form in [:case, :cond, :receive, :try, :with, :for, :fn] and is_list(args) do
     case probe(start_line(ast), seen) do
       {nil, seen} ->
         branching(ast, seen)
