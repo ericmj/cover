@@ -76,6 +76,25 @@ defmodule Cover.InstrumentTest do
       end
       """)
     end
+
+    test "a statement doesn't start before its clause's line" do
+      # Phoenix generates each route's clause with `quote line:` and a map
+      # without a line, which gets the line of `defmodule`.
+      macros =
+        compile_module("""
+        defmacro __before_compile__(_env) do
+          quote line: 4 do
+            def match("/a"), do: {unquote({:%{}, [], [path: "/a"]}), :x}
+          end
+        end
+        """)
+
+      assert_probes("""
+      @before_compile #{inspect(macros)}
+
+      # route # probe
+      """)
+    end
   end
 
   describe "calls" do

@@ -137,8 +137,14 @@ defmodule Cover.Instrument do
 
   defp def_clause(clause), do: instrument_def_clause(clause)
 
+  # A statement never starts before its clause's line: a macro can generate a
+  # clause with `quote line:` around code without a line, which gets the line
+  # of the macro's caller (Phoenix's routes get the `defmodule` line). Lines
+  # from another file (`location: :keep`, `@file`) don't compare with the
+  # clause's line.
   defp instrument_def_clause({meta, args, guards, body}) do
-    {body, _seen} = body(body, clause_line(meta), %{})
+    floor = if Keyword.has_key?(meta, :file), do: nil, else: line(meta)
+    {body, _seen} = body(body, clause_line(meta), %{}, floor)
     {meta, args, guards, body}
   end
 
@@ -157,11 +163,13 @@ defmodule Cover.Instrument do
   # A variable from a macro's context as a whole body is code the macro
   # generated to pass a value through (the truthy clause of `||`, for
   # example), not code the user wrote.
-  defp body({name, _meta, context} = var, _fallback, seen)
+  defp body(ast, fallback, seen, floor \\ nil)
+
+  defp body({name, _meta, context} = var, _fallback, seen, _floor)
        when is_atom(name) and is_atom(context) and context != nil,
        do: {var, seen}
 
-  defp body(ast, fallback, seen) do
+  defp body(ast, fallback, seen, floor) do
     {statements, meta} =
       case ast do
         {:__block__, meta, statements} when is_list(statements) -> {statements, meta}
@@ -170,7 +178,7 @@ defmodule Cover.Instrument do
 
     {statements, {_line, seen}} =
       Enum.flat_map_reduce(statements, {fallback, seen}, fn statement, {previous, seen} ->
-        line = start_line(statement) || previous
+        line = max_line(start_line(statement), floor) || previous
         {probe, seen} = probe(line, seen)
         {statement, seen} = expr(statement, seen)
         {List.wrap(probe) ++ [statement], {line, seen}}
@@ -575,6 +583,10 @@ defmodule Cover.Instrument do
   defp min_line(nil, other), do: other
   defp min_line(other, nil), do: other
   defp min_line(left, right), do: min(left, right)
+
+  defp max_line(nil, _floor), do: nil
+  defp max_line(line, nil), do: line
+  defp max_line(line, floor), do: max(line, floor)
 
   # The first line of an expression: its own line or the first line of the
   # sub-expression written first (a pipeline's input, the left side of `=`).
