@@ -11,8 +11,8 @@ concurrency:
 
 jobs:
   test:
-    name: Elixir ${{ matrix.elixir }}, OTP ${{ matrix.otp }}
-    runs-on: ubuntu-24.04
+    name: Elixir ${{ matrix.elixir }}, OTP ${{ matrix.otp }}${{ matrix.os && format(', {0}', matrix.os) || '' }}
+    runs-on: ${{ matrix.os || 'ubuntu-24.04' }}
     # Elixir main can break the internals Cover reads before a release does.
     continue-on-error: ${{ matrix.elixir == 'main' }}
     strategy:
@@ -34,9 +34,16 @@ jobs:
           - elixir: "1.20"
             otp: "29"
             lint: true
+          - elixir: "1.20"
+            otp: "29"
+            os: windows-latest
           - elixir: main
             otp: "29"
     steps:
+      # Keep LF line endings in the fixtures, as Elixir's own CI does.
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf input
+
       - uses: actions/checkout@v7
 
       - uses: erlef/setup-beam@v1
