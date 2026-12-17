@@ -78,6 +78,7 @@ defmodule Mix.Tasks.Cover do
   # which Mix passes as ERL_LIBS to rebar3 when it compiles Erlang deps.
   # Instrumented beams depend on Cover's version, so the project's own apps
   # are recompiled when Cover changes.
+  # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
   defp prepare_build(build, config) do
     libs = Path.join(build, "cover_transform")
     ebin = Path.join([libs, "cover_transform", "ebin"])

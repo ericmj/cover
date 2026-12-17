@@ -119,6 +119,12 @@ defmodule Golden.Constructs do
   end
 end
 
+defmodule Golden.OnLoad do
+  @on_load :load
+
+  def load, do: :persistent_term.put(Golden.OnLoad, :loaded) # cov: 1
+end
+
 defmodule Golden.ConstructsCalls do
   def run do
     alias Golden.Constructs, as: C

@@ -6,6 +6,7 @@ defmodule Cover.TestHelpers do
   # per VM and caches in the `elixir_erl_compiler` persistent term; the tests
   # set that cache directly. test/mix_cover_test.exs covers the environment
   # variable path end to end.
+  # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 
   @doc """
   Compiles `cover_transform` from priv into `dir` and loads it.
