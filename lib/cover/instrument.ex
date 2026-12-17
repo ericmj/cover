@@ -403,7 +403,7 @@ defmodule Cover.Instrument do
   defp branching({:with, meta, args}, seen) do
     {steps, [opts]} = Enum.split(args, -1)
 
-    {steps, {_next, [steps_seen | _] = step_seens}} =
+    {steps, {_next, step_seens}} =
       Enum.map_reduce(steps, {seen, []}, fn
         {:<-, step_meta, [left, right]}, {seen, step_seens} ->
           line = min_line(line(step_meta), start_line(left))
@@ -414,6 +414,9 @@ defmodule Cover.Instrument do
           {other, seen} = step(other, start_line(other), seen)
           {other, {branch(seen), [seen | step_seens]}}
       end)
+
+    # `with` without clauses (`with do: ...`) runs its body on every path.
+    [steps_seen | _] = step_seens = if step_seens == [], do: [seen], else: step_seens
 
     {opts, branches} =
       Enum.map_reduce(opts, step_seens, fn

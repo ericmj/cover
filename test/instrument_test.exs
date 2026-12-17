@@ -340,6 +340,16 @@ defmodule Cover.InstrumentTest do
       """)
     end
 
+    test "a with without clauses" do
+      assert_probes("""
+      def f(x) do
+        with do # probe
+          id(x) # probe
+        end
+      end
+      """)
+    end
+
     test "an anonymous function's probes are independent of the probes around it" do
       # The function's body may run any number of times, or never: the
       # probe of `|> id()` on its last line is neither skipped nor replaces
