@@ -44,8 +44,11 @@ defmodule Cover.TestHelpers do
   @doc """
   The directory whose files the transform instruments in the test VM. No file
   is written there: sources are compiled from strings with a path in it.
+  Expanded, as `Cover.Instrument` expands the files of `location: :keep`
+  clauses: on Windows that lowercases the drive letter of
+  `System.tmp_dir!/0` and turns its backslashes into forward slashes.
   """
-  def instrumented_root, do: Path.join(System.tmp_dir!(), "cover_instrumented")
+  def instrumented_root, do: Path.expand("cover_instrumented", System.tmp_dir!())
 
   @doc """
   The path of `name` under `instrumented_root/0`.
