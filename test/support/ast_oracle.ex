@@ -1,10 +1,11 @@
 # Ported from coverage-research/verification/oracle/ast_oracle.exs.
 #
 # AST-level line oracle: re-parses Elixir source with columns and literal
-# positions (`literal_encoder`), inserts an ETS counter at the start of every
-# statement, branch body, `->` clause body, right operand of ||/&&/and/or and
-# pipeline stage (after its input is evaluated), and returns the quoted code
-# plus the list of regions as {line, column}. Guards and patterns are untouched.
+# positions (`literal_encoder`), inserts a counter in the ETS table `table`
+# (from new_table/0) at the start of every statement, branch body, `->` clause
+# body, right operand of ||/&&/and/or and pipeline stage (after its input is
+# evaluated), and returns the quoted code plus the list of regions as
+# {line, column}. Guards and patterns are untouched.
 #
 # Added in this project: an argument of a call that starts on a later line
 # than the call is a region too. A call there counts when its first argument
@@ -14,8 +15,6 @@
 # line than its left operand starts counts on its own line once the left
 # operand is evaluated.
 defmodule AstOracle do
-  @table :oracle_hits
-
   @branching [:if, :unless, :case, :cond, :try, :receive, :with, :for, :fn, :||, :&&, :and, :or]
   # Nodes whose arguments are patterns, guards or names, not evaluated code
   # on the node's line.
@@ -45,8 +44,9 @@ defmodule AstOracle do
     :defmacrop
   ]
 
-  def instrument(source, file) do
+  def instrument(source, file, table) do
     Process.put(:regions, [])
+    Process.put(:oracle_table, table)
 
     quoted =
       Code.string_to_quoted!(source,
@@ -59,14 +59,18 @@ defmodule AstOracle do
     {instrumented, Process.get(:regions)}
   end
 
-  def hits do
-    @table |> :ets.tab2list() |> Map.new()
+  # A table for the counters, owned by the calling process. Each table has
+  # its own name, so tests running in parallel count separately.
+  def new_table do
+    name = :"Elixir.AstOracle.Hits#{System.unique_integer([:positive])}"
+    :ets.new(name, [:named_table, :public])
   end
 
-  def reset do
-    if :ets.whereis(@table) != :undefined, do: :ets.delete(@table)
-    :ets.new(@table, [:named_table, :public])
+  def hits(table) do
+    table |> :ets.tab2list() |> Map.new()
   end
+
+  def reset(table), do: :ets.delete_all_objects(table)
 
   # Literal wrappers from the literal encoder are single-expression blocks.
   defp unwrap({:__block__, _, [x]}), do: x
@@ -232,7 +236,7 @@ defmodule AstOracle do
     bump =
       quote do
         :ets.update_counter(
-          unquote(@table),
+          unquote(Process.get(:oracle_table)),
           unquote(Macro.escape(pos)),
           1,
           {unquote(Macro.escape(pos)), 0}

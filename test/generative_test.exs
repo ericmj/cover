@@ -20,11 +20,15 @@ defmodule Cover.GenerativeTest do
   #     without a region, if it equals the literal's count.
   #
   # GEN_PROGRAMS and GEN_SEED change the number of programs and the seed.
-  use ExUnit.Case, async: false
-
+  # The programs are checked in @chunks test modules, which run in parallel:
+  # each generates the whole sequence from the seed and checks every
+  # @chunks-th program.
+  import ExUnit.Assertions
   import Cover.TestHelpers
 
-  @moduletag timeout: :infinity
+  @chunks 8
+
+  def chunks, do: @chunks
 
   defmodule Gen do
     @vars [:x, :y]
@@ -113,30 +117,29 @@ defmodule Cover.GenerativeTest do
 
   @inputs for x <- [nil, :a, 0, 1, 3], y <- [nil, :a, 1], do: {x, y}
 
-  test "instrumented programs behave like plain ones and match the oracle" do
+  def check_chunk(chunk) do
     programs = String.to_integer(System.get_env("GEN_PROGRAMS", "300"))
     seed = String.to_integer(System.get_env("GEN_SEED", "1"))
     :rand.seed(:exsss, {seed, seed, seed})
-    dir = Path.join(System.tmp_dir!(), "cover_gen_#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
+    bodies = for _ <- 1..programs, do: Gen.program(Enum.random(1..4))
+    table = AstOracle.new_table()
 
     violations =
-      Enum.flat_map(1..programs, fn i ->
-        body = Gen.program(Enum.random(1..4))
-        file = Path.join(dir, "gen_#{i}.ex")
-        check_program(i, body, file)
-      end)
+      for {body, i} <- Enum.with_index(bodies, 1), rem(i - 1, @chunks) == chunk do
+        check_program(i, body, table)
+      end
+      |> Enum.concat()
+
+    checked = Enum.count(1..programs, &(rem(&1 - 1, @chunks) == chunk))
 
     IO.puts(
-      "\ngenerative: seed #{seed}, #{programs} programs, #{length(@inputs)} inputs each, " <>
-        "#{length(violations)} violations"
+      "\ngenerative: seed #{seed}, #{checked} of #{programs} programs (chunk #{chunk + 1} " <>
+        "of #{@chunks}), #{length(@inputs)} inputs each, #{length(violations)} violations"
     )
 
     if violations != [] do
       {kind, source, details} =
-        violations
-        |> Enum.map(fn {kind, source, details} -> {kind, source, details} end)
-        |> Enum.min_by(fn {_, source, _} -> byte_size(source) end)
+        Enum.min_by(violations, fn {_, source, _} -> byte_size(source) end)
 
       IO.puts("smallest failing program (#{kind}, #{inspect(details)}):\n#{source}")
     end
@@ -144,25 +147,30 @@ defmodule Cover.GenerativeTest do
     assert violations == []
   end
 
-  defp check_program(i, body, file) do
+  # Each program has its own module names and is compiled from a file
+  # under instrumented_root/0 with the transform, and from a file outside it
+  # without (plain and oracle).
+  defp check_program(i, body, table) do
     plain = :"Elixir.GenP#{i}"
     instrumented = :"Elixir.GenC#{i}"
     oracle = :"Elixir.GenO#{i}"
     source = Gen.source(inspect(instrumented), body)
+    file = Path.join([System.tmp_dir!(), "cover_generative", "gen_#{i}.ex"])
 
     [^plain] =
       compile_quiet(fn -> Code.compile_string(Gen.source(inspect(plain), body), file) end)
 
-    [^instrumented] = compile_quiet(fn -> compile_string_instrumented(source, file) end)
+    [^instrumented] =
+      compile_quiet(fn -> compile_string_instrumented(source, "gen_#{i}.ex") end)
 
-    AstOracle.reset()
-    {quoted, regions} = AstOracle.instrument(Gen.source(inspect(oracle), body), file)
+    AstOracle.reset(table)
+    {quoted, regions} = AstOracle.instrument(Gen.source(inspect(oracle), body), file, table)
     compile_quiet(fn -> Code.compile_quoted(quoted, file) end)
 
     expected = for {x, y} <- @inputs, do: outcome(fn -> plain.f(x, y) end)
     actual = for {x, y} <- @inputs, do: outcome(fn -> instrumented.f(x, y) end)
     oracle_results = for {x, y} <- @inputs, do: outcome(fn -> oracle.f(x, y) end)
-    hits = AstOracle.hits()
+    hits = AstOracle.hits(table)
     counts = line_counts([instrumented])
     purge([plain, instrumented, oracle])
 
@@ -220,5 +228,17 @@ defmodule Cover.GenerativeTest do
     {:ok, fun.()}
   rescue
     e -> {:error, e.__struct__}
+  end
+end
+
+for chunk <- 0..(Cover.GenerativeTest.chunks() - 1) do
+  defmodule Module.concat(Cover.GenerativeTest, "Chunk#{chunk + 1}") do
+    use ExUnit.Case, async: true
+
+    @moduletag timeout: :infinity
+
+    test "instrumented programs behave like plain ones and match the oracle" do
+      Cover.GenerativeTest.check_chunk(unquote(chunk))
+    end
   end
 end

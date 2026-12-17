@@ -1,18 +1,58 @@
 defmodule Cover.TestHelpers do
   @moduledoc false
 
-  # Fixtures are compiled in the test VM with the transform. `mix cover`
-  # passes the transform through ERL_COMPILER_OPTIONS, which Elixir 1.18 and
+  # Instrumented modules are compiled in the test VM with the transform.
+  # `mix cover` passes it through ERL_COMPILER_OPTIONS, which Elixir 1.18 and
   # later read once per VM and cache in the `elixir_erl_compiler` persistent
-  # term, and Elixir 1.17 reads on every compile. The tests set both the
-  # cache and the variable. test/mix_cover_test.exs covers the environment
-  # variable path end to end.
+  # term, and Elixir 1.17 reads on every compile. setup_transform/0 sets the
+  # cache, the variable on Elixir 1.17, and the transform's root once for the
+  # whole test run, so tests compiling in parallel see the same settings: a
+  # module is instrumented when its file is under instrumented_root/0, which
+  # is a directory no other code in the test VM is compiled from.
+  # test/mix_cover_test.exs covers the environment variable path end to end.
   # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 
   @doc """
-  Compiles `cover_transform` from priv into `dir` and loads it.
+  Compiles `cover_transform` from priv into a temporary directory, loads it
+  and makes every module compiled from a file under `instrumented_root/0` go
+  through it.
   """
-  def load_transform(dir) do
+  def setup_transform do
+    dir = Path.join(System.tmp_dir!(), "cover_test_#{System.os_time()}")
+    load_transform(dir)
+    :persistent_term.put(:cover_transform, {instrumented_root(), []})
+    :persistent_term.put(:elixir_erl_compiler, [{:parse_transform, :cover_transform}])
+
+    :persistent_term.put(
+      {__MODULE__, :erl_compiler_options},
+      System.get_env("ERL_COMPILER_OPTIONS")
+    )
+
+    if Version.match?(System.version(), "< 1.18.0") do
+      System.put_env("ERL_COMPILER_OPTIONS", "[{parse_transform,cover_transform}]")
+    end
+
+    :ok
+  end
+
+  @doc """
+  ERL_COMPILER_OPTIONS as it was before setup_transform/0, for OS processes
+  the tests start.
+  """
+  def erl_compiler_options, do: :persistent_term.get({__MODULE__, :erl_compiler_options})
+
+  @doc """
+  The directory whose files the transform instruments in the test VM. No file
+  is written there: sources are compiled from strings with a path in it.
+  """
+  def instrumented_root, do: Path.join(System.tmp_dir!(), "cover_instrumented")
+
+  @doc """
+  The path of `name` under `instrumented_root/0`.
+  """
+  def instrumented_path(name), do: Path.join(instrumented_root(), name)
+
+  defp load_transform(dir) do
     File.mkdir_p!(dir)
 
     Mix.Tasks.Cover.compile_transform(
@@ -29,52 +69,23 @@ defmodule Cover.TestHelpers do
   end
 
   @doc """
-  Compiles `file` with the transform, instrumenting files under `root`.
-  Returns the compiled modules.
+  Compiles `source` as the file `file` with debug info, which the transform
+  and `Cover.Instrument` read the definitions from. The transform instruments
+  it when `file` is under `instrumented_root/0`. Returns `[{module, binary}]`.
   """
-  def compile_instrumented(file, root \\ nil) do
-    root = root || Path.dirname(Path.expand(file))
-
-    with_transform(root, fn ->
-      file |> Path.expand() |> Code.compile_file() |> Enum.map(&elem(&1, 0))
-    end)
-  end
-
-  def compile_string_instrumented(source, file) do
-    with_transform(Path.dirname(file), fn ->
-      source |> Code.compile_string(file) |> Enum.map(&elem(&1, 0))
-    end)
-  end
-
-  defp with_transform(root, fun) do
-    previous = {get(:cover_transform), get(:elixir_erl_compiler)}
-    env = System.get_env("ERL_COMPILER_OPTIONS")
-    debug_info = Code.get_compiler_option(:debug_info)
-    :persistent_term.put(:cover_transform, {root, []})
-    :persistent_term.put(:elixir_erl_compiler, [{:parse_transform, :cover_transform}])
-    System.put_env("ERL_COMPILER_OPTIONS", "[{parse_transform,cover_transform}]")
-    # The transform reads the definitions from the debug info, which mix test
-    # turns off for test files.
+  def compile_string(source, file) do
+    # mix test turns debug info off while it runs the tests. Every test that
+    # compiles turns it on, so tests running in parallel agree on it.
     Code.put_compiler_option(:debug_info, true)
-
-    try do
-      fun.()
-    after
-      {transform, compiler} = previous
-      put(:cover_transform, transform)
-      put(:elixir_erl_compiler, compiler)
-
-      if env,
-        do: System.put_env("ERL_COMPILER_OPTIONS", env),
-        else: System.delete_env("ERL_COMPILER_OPTIONS")
-
-      Code.put_compiler_option(:debug_info, debug_info)
-    end
+    Code.compile_string(source, file)
   end
 
-  defp get(key), do: :persistent_term.get(key, :undefined)
-  defp put(key, :undefined), do: :persistent_term.erase(key)
-  defp put(key, value), do: :persistent_term.put(key, value)
+  @doc """
+  Compiles `source` as `instrumented_path(name)`. Returns the compiled modules.
+  """
+  def compile_string_instrumented(source, name) do
+    source |> compile_string(instrumented_path(name)) |> Enum.map(&elem(&1, 0))
+  end
 
   @doc """
   Per-line counts of the given loaded, instrumented modules, for lines in

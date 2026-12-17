@@ -1,6 +1,5 @@
 defmodule Cover.GoldenTest do
-  # Compiles fixtures with the transform and process-global compiler settings.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Cover.TestHelpers
 
@@ -27,7 +26,9 @@ defmodule Cover.GoldenTest do
       oracle = oracle_counts(source, @fixture)
       assert oracle == expected, "the oracle disagrees with the annotations"
 
-      modules = compile_instrumented(@fixture)
+      # The fixture's module names are compiled twice, by the oracle and
+      # with the transform, one after the other: no other test uses them.
+      modules = compile_string_instrumented(source, Path.basename(@fixture))
       {drivers, checked} = Enum.split_with(modules, &String.ends_with?(inspect(&1), "Calls"))
       Enum.each(drivers, & &1.run())
       actual = line_counts(checked)
@@ -75,11 +76,11 @@ defmodule Cover.GoldenTest do
   end
 
   defp oracle_counts(source, fixture) do
-    AstOracle.reset()
-    {quoted, regions} = AstOracle.instrument(source, fixture)
+    table = AstOracle.new_table()
+    {quoted, regions} = AstOracle.instrument(source, fixture, table)
     modules = quoted |> Code.compile_quoted(fixture) |> Enum.map(&elem(&1, 0))
     modules |> Enum.filter(&String.ends_with?(inspect(&1), "Calls")) |> Enum.each(& &1.run())
-    hits = AstOracle.hits()
+    hits = AstOracle.hits(table)
     purge(modules)
     driver_start = driver_start(source)
 

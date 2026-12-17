@@ -599,7 +599,9 @@ defmodule Mix.Tasks.CoverTest do
         {"COVER_PATH", File.cwd!()},
         {"MIX_ENV", nil},
         {"MIX_BUILD_PATH", nil},
-        {"MIX_TEST_PARTITION", opts[:partition]}
+        {"MIX_TEST_PARTITION", opts[:partition]},
+        # The test VM sets it for its own compiles on Elixir 1.17.
+        {"ERL_COMPILER_OPTIONS", Cover.TestHelpers.erl_compiler_options()}
       ]
     )
   end
