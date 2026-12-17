@@ -4,32 +4,71 @@ defmodule Cover.Transform do
   # Called by the `cover_transform` parse transform with a module's Erlang
   # forms and its expanded Elixir definitions. Probes are placed on the Elixir
   # definitions, which are translated to Erlang again, and the probe markers
-  # become `executable_line` forms that the JIT counts.
+  # become `executable_line` forms that the JIT counts, or calls to the
+  # module's own counters (design-m2.md 3).
   #
   # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 
   @compile {:no_warn_undefined, :cover_transform}
 
   @attribute :cover_probes
-  @version 1
+  @version 2
+  @hit :__cover_hit__
 
   @doc """
   The name of the module attribute that holds the probe table.
 
-  Its value is `{version, files, probes}`: `files` is a tuple of source paths
-  (the module's own file first) and `probes` a tuple whose element `id` is
-  `{file_index, line}` for probe `id`.
+  Its value is `{version, files, probes, points, own_count, hash}`:
+
+    * `files` is a tuple of source paths, the module's own file first
+    * element `id` of the tuple `probes` is `{:line, file_index, line}` for a
+      line probe, `{:branch, :native}` for a branch probe counted by the VM
+      and `{:branch, k}` for one counted by index `k` of the module's own
+      counters. Line probes come first.
+    * `points` is a list of `{file_index, line, column, construct, arms}`,
+      where each arm is `{label, line, column, source}` and `source` is
+      `{:probe, id}` or `{:derived, reach_id, [id]}`
+    * `own_count` is the number of own counters and `hash` the
+      `:erlang.phash2/1` of the other elements, which keys the counters in
+      `:persistent_term` as `{Cover, module, hash}`
   """
   def attribute, do: @attribute
+
+  @doc """
+  The probe table version this module writes and Cover.Collect reads.
+  """
+  def version, do: @version
+
+  @doc """
+  Whether a module's branch probe can be counted by the VM: only in
+  `line_counters` mode, and only when the VM gives each probe on a line its
+  own counter or no earlier probe of the module has the same line number.
+  `COVER_SAME_LINE_COUNTERS=1` says the VM has
+  https://github.com/erlang/otp/pull/12444 (see `Mix.Tasks.Cover`). The
+  internal compile option `@compile {:cover_branch_counters, :own}` makes
+  every branch probe of the module use its own counter.
+  """
+  def native_branches(compile_opts) do
+    cond do
+      :code.get_coverage_mode() != :line_counters -> :none
+      {:cover_branch_counters, :own} in compile_opts -> :none
+      System.get_env("COVER_SAME_LINE_COUNTERS") == "1" -> :all
+      true -> :unique_lines
+    end
+  end
 
   def transform(forms, %{module: module, file: file, definitions: definitions} = map, specs) do
     # Elixir drops unreachable private functions from the forms, so they get
     # no probes and their lines are not executable.
     unreachable = Map.get(map, :unreachable, [])
     include? = fn tuple, file -> tuple not in unreachable and :cover_transform.included(file) end
-    {definitions, probes} = Cover.Instrument.definitions(definitions, file, include?)
+    {definitions, probes, branches} = Cover.Instrument.definitions(definitions, file, include?)
 
-    functions = instrumented_functions(module, %{map | definitions: definitions}, specs, probes)
+    native = native_branches(Map.get(map, :compile_opts, []))
+    {table, markers} = table(file, probes, branches, native)
+
+    functions =
+      instrumented_functions(module, %{map | definitions: definitions}, specs, markers)
 
     forms =
       Enum.map(forms, fn
@@ -37,12 +76,15 @@ defmodule Cover.Transform do
         form -> form
       end)
 
-    insert_attribute(forms, table(file, probes))
+    forms
+    |> insert_attribute(table)
+    |> add_hit_function(module, table)
   end
 
-  defp instrumented_functions(_module, _map, _specs, []), do: %{}
+  defp instrumented_functions(_module, _map, _specs, markers) when map_size(markers) == 0,
+    do: %{}
 
-  defp instrumented_functions(module, map, specs, probes) do
+  defp instrumented_functions(module, map, specs, markers) do
     # The documented debug_info backend runs the same translation as
     # elixir_erl:compile/2, so the function forms match the original ones
     # except for the probes.
@@ -52,16 +94,17 @@ defmodule Cover.Transform do
     {functions, found} =
       Enum.flat_map_reduce(forms, MapSet.new(), fn
         {:function, _, name, arity, _} = form, found ->
-          case replace(form, found) do
-            {^form, found} -> {[], found}
-            {form, found} -> {[{{name, arity}, form}], found}
+          case replace(form, {markers, found}) do
+            {^form, {_, found}} -> {[], found}
+            {form, {_, found}} -> {[{{name, arity}, form}], found}
           end
 
         _form, found ->
           {[], found}
       end)
 
-    missing = for {id, file, line} <- probes, id not in found, do: "#{file}:#{line}"
+    missing =
+      for {marker, {_counter, where}} <- markers, marker not in found, do: where
 
     if missing != [] do
       raise "Cover: probes of #{inspect(module)} were lost in translation at " <>
@@ -71,49 +114,149 @@ defmodule Cover.Transform do
     Map.new(functions)
   end
 
-  # :cover_probe.hit(Id) becomes executable_line. :cover_probe.hit(Id, Expr)
-  # becomes `begin V = Expr, executable_line, V end`, so the probe fires after
-  # Expr is evaluated. Each id appears once, so each variable is bound once.
+  # A marker becomes the probe's counter: executable_line for a native
+  # probe, a call to the module's '__cover_hit__'/1 for an own one. A marker
+  # with an expression, :cover_probe.hit(Id, Expr), becomes
+  # `begin V = Expr, Counter, V end`, so the probe fires after Expr is
+  # evaluated. Each marker appears once, so each variable is bound once.
   defp replace(
-         {:call, anno, {:remote, _, {:atom, _, :cover_probe}, {:atom, _, :hit}}, args},
-         found
-       ) do
-    case args do
-      [{:integer, _, id}] ->
-        {{:executable_line, anno, id}, add_id(found, id)}
+         {:call, anno, {:remote, _, {:atom, _, :cover_probe}, {:atom, _, kind}}, args},
+         {markers, found}
+       )
+       when kind in [:hit, :branch] do
+    {id, expr} =
+      case args do
+        [{:integer, _, id}] -> {id, nil}
+        [{:integer, _, id}, expr] -> {id, expr}
+      end
 
-      [{:integer, _, id}, expr] ->
-        {expr, found} = replace(expr, found)
-        var = {:var, anno, :"_@cover@#{id}"}
-        block = [{:match, anno, var, expr}, {:executable_line, anno, id}, var]
-        {{:block, anno, block}, add_id(found, id)}
+    marker = {kind, id}
+    {counter, _where} = Map.fetch!(markers, marker)
+    if MapSet.member?(found, marker), do: raise("Cover: probe #{inspect(marker)} was duplicated")
+    found = MapSet.put(found, marker)
+
+    counter =
+      case counter do
+        {:native, id} -> {:executable_line, anno, id}
+        {:own, k} -> {:call, anno, {:atom, anno, @hit}, [{:integer, anno, k}]}
+      end
+
+    case expr do
+      nil ->
+        {counter, {markers, found}}
+
+      expr ->
+        {expr, {markers, found}} = replace(expr, {markers, found})
+        var = {:var, anno, :"_@cover@#{kind}@#{id}"}
+        {{:block, anno, [{:match, anno, var, expr}, counter, var]}, {markers, found}}
     end
   end
 
-  defp replace(tuple, found) when is_tuple(tuple) do
-    {list, found} = replace(Tuple.to_list(tuple), found)
-    {List.to_tuple(list), found}
+  defp replace(tuple, acc) when is_tuple(tuple) do
+    {list, acc} = replace(Tuple.to_list(tuple), acc)
+    {List.to_tuple(list), acc}
   end
 
-  defp replace(list, found) when is_list(list), do: Enum.map_reduce(list, found, &replace/2)
-  defp replace(other, found), do: {other, found}
+  defp replace(list, acc) when is_list(list), do: Enum.map_reduce(list, acc, &replace/2)
+  defp replace(other, acc), do: {other, acc}
 
-  defp add_id(found, id) do
-    if MapSet.member?(found, id), do: raise("Cover: probe #{id} was duplicated")
-    MapSet.put(found, id)
-  end
+  # Returns the probe table and, for each marker `{:hit, id}` or
+  # `{:branch, id}`, its counter `{:native, table_id}` or `{:own, k}` and
+  # where it is for error messages. Branch probe ids follow the line probes'.
+  defp table(file, probes, %{probes: branch_probes, points: points}, native) do
+    files =
+      Enum.uniq([file | Enum.map(probes, &elem(&1, 1)) ++ Enum.map(points, &elem(&1, 0))])
 
-  defp table(file, probes) do
-    files = Enum.uniq([file | Enum.map(probes, fn {_id, file, _line} -> file end)])
     index = files |> Enum.with_index(1) |> Map.new()
-    entries = for {_id, file, line} <- probes, do: {Map.fetch!(index, file), line}
-    {@version, List.to_tuple(files), List.to_tuple(entries)}
+    offset = length(probes)
+
+    line_entries = for {_id, file, line} <- probes, do: {:line, Map.fetch!(index, file), line}
+
+    line_markers =
+      for {id, file, line} <- probes,
+          into: %{},
+          do: {{:hit, id}, {{:native, id}, "#{file}:#{line}"}}
+
+    taken = MapSet.new(probes, fn {_id, _file, line} -> line end)
+
+    {branch_entries, {branch_markers, _taken, own_count}} =
+      Enum.map_reduce(branch_probes, {%{}, taken, 0}, fn {id, line}, {markers, taken, own} ->
+        where = "#{file}:#{line}"
+
+        if native == :all or (native == :unique_lines and line not in taken) do
+          markers = Map.put(markers, {:branch, id}, {{:native, offset + id}, where})
+          {{:branch, :native}, {markers, MapSet.put(taken, line), own}}
+        else
+          markers = Map.put(markers, {:branch, id}, {{:own, own + 1}, where})
+          {{:branch, own + 1}, {markers, taken, own + 1}}
+        end
+      end)
+
+    points =
+      points
+      |> Enum.map(fn {file, line, column, construct, arms} ->
+        arms =
+          for {label, arm_line, arm_column, source} <- arms,
+              do: {label, arm_line, arm_column, offset_source(source, offset)}
+
+        {Map.fetch!(index, file), line, column, construct, arms}
+      end)
+      |> Enum.sort_by(fn {file_index, line, _, _, _} -> {file_index, line} end)
+
+    files = List.to_tuple(files)
+    probes = List.to_tuple(line_entries ++ branch_entries)
+    hash = :erlang.phash2({files, probes, points, own_count})
+    table = {@version, files, probes, points, own_count, hash}
+    {table, Map.merge(line_markers, branch_markers)}
   end
+
+  defp offset_source({:probe, id}, offset), do: {:probe, offset + id}
+
+  defp offset_source({:derived, reach, ids}, offset),
+    do: {:derived, offset + reach, Enum.map(ids, &(offset + &1))}
 
   defp insert_attribute(forms, table) do
     {before, [{:attribute, anno, :module, _} = module | rest]} =
       Enum.split_while(forms, &(not match?({:attribute, _, :module, _}, &1)))
 
     before ++ [module, {:attribute, anno, @attribute, table} | rest]
+  end
+
+  # '__cover_hit__'(I) ->
+  #     case persistent_term:get({'Elixir.Cover', Module, Hash}, undefined) of
+  #         undefined -> ok;
+  #         Ref -> counters:add(Ref, I, 1)
+  #     end.
+  #
+  # Cover.start/2 creates the counters before the tests. Until then, and
+  # when the module was recompiled with a different table, hits are dropped.
+  defp add_hit_function(forms, _module, {_, _, _, _, 0, _}), do: forms
+
+  defp add_hit_function(forms, module, {_, _, _, _, _own_count, hash}) do
+    anno = :erl_anno.set_generated(true, 0)
+    i = {:var, anno, :I}
+    ref = {:var, anno, :Ref}
+    key = :erl_parse.abstract({Cover, module, hash}, 0)
+
+    get =
+      {:call, anno, {:remote, anno, {:atom, anno, :persistent_term}, {:atom, anno, :get}},
+       [key, {:atom, anno, :undefined}]}
+
+    add =
+      {:call, anno, {:remote, anno, {:atom, anno, :counters}, {:atom, anno, :add}},
+       [ref, i, {:integer, anno, 1}]}
+
+    body =
+      {:case, anno, get,
+       [
+         {:clause, anno, [{:atom, anno, :undefined}], [], [{:atom, anno, :ok}]},
+         {:clause, anno, [ref], [], [add]}
+       ]}
+
+    function = {:function, anno, @hit, 1, [{:clause, anno, [i], [], [body]}]}
+
+    case Enum.split_while(forms, &(not match?({:eof, _}, &1))) do
+      {before, eof} -> before ++ [function | eof]
+    end
   end
 end

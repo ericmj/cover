@@ -3,19 +3,28 @@ defmodule Cover.CollectTest do
 
   import Cover.TestHelpers
 
-  describe "table_lines/2" do
+  describe "table_results/3" do
     # Probes 1 and 2 are on line 3 of own.ex, probe 3 on line 5 of own.ex,
     # probes 4 and 5 on lines 5 and 7 of kept.ex.
-    @table {{"/own.ex", "/kept.ex"}, {{1, 3}, {1, 3}, {1, 5}, {2, 5}, {2, 7}}}
+    @table %{
+      files: {"/own.ex", "/kept.ex"},
+      probes: {{:line, 1, 3}, {:line, 1, 3}, {:line, 1, 5}, {:line, 2, 5}, {:line, 2, 7}},
+      points: [],
+      own_count: 0,
+      hash: 0
+    }
+
+    @empty %{"/own.ex" => [], "/kept.ex" => []}
 
     test "sums the counters of each probe and of the probes on each line" do
       # Probe 1 has two counters, as when the compiler copied it. Probe 5
       # has none, as when the compiler removed the code it was in.
       coverage = {:line_counters, [{1, 2}, {2, 1}, {3, 0}, {4, 5}, {1, 3}]}
 
-      assert Cover.Collect.table_lines(@table, coverage) == %{
+      assert Cover.Collect.table_results(@table, coverage, []) == %{
                source: "/own.ex",
-               files: %{"/own.ex" => %{3 => 6, 5 => 0}, "/kept.ex" => %{5 => 5, 7 => 0}}
+               files: %{"/own.ex" => %{3 => 6, 5 => 0}, "/kept.ex" => %{5 => 5, 7 => 0}},
+               branches: @empty
              }
     end
 
@@ -24,24 +33,117 @@ defmodule Cover.CollectTest do
       # without its file: line 5 ran in one of the files.
       coverage = {:line, [{3, true}, {3, false}, {5, false}, {5, true}, {7, false}]}
 
-      assert Cover.Collect.table_lines(@table, coverage) == %{
+      assert Cover.Collect.table_results(@table, coverage, []) == %{
                source: "/own.ex",
-               files: %{"/own.ex" => %{3 => 1, 5 => 1}, "/kept.ex" => %{5 => 1, 7 => 0}}
+               files: %{"/own.ex" => %{3 => 1, 5 => 1}, "/kept.ex" => %{5 => 1, 7 => 0}},
+               branches: @empty
              }
     end
 
     test "counts 0 for every line of a module that isn't loaded" do
-      assert Cover.Collect.table_lines(@table, :not_loaded) == %{
+      assert Cover.Collect.table_results(@table, :not_loaded, []) == %{
                source: "/own.ex",
-               files: %{"/own.ex" => %{3 => 0, 5 => 0}, "/kept.ex" => %{5 => 0, 7 => 0}}
+               files: %{"/own.ex" => %{3 => 0, 5 => 0}, "/kept.ex" => %{5 => 0, 7 => 0}},
+               branches: @empty
              }
     end
 
     test "keeps the module's own file when its probes are all in other files" do
-      table = {{"/uses.ex", "/kept.ex"}, {{2, 3}}}
+      table = %{@table | files: {"/uses.ex", "/kept.ex"}, probes: {{:line, 2, 3}}}
 
-      assert Cover.Collect.table_lines(table, {:line_counters, [{1, 1}]}) ==
-               %{source: "/uses.ex", files: %{"/uses.ex" => %{}, "/kept.ex" => %{3 => 1}}}
+      assert Cover.Collect.table_results(table, {:line_counters, [{1, 1}]}, []) ==
+               %{
+                 source: "/uses.ex",
+                 files: %{"/uses.ex" => %{}, "/kept.ex" => %{3 => 1}},
+                 branches: %{"/uses.ex" => [], "/kept.ex" => []}
+               }
+    end
+
+    # Line probe 1, native branch probes 2 and 3, own branch probes 4 to 6
+    # (own counters 1 to 3). A case on line 3 with arms counted by probes 2
+    # and 4, a with step on line 5 whose "not matched" arm is reach probe 5
+    # minus "matched" probe 3, and a cond on line 7 in kept.ex whose "no
+    # clause matched" arm is reach probe 6 minus probe 2.
+    @branch_table %{
+      files: {"/own.ex", "/kept.ex"},
+      probes:
+        {{:line, 1, 3}, {:branch, :native}, {:branch, :native}, {:branch, 1}, {:branch, 2},
+         {:branch, 3}},
+      points: [
+        {1, 3, 5, :case, [{":a", 4, 7, {:probe, 2}}, {"_", 5, 7, {:probe, 4}}]},
+        {1, 5, nil, :<-,
+         [
+           {"matched", 5, nil, {:probe, 3}},
+           {"not matched", 5, nil, {:derived, 5, [3]}}
+         ]},
+        {2, 7, 3, :cond,
+         [{"x", 8, 9, {:probe, 2}}, {"no clause matched", 7, 3, {:derived, 6, [2]}}]}
+      ],
+      own_count: 3,
+      hash: 0
+    }
+
+    test "counts arms from native and own counters and derives the others" do
+      coverage = {:line_counters, [{1, 9}, {2, 4}, {3, 2}, {2, 1}]}
+
+      assert Cover.Collect.table_results(@branch_table, coverage, [3, 7, 4]) == %{
+               source: "/own.ex",
+               files: %{"/own.ex" => %{3 => 9}, "/kept.ex" => %{}},
+               branches: %{
+                 "/own.ex" => [
+                   %{
+                     line: 3,
+                     column: 5,
+                     construct: :case,
+                     arms: [
+                       %{label: ":a", line: 4, column: 7, count: 5},
+                       %{label: "_", line: 5, column: 7, count: 3}
+                     ]
+                   },
+                   %{
+                     line: 5,
+                     column: nil,
+                     construct: :<-,
+                     arms: [
+                       %{label: "matched", line: 5, column: nil, count: 2},
+                       %{label: "not matched", line: 5, column: nil, count: 5}
+                     ]
+                   }
+                 ],
+                 "/kept.ex" => [
+                   %{
+                     line: 7,
+                     column: 3,
+                     construct: :cond,
+                     arms: [
+                       %{label: "x", line: 8, column: 9, count: 5},
+                       # The reach count (4) is behind the arm's (5): never
+                       # below 0.
+                       %{label: "no clause matched", line: 7, column: 3, count: 0}
+                     ]
+                   }
+                 ]
+               }
+             }
+    end
+
+    test "with counts: false, arm counts are 0 or 1 after deriving" do
+      # Every branch probe is own in line mode.
+      table = %{
+        @branch_table
+        | probes:
+            {{:line, 1, 3}, {:branch, 1}, {:branch, 2}, {:branch, 3}, {:branch, 4}, {:branch, 5}},
+          own_count: 5
+      }
+
+      results = Cover.Collect.table_results(table, {:line, [{3, true}]}, [2, 2, 0, 3, 2])
+
+      counts =
+        for {_file, points} <- results.branches,
+            point <- points,
+            do: Enum.map(point.arms, & &1.count)
+
+      assert Enum.sort(counts) == Enum.sort([[1, 0], [1, 1], [1, 0]])
     end
   end
 
@@ -84,10 +186,19 @@ defmodule Cover.CollectTest do
       results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path, [])
       file = instrumented_path("#{inspect(called)}.ex")
 
-      assert results.modules[called] == %{source: file, files: %{file => %{3 => 1, 6 => 0}}}
+      assert results.modules[called] == %{
+               source: file,
+               files: %{file => %{3 => 1, 6 => 0}},
+               branches: %{file => []}
+             }
 
       # A module that isn't loaded has its probe table read from its beam.
-      assert results.modules[unloaded] == %{source: file, files: %{file => %{12 => 0}}}
+      assert results.modules[unloaded] == %{
+               source: file,
+               files: %{file => %{12 => 0}},
+               branches: %{file => []}
+             }
+
       assert results.not_instrumented == []
     end
 
@@ -104,7 +215,13 @@ defmodule Cover.CollectTest do
 
       results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path, [])
       file = instrumented_path("#{inspect(reloaded)}.ex")
-      assert results.modules[reloaded] == %{source: file, files: %{file => %{3 => 0}}}
+
+      assert results.modules[reloaded] == %{
+               source: file,
+               files: %{file => %{3 => 0}},
+               branches: %{file => []}
+             }
+
       assert results.not_instrumented == []
     end
 

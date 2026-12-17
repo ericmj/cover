@@ -577,7 +577,7 @@ defmodule Cover.InstrumentTest do
     {:ok, %{definitions: definitions, file: ^file}} =
       backend.debug_info(:elixir_v1, name, data, [])
 
-    {definitions, probes} = Cover.Instrument.definitions(definitions, file, include?)
+    {definitions, probes, _branches} = Cover.Instrument.definitions(definitions, file, include?)
     {source, definitions, probes}
   end
 
@@ -609,13 +609,14 @@ defmodule Cover.InstrumentTest do
   end
 
   # The instrumented body of the first clause of `tuple` as code on one
-  # line, with `hit()` for a probe before an expression and `hit(expr)` for
-  # a probe after `expr`.
+  # line, with `hit()` for a line probe before an expression and `hit(expr)`
+  # for a line probe after `expr`. Branch probes are left out.
   defp body(definitions, tuple) do
     {^tuple, _kind, _meta, [{_clause_meta, _args, _guards, body} | _]} =
       List.keyfind(definitions, tuple, 0)
 
     body
+    |> without_branch_probes()
     |> Macro.prewalk(fn
       {{:., _, [:cover_probe, :hit]}, _, [_id | args]} -> {:hit, [], args}
       {form, _meta, args} -> {form, [], args}
@@ -624,6 +625,22 @@ defmodule Cover.InstrumentTest do
     |> Macro.to_string()
     |> String.replace(~r/\s+/, " ")
     |> String.replace(~r/\( | \)/, fn paren -> String.trim(paren) end)
+  end
+
+  defp without_branch_probes(ast) do
+    Macro.postwalk(ast, fn
+      {{:., _, [:cover_probe, :branch]}, _, [_id, expr]} ->
+        expr
+
+      {:__block__, meta, statements} when is_list(statements) ->
+        case Enum.reject(statements, &match?({{:., _, [:cover_probe, :branch]}, _, [_]}, &1)) do
+          [single] -> single
+          statements -> {:__block__, meta, statements}
+        end
+
+      other ->
+        other
+    end)
   end
 
   # The ids of the probes in `definitions`, sorted.

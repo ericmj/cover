@@ -25,6 +25,35 @@ defmodule Cover.Instrument do
   # so the line isn't counted twice in one evaluation. Literal bodies carry no
   # metadata, so their probe goes on the enclosing clause's line.
   # TODO: put literal branches on their own line once Elixir records positions for keywords and operands (design.md 7.3)
+  #
+  # Branch probes (design-m2.md 1) are calls to `:cover_probe.branch(id)` or
+  # `:cover_probe.branch(id, expr)`, numbered apart from line probes. They're
+  # placed after the line probes of the code around them, never skipped and
+  # never removed, so line probes are the same with and without them. A
+  # branch point is one decision with at least two arms. An arm is counted
+  # by an arm probe, the first statement of its body, or derived from a
+  # reach probe, which fires once the decision's input is evaluated, as the
+  # reach count minus the counts of the other arms. Points and their arms:
+  #
+  #   * `:case`: each clause
+  #   * `:def`: each clause of a function with two or more instrumented clauses
+  #   * `:fn`: each clause of an anonymous function with two or more clauses
+  #   * `:if` (`if` and `unless`): "truthy", "falsy"
+  #   * `:&&`, `:||`: "right operand", "short-circuit"
+  #   * `:and`, `:or`: the `false` and `true` clauses
+  #   * `:cond`: each clause, and "no clause matched" (derived from a reach
+  #     probe on the last condition) unless the last condition is a truthy atom
+  #   * `:<-` (a `with` step whose left side isn't a variable): "matched",
+  #     before the next step or the `do` body, and "not matched", derived
+  #     from a reach probe on the right side
+  #   * `:with`: each `else` clause
+  #   * `:receive`: each clause and "after"
+  #   * `:try` (with `rescue` or `catch`): "completed", after the `do` body,
+  #     and each `rescue` and `catch` clause
+  #   * `:else` (`try ... else`): each `else` clause
+  #
+  # Clauses Elixir generates for a failed match (a `case` without a
+  # matching clause, `and`/`or` on a non-boolean) get no arm.
 
   @marker :cover_probe
 
@@ -34,20 +63,39 @@ defmodule Cover.Instrument do
   decides whether a definition is instrumented, where `file` is the file its
   code comes from (another file under `location: :keep`).
 
-  Returns the new definitions and the probes as `[{id, file, line}]` in id
-  order.
+  Returns `{definitions, probes, branches}`. `probes` are the line probes as
+  `[{id, file, line}]` in id order. `branches` is
+  `%{probes: probes, points: points}`, where `probes` are the branch probes
+  as `[{id, line}]` in id order, numbered from 1 apart from line probes, and
+  `points` are `[{file, line, column, construct, arms}]` in the order the
+  constructs start in the source (outer first). Each arm is
+  `{label, line, column, source}`, where `source` is `{:probe, id}` or
+  `{:derived, reach_id, [id]}` with branch probe ids.
   """
   def definitions(definitions, file, include?) do
     Process.put({__MODULE__, :probes}, {0, []})
     Process.put({__MODULE__, :removed}, MapSet.new())
+    Process.put({__MODULE__, :branches}, %{count: 0, probes: [], points: [], seq: 0})
 
     try do
       definitions = Enum.map(definitions, &definition(&1, file, include?))
       {_count, probes} = Process.get({__MODULE__, :probes})
-      remove_probes(definitions, Enum.reverse(probes), Process.get({__MODULE__, :removed}))
+
+      {definitions, probes} =
+        remove_probes(definitions, Enum.reverse(probes), Process.get({__MODULE__, :removed}))
+
+      %{probes: branch_probes, points: points} = Process.get({__MODULE__, :branches})
+
+      points =
+        points
+        |> Enum.sort_by(fn {seq, _point} -> seq end)
+        |> Enum.map(fn {_seq, point} -> point end)
+
+      {definitions, probes, %{probes: Enum.reverse(branch_probes), points: points}}
     after
       Process.delete({__MODULE__, :probes})
       Process.delete({__MODULE__, :removed})
+      Process.delete({__MODULE__, :branches})
       Process.delete({__MODULE__, :file})
     end
   end
@@ -106,11 +154,43 @@ defmodule Cover.Instrument do
        do: definition
 
   # Each clause has its own file: a macro with `location: :keep` can define
-  # one clause of a function and the caller another.
-  defp definition({tuple, kind, meta, clauses}, file, include?) do
-    {tuple, kind, meta, Enum.map(clauses, &included_clause(&1, tuple, file, include?))}
+  # one clause of a function and the caller another. A function with two or
+  # more instrumented clauses is a branch point at its first one.
+  defp definition({{name, _arity} = tuple, kind, meta, clauses}, file, include?) do
+    seq = next_seq()
+    clauses = Enum.map(clauses, &included_clause(&1, tuple, file, include?))
+
+    clauses =
+      case for({clause, file} <- clauses, file, do: {clause, file}) do
+        [{{first_meta, _, _, _}, first_file} | _] = instrumented when length(instrumented) > 1 ->
+          Process.put({__MODULE__, :file}, first_file)
+          point = clause_position(first_meta)
+
+          if_point(point, fn ->
+            {clauses, arms} =
+              Enum.map_reduce(clauses, [], fn
+                {clause, nil}, arms ->
+                  {clause, arms}
+
+                {{clause_meta, args, guards, body}, _file}, arms ->
+                  {probe, arm} =
+                    arm(def_label(name, args, guards), clause_position(clause_meta), point)
+
+                  {{clause_meta, args, guards, prepend(probe, body)}, [arm | arms]}
+              end)
+
+            add_point(seq, point, :def, Enum.reverse(arms))
+            clauses
+          end) || Enum.map(clauses, &elem(&1, 0))
+
+        _ ->
+          Enum.map(clauses, &elem(&1, 0))
+      end
+
+    {tuple, kind, meta, clauses}
   end
 
+  # Returns the clause and its file when it was instrumented, else nil.
   defp included_clause({meta, _args, _guards, _body} = clause, tuple, file, include?) do
     # `location: :keep` and EEx store the file relative to the directory the
     # compiler runs in.
@@ -120,22 +200,21 @@ defmodule Cover.Instrument do
         nil -> file
       end
 
-    if include?.(tuple, file) do
+    if include?.(tuple, file) and not default_clause?(clause) do
       Process.put({__MODULE__, :file}, file)
-      def_clause(clause)
+      {instrument_def_clause(clause), file}
     else
-      clause
+      {clause, nil}
     end
   end
 
   # Clauses generated for default arguments only call the full clause, with
   # more arguments. A `super` the user writes takes as many arguments as its
   # clause.
-  defp def_clause({_meta, args, _guards, {:super, _, super_args}} = clause)
-       when length(super_args) > length(args),
-       do: clause
+  defp default_clause?({_meta, args, _guards, {:super, _, super_args}}),
+    do: length(super_args) > length(args)
 
-  defp def_clause(clause), do: instrument_def_clause(clause)
+  defp default_clause?(_clause), do: false
 
   # A statement never starts before its clause's line: a macro can generate a
   # clause with `quote line:` around code without a line, which gets the line
@@ -146,6 +225,19 @@ defmodule Cover.Instrument do
     floor = if Keyword.has_key?(meta, :file), do: nil, else: line(meta)
     {body, _seen} = body(body, clause_line(meta), %{}, floor)
     {meta, args, guards, body}
+  end
+
+  defp clause_position(meta) do
+    case Keyword.get(meta, :file) do
+      {_file, _line} -> {clause_line(meta), nil}
+      nil -> {line(meta), column(meta)}
+    end
+  end
+
+  defp def_label(name, args, guards) do
+    guards
+    |> Enum.reduce({name, [], args}, &{:when, [], [&2, &1]})
+    |> label()
   end
 
   # Under `location: :keep` and `@file`, :line is the caller's line and :file
@@ -342,6 +434,7 @@ defmodule Cover.Instrument do
   # the clauses on that line are then skipped, so nested `&&`/`||` on one
   # line count it once per evaluation.
   defp branching({:case, meta, [subject, opts]}, seen) do
+    seq = next_seq()
     {subject, seen} = expr(subject, seen)
 
     {subject, seen} =
@@ -350,14 +443,18 @@ defmodule Cover.Instrument do
         {{_, probe_meta, [id]}, seen} -> {after_probe(id, probe_meta, subject), seen}
       end
 
-    {clauses, seen} = clauses(Keyword.fetch!(opts, :do), seen)
+    original = Keyword.fetch!(opts, :do)
+    {clauses, seen} = clauses(original, seen)
+    clauses = case_arms(seq, meta, original, clauses)
     {{:case, meta, [subject, Keyword.put(opts, :do, clauses)]}, seen}
   end
 
   # Conditions run one after the other until one is truthy, so each
   # condition counts as a branch of the ones before it.
   defp branching({:cond, meta, [[do: clauses]]}, seen) do
-    {clauses, {_chain, branches}} =
+    seq = next_seq()
+
+    {instrumented, {_chain, branches}} =
       Enum.map_reduce(clauses, {branch(seen), []}, fn
         {:->, clause_meta, [[condition], body]}, {chain, branches} ->
           {condition, chain} =
@@ -369,10 +466,12 @@ defmodule Cover.Instrument do
           {{:->, clause_meta, [[condition], body]}, {chain, [chain, body_seen | branches]}}
       end)
 
-    {{:cond, meta, [[do: clauses]]}, merge(seen, branches)}
+    {{:cond, meta, [[do: cond_arms(seq, meta, clauses, instrumented)]]}, merge(seen, branches)}
   end
 
   defp branching({:receive, meta, [opts]}, seen) do
+    seq = next_seq()
+
     {opts, branches} =
       Enum.map_reduce(opts, [], fn
         {:do, clauses}, branches when is_list(clauses) ->
@@ -388,38 +487,43 @@ defmodule Cover.Instrument do
           {other, branches}
       end)
 
-    {{:receive, meta, [opts]}, merge(seen, branches)}
+    {{:receive, meta, [receive_arms(seq, meta, opts)]}, merge(seen, branches)}
   end
 
   # Each part of a try may stop part way through, so each is a branch.
   defp branching({:try, meta, [opts]}, seen) do
+    seq = next_seq()
+
     {opts, branches} =
       Enum.map_reduce(opts, [], fn
         {key, clauses}, branches when key in [:rescue, :catch, :else] ->
+          else_seq = if key == :else, do: next_seq()
           {clauses, clauses_seen} = clauses(clauses, seen)
-          {{key, clauses}, [clauses_seen | branches]}
+          {{key, {else_seq, clauses}}, [clauses_seen | branches]}
 
         {key, body}, branches when key in [:do, :after] ->
           {body, body_seen} = body(body, line(meta), branch(seen))
           {{key, body}, [body_seen | branches]}
       end)
 
-    {{:try, meta, [opts]}, merge(seen, branches)}
+    {{:try, meta, [try_arms(seq, meta, opts)]}, merge(seen, branches)}
   end
 
   defp branching({:with, meta, args}, seen) do
+    seq = next_seq()
     {steps, [opts]} = Enum.split(args, -1)
 
     {steps, {_next, step_seens}} =
       Enum.map_reduce(steps, {seen, []}, fn
         {:<-, step_meta, [left, right]}, {seen, step_seens} ->
+          step_seq = next_seq()
           line = min_line(line(step_meta), start_line(left))
           {right, seen} = step(right, line, seen)
-          {{:<-, step_meta, [left, right]}, {branch(seen), [seen | step_seens]}}
+          {{step_seq, {:<-, step_meta, [left, right]}}, {branch(seen), [seen | step_seens]}}
 
         other, {seen, step_seens} ->
           {other, seen} = step(other, start_line(other), seen)
-          {other, {branch(seen), [seen | step_seens]}}
+          {{nil, other}, {branch(seen), [seen | step_seens]}}
       end)
 
     # `with` without clauses (`with do: ...`) runs its body on every path.
@@ -434,6 +538,14 @@ defmodule Cover.Instrument do
         {:else, clauses}, branches ->
           {clauses, clauses_seen} = clauses(clauses, seen)
           {{:else, clauses}, [clauses_seen | branches]}
+      end)
+
+    {steps, matched} = with_step_arms(steps)
+
+    opts =
+      Enum.map(opts, fn
+        {:do, body} -> {:do, prepend(matched, body)}
+        {:else, clauses} -> {:else, clause_arms(seq, meta, :with, clauses)}
       end)
 
     {{:with, meta, steps ++ [opts]}, merge(seen, branches)}
@@ -484,8 +596,9 @@ defmodule Cover.Instrument do
   # number of times or later, so its probes never replace or are replaced by
   # probes outside it.
   defp branching({:fn, meta, clauses}, seen) do
+    seq = next_seq()
     {clauses, _} = clauses(clauses, seen)
-    {{:fn, meta, clauses}, seen}
+    {{:fn, meta, clause_arms(seq, meta, :fn, clauses)}, seen}
   end
 
   defp pairs(pairs, seen) when is_list(pairs) do
@@ -568,11 +681,349 @@ defmodule Cover.Instrument do
     end
   end
 
+  ## Branch points
+
+  # Kernel's if, unless, &&, ||, and, or, ! and !! arrive as a case. Elixir
+  # 1.20 marks them with `type_check: {:case, op}`; before, they're
+  # recognised by the shape of their clauses. `!` and `!!` aren't points.
+  defp case_arms(seq, meta, original, clauses) do
+    specs =
+      case case_kind(meta, original) do
+        :case ->
+          for {clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)}
+
+        :if ->
+          [{1, "truthy"}, {0, "falsy"}]
+
+        :&& ->
+          [{1, "right operand"}, {0, "short-circuit"}]
+
+        :|| ->
+          [{0, "right operand"}, {1, "short-circuit"}]
+
+        op when op in [:and, :or] ->
+          [{0, "false"}, {1, "true"}]
+
+        :none ->
+          []
+      end
+
+    construct = with :none <- case_kind(meta, original), do: :case
+    add_clause_arms(seq, position(meta), construct, clauses, specs)
+  end
+
+  defp case_kind(meta, clauses) do
+    case Keyword.get(meta, :type_check) do
+      {:case, op} when op in [:if, :unless] -> :if
+      {:case, op} when op in [:&&, :||, :and, :or] -> op
+      {:case, op} when op in [:!, :"!!"] -> :none
+      _ -> case_shape(clauses)
+    end
+  end
+
+  defp case_shape([
+         {:->, _, [[{:when, _, [{x, _, Kernel}, guard]}], falsy]},
+         {:->, _, [[truthy_head], truthy]}
+       ]) do
+    cond do
+      not falsy_guard?(guard, x) -> :case
+      match?({^x, _, Kernel}, falsy) -> :&&
+      pass_through?(truthy_head, truthy) -> :||
+      is_boolean(falsy) and is_boolean(truthy) -> :none
+      true -> :if
+    end
+  end
+
+  defp case_shape([
+         {:->, _, [[false], _]},
+         {:->, _, [[true], _]},
+         {:->, _, [[{other, _, Kernel}], error]}
+       ]) do
+    case error do
+      {{:., _, [:erlang, :error]}, _, [{:{}, _, [:badbool, op, {^other, _, Kernel}]}]}
+      when op in [:and, :or] ->
+        op
+
+      _ ->
+        :case
+    end
+  end
+
+  defp case_shape(_clauses), do: :case
+
+  defp falsy_guard?(guard, x) do
+    match?(
+      {{:., _, [:erlang, :orelse]}, _,
+       [
+         {{:., _, [:erlang, :"=:="]}, _, [{^x, _, Kernel}, false]},
+         {{:., _, [:erlang, :"=:="]}, _, [{^x, _, Kernel}, nil]}
+       ]},
+      guard
+    )
+  end
+
+  defp pass_through?({x, _, Kernel}, {x, _, Kernel}), do: true
+  defp pass_through?(_head, _body), do: false
+
+  defp var?({name, _meta, context}) when is_atom(name) and is_atom(context), do: true
+  defp var?(_ast), do: false
+
+  defp cond_arms(seq, meta, original, clauses) do
+    point = position(meta)
+    {:->, _, [[last], _]} = List.last(original)
+    # Elixir raises CondClauseError when no condition is truthy, unless the
+    # last one is a truthy atom.
+    no_match? = not (is_atom(last) and last not in [false, nil])
+
+    specs =
+      for {{:->, _, [[condition], _]}, index} <- Enum.with_index(original),
+          do: {index, label(condition)}
+
+    if length(specs) + if(no_match?, do: 1, else: 0) < 2 do
+      clauses
+    else
+      if_point(point, fn ->
+        {clauses, arms} = clause_probes(clauses, specs, point)
+
+        {clauses, arms} =
+          if no_match? do
+            {{:->, last_meta, [[condition], body]}, init} = List.pop_at(clauses, -1)
+            {_label, _line, _column, {:probe, last_id}} = List.last(arms)
+            {line, column} = point
+            reach = new_branch_probe(line)
+            condition = branch_after(reach, line, condition)
+            no_match = {"no clause matched", line, column, {:derived, reach, [last_id]}}
+            {init ++ [{:->, last_meta, [[condition], body]}], arms ++ [no_match]}
+          else
+            {clauses, arms}
+          end
+
+        add_point(seq, point, :cond, arms)
+        clauses
+      end) || clauses
+    end
+  end
+
+  defp receive_arms(seq, meta, opts) do
+    point = position(meta)
+    clauses = Keyword.get(opts, :do)
+    clauses = if is_list(clauses), do: clauses, else: []
+    after_clauses = Keyword.get(opts, :after, [])
+
+    if length(clauses) + length(after_clauses) < 2 do
+      opts
+    else
+      if_point(point, fn ->
+        specs = for {clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)}
+        {clauses, arms} = clause_probes(clauses, specs, point)
+        {after_clauses, after_arms} = clause_probes(after_clauses, [{0, "after"}], point)
+        add_point(seq, point, :receive, arms ++ after_arms)
+
+        Enum.map(opts, fn
+          {:do, _} when clauses != [] -> {:do, clauses}
+          {:after, _} -> {:after, after_clauses}
+          other -> other
+        end)
+      end) || opts
+    end
+  end
+
+  # The "completed" arm fires after the `do` body returns, so a try whose
+  # body only raised shows it untaken.
+  defp try_arms(seq, meta, opts) do
+    point = position(meta)
+
+    handlers =
+      for {key, {_seq, clauses}} <- opts,
+          key in [:rescue, :catch],
+          clause <- clauses,
+          do: {key, clause}
+
+    {completed, arms} =
+      if handlers != [] and elem(point, 0) do
+        {line, column} = point
+        completed = new_branch_probe(line)
+        {completed, [{"completed", line, column, {:probe, completed}}]}
+      else
+        {nil, []}
+      end
+
+    {opts, arms} =
+      Enum.map_reduce(opts, arms, fn
+        {:do, body}, arms when completed != nil ->
+          {{:do, branch_after(completed, elem(point, 0), body)}, arms}
+
+        {key, {_seq, clauses}}, arms when key in [:rescue, :catch] and completed != nil ->
+          specs =
+            for {clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)}
+
+          {clauses, clause_arms} = clause_probes(clauses, specs, point)
+          {{key, clauses}, arms ++ clause_arms}
+
+        {:else, {else_seq, [{:->, else_meta, _} | _] = clauses}}, arms ->
+          {{:else, clause_arms(else_seq, else_meta, :else, clauses)}, arms}
+
+        {key, {_seq, clauses}}, arms ->
+          {{key, clauses}, arms}
+
+        other, arms ->
+          {other, arms}
+      end)
+
+    if completed, do: add_point(seq, point, :try, arms)
+    opts
+  end
+
+  # A `with` step with a pattern is a point with a "matched" arm probe before
+  # the next step (or the `do` body) and a "not matched" arm derived from a
+  # reach probe on the right side. A step whose left side is a variable is
+  # compiled as `=` and can't fail. Returns the steps and the "matched"
+  # probe of the last step, if it's a point, for the `do` body.
+  defp with_step_arms(steps) do
+    Enum.flat_map_reduce(steps, nil, fn {step_seq, step}, pending ->
+      prefix = List.wrap(pending)
+
+      case step do
+        {:<-, meta, [left, right]} when step_seq != nil ->
+          {line, column} = point = position(meta)
+
+          if line && not var?(left) do
+            reach = new_branch_probe(line)
+            matched = new_branch_probe(line)
+
+            arms = [
+              {"matched", line, column, {:probe, matched}},
+              {"not matched", line, column, {:derived, reach, [matched]}}
+            ]
+
+            add_point(step_seq, point, :<-, arms)
+            right = branch_after(reach, line, right)
+            {prefix ++ [{:<-, meta, [left, right]}], branch_marker(matched, line)}
+          else
+            {prefix ++ [step], nil}
+          end
+
+        step ->
+          {prefix ++ [step], nil}
+      end
+    end)
+  end
+
+  # A point with an arm for each clause, when there are two or more.
+  defp clause_arms(seq, meta, construct, clauses) do
+    specs = for {clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)}
+    add_clause_arms(seq, position(meta), construct, clauses, specs)
+  end
+
+  # `specs` lists `{clause_index, label}` in arm order.
+  defp add_clause_arms(seq, point, construct, clauses, specs) do
+    if length(specs) < 2 do
+      clauses
+    else
+      if_point(point, fn ->
+        {clauses, arms} = clause_probes(clauses, specs, point)
+        add_point(seq, point, construct, arms)
+        clauses
+      end) || clauses
+    end
+  end
+
+  # Puts an arm probe first in the body of each clause in `specs`. Returns
+  # the clauses and the arms in the order of `specs`.
+  defp clause_probes(clauses, specs, point) do
+    {probes, arms} =
+      specs
+      |> Enum.map(fn {index, label} ->
+        {:->, meta, _} = Enum.at(clauses, index)
+        {probe, arm} = arm(label, position(meta), point)
+        {{index, probe}, arm}
+      end)
+      |> Enum.unzip()
+
+    probes = Map.new(probes)
+
+    clauses =
+      clauses
+      |> Enum.with_index()
+      |> Enum.map(fn {{:->, meta, [head, body]} = clause, index} ->
+        case probes do
+          %{^index => probe} -> {:->, meta, [head, prepend(probe, body)]}
+          %{} -> clause
+        end
+      end)
+
+    {clauses, arms}
+  end
+
+  defp clause_label({:->, _meta, [[{:when, _, args}], _body]}) do
+    {patterns, [guard]} = Enum.split(args, -1)
+    Enum.map_join(patterns, ", ", &label/1) <> " when " <> label(guard)
+  end
+
+  defp clause_label({:->, _meta, [patterns, _body]}), do: Enum.map_join(patterns, ", ", &label/1)
+
+  # Labels are printed on one line.
+  defp label(ast), do: ast |> Macro.to_string() |> String.replace(~r/\s*\n\s*/, " ")
+
+  # An arm probe and its arm. An arm without a position reports its point's.
+  defp arm(label, {nil, _column}, point), do: arm(label, point, point)
+
+  defp arm(label, {line, column}, _point) do
+    id = new_branch_probe(line)
+    {branch_marker(id, line), {label, line, column, {:probe, id}}}
+  end
+
+  defp if_point({nil, _column}, _fun), do: nil
+  defp if_point(_point, fun), do: fun.()
+
+  defp prepend(nil, body), do: body
+
+  defp prepend(probe, {:__block__, meta, statements}) when is_list(statements),
+    do: {:__block__, meta, [probe | statements]}
+
+  defp prepend(probe, body), do: {:__block__, [], [probe, body]}
+
+  defp next_seq do
+    state = Process.get({__MODULE__, :branches})
+    Process.put({__MODULE__, :branches}, %{state | seq: state.seq + 1})
+    state.seq
+  end
+
+  defp add_point(seq, {line, column}, construct, arms) do
+    file = Process.get({__MODULE__, :file})
+    state = Process.get({__MODULE__, :branches})
+    point = {seq, {file, line, column, construct, arms}}
+    Process.put({__MODULE__, :branches}, %{state | points: [point | state.points]})
+  end
+
+  defp new_branch_probe(line) do
+    state = Process.get({__MODULE__, :branches})
+    id = state.count + 1
+
+    Process.put({__MODULE__, :branches}, %{state | count: id, probes: [{id, line} | state.probes]})
+
+    id
+  end
+
+  defp branch_marker(id, line), do: {{:., [], [@marker, :branch]}, [line: line], [id]}
+
+  # A branch probe that fires after `ast` is evaluated, returning its value.
+  defp branch_after(id, line, ast), do: {{:., [], [@marker, :branch]}, [line: line], [id, ast]}
+
   ## Positions
+
+  defp position(meta), do: {line(meta), column(meta)}
 
   defp line(meta) do
     case Keyword.get(meta, :line) do
       line when is_integer(line) and line > 0 -> line
+      _ -> nil
+    end
+  end
+
+  defp column(meta) do
+    case Keyword.get(meta, :column) do
+      column when is_integer(column) and column > 0 -> column
       _ -> nil
     end
   end

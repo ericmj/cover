@@ -84,10 +84,13 @@ defmodule Cover.TestHelpers do
   end
 
   @doc """
-  Compiles `source` as `instrumented_path(name)`. Returns the compiled modules.
+  Compiles `source` as `instrumented_path(name)` and creates the own counters
+  of its modules, as Cover.start/2 does. Returns the compiled modules.
   """
   def compile_string_instrumented(source, name) do
-    source |> compile_string(instrumented_path(name)) |> Enum.map(&elem(&1, 0))
+    modules = source |> compile_string(instrumented_path(name)) |> Enum.map(&elem(&1, 0))
+    Enum.each(modules, &Cover.Collect.reset_own/1)
+    modules
   end
 
   @doc """

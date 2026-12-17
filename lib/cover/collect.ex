@@ -7,17 +7,21 @@ defmodule Cover.Collect do
   Mix does.
 
   Returns `%{modules: modules, not_instrumented: not_instrumented}`.
-  `modules` is `%{module => %{source: file, files: %{file => %{line => count}}}}`
+  `modules` is `%{module => %{source: file, files: files, branches: branches}}`
   for every instrumented module, where `source` is the module's own source
-  file. Every line with a probe is present; a line's count is the sum of its
-  probes' counters. A module that was reloaded without its probe table (a
-  test recompiling it, or loading it from another build path) lost its
-  counts, and the table in its beam gives its lines, each with count 0.
-  `not_instrumented` is `[{module, reason}]` for the modules without a probe
-  table, except those whose source file is in one of `dependency_dirs` (the
-  mocks `Mox.defmock/2` defines, for example), where `reason` is
-  `:no_debug_info`, `:erlang` or `:excluded` (the transform didn't include
-  its source file).
+  file and `files` is `%{file => %{line => count}}`. Every line with a probe
+  is present; a line's count is the sum of its probes' counters. `branches`
+  is `%{file => [point]}` with every file of `files`, each point
+  `%{line: line, column: column, construct: construct, arms: arms}` and each
+  arm `%{label: label, line: line, column: column, count: count}`, in the
+  order of the probe table (design-m2.md 3.5). A module that was reloaded
+  without its probe table (a test recompiling it, or loading it from another
+  build path) lost its counts, and the table in its beam gives its lines and
+  arms, each with count 0. `not_instrumented` is `[{module, reason}]` for the
+  modules without a probe table, except those whose source file is in one of
+  `dependency_dirs` (the mocks `Mox.defmock/2` defines, for example), where
+  `reason` is `:no_debug_info`, `:erlang` or `:excluded` (the transform
+  didn't include its source file).
   """
   def collect(compile_path, consolidation_path, dependency_dirs) do
     {modules, not_instrumented} =
@@ -26,12 +30,15 @@ defmodule Cover.Collect do
       |> Enum.reduce({%{}, []}, fn {module, beam}, {modules, not_instrumented} ->
         case table(module, beam) do
           {:ok, table} ->
-            {Map.put(modules, module, lines(module, table)), not_instrumented}
+            {Map.put(modules, module, results(module, table)), not_instrumented}
 
           :error ->
             case :erlang.module_loaded(module) and beam_table(beam) do
               {:ok, table} ->
-                {Map.put(modules, module, table_lines(table, :not_loaded)), not_instrumented}
+                zeros = List.duplicate(0, table.own_count)
+
+                {Map.put(modules, module, table_results(table, :not_loaded, zeros)),
+                 not_instrumented}
 
               _ ->
                 if dependency?(beam, dependency_dirs),
@@ -46,19 +53,48 @@ defmodule Cover.Collect do
 
   @doc """
   Sets the counters of every loaded, instrumented module whose beam is in
-  `compile_path` to zero.
+  `compile_path` to zero, and creates (or sets to zero) the own counters of
+  every instrumented module there, loaded or not (design-m2.md 3.2).
   """
   def reset(compile_path, consolidation_path) do
-    # A module without probes (only macros, for example) is loaded without
-    # coverage, and code:reset_coverage/1 rejects it.
     for {module, beam} <- beams(compile_path, consolidation_path),
-        :erlang.module_loaded(module),
-        {:ok, {_files, probes}} <- [table(module, beam)],
-        tuple_size(probes) > 0 do
-      :code.reset_coverage(module)
+        {:ok, table} <- [table(module, beam)] do
+      # A module without native probes (only macros, for example) is loaded
+      # without coverage, and code:reset_coverage/1 rejects it.
+      if :erlang.module_loaded(module) and native?(table) do
+        :code.reset_coverage(module)
+      end
+
+      reset_own(module, table)
     end
 
     :ok
+  end
+
+  defp native?(%{probes: probes}) do
+    Enum.any?(Tuple.to_list(probes), &(elem(&1, 0) == :line or &1 == {:branch, :native}))
+  end
+
+  @doc """
+  Creates (or sets to zero) the own counters of a loaded, instrumented
+  module, as reset/2 does for the modules in the compile path.
+  """
+  def reset_own(module) do
+    {:ok, table} = table(module, nil)
+    reset_own(module, table)
+  end
+
+  # A new key doesn't make the VM scan every process, as replacing one does,
+  # so an existing key's counters are set to zero instead.
+  defp reset_own(_module, %{own_count: 0}), do: :ok
+
+  defp reset_own(module, %{own_count: count, hash: hash}) do
+    key = {Cover, module, hash}
+
+    case :persistent_term.get(key, nil) do
+      nil -> :persistent_term.put(key, :counters.new(count, [:write_concurrency]))
+      ref -> for i <- 1..count, do: :counters.put(ref, i, 0)
+    end
   end
 
   @doc """
@@ -67,7 +103,7 @@ defmodule Cover.Collect do
   """
   def module(module) do
     {:ok, table} = table(module, nil)
-    lines(module, table)
+    results(module, table)
   end
 
   defp beams(compile_path, consolidation_path) do
@@ -86,6 +122,8 @@ defmodule Cover.Collect do
     end
   end
 
+  # Tables of other versions are rejected: the module was built by another
+  # version of Cover.
   defp table(module, beam) do
     if :erlang.module_loaded(module),
       do: attributes_table(module.module_info(:attributes)),
@@ -100,9 +138,14 @@ defmodule Cover.Collect do
   end
 
   defp attributes_table(attributes) do
+    version = Cover.Transform.version()
+
     case Keyword.fetch(attributes, Cover.Transform.attribute()) do
-      {:ok, [{1, files, probes}]} -> {:ok, {files, probes}}
-      _ -> :error
+      {:ok, [{^version, files, probes, points, own_count, hash}]} ->
+        {:ok, %{files: files, probes: probes, points: points, own_count: own_count, hash: hash}}
+
+      _ ->
+        :error
     end
   end
 
@@ -125,9 +168,10 @@ defmodule Cover.Collect do
     end
   end
 
-  defp lines(module, {_files, probes} = table) do
-    loaded? = :erlang.module_loaded(module) and tuple_size(probes) > 0
-    table_lines(table, coverage(loaded? and :code.get_coverage_mode(module), module))
+  defp results(module, table) do
+    loaded? = :erlang.module_loaded(module) and native?(table)
+    coverage = coverage(loaded? and :code.get_coverage_mode(module), module)
+    table_results(table, coverage, own_counts(module, table))
   end
 
   defp coverage(:line_counters, module),
@@ -136,23 +180,74 @@ defmodule Cover.Collect do
   defp coverage(:line, module), do: {:line, :code.get_coverage(:line, module)}
   defp coverage(_not_loaded, _module), do: :not_loaded
 
+  # The own counters, or zeros when Cover.start/2 didn't create them.
+  defp own_counts(module, %{own_count: count, hash: hash}) do
+    case :persistent_term.get({Cover, module, hash}, nil) do
+      nil -> List.duplicate(0, count)
+      ref -> for i <- 1..count//1, do: :counters.get(ref, i)
+    end
+  end
+
   @doc false
-  # The counts of a probe table's lines, from what code:get_coverage/2
-  # returned for the module in its coverage mode, or `:not_loaded`.
-  def table_lines({files, probes}, coverage) do
-    {count, add} = counter(coverage)
+  # The results of a probe table, from what code:get_coverage/2 returned for
+  # the module in its coverage mode (or `:not_loaded`) and the values of its
+  # own counters in index order.
+  def table_results(%{files: files, probes: probes, points: points}, coverage, own) do
+    {native_count, add} = counter(coverage)
+    own = List.to_tuple(own)
+
+    probe_count = fn id ->
+      case elem(probes, id - 1) do
+        {:line, _file_index, line} -> native_count.(id, line)
+        {:branch, :native} -> native_count.(id, nil)
+        {:branch, k} -> elem(own, k - 1)
+      end
+    end
+
     empty = files |> Tuple.to_list() |> Map.new(&{&1, %{}})
 
     lines =
       probes
       |> Tuple.to_list()
       |> Enum.with_index(1)
-      |> Enum.reduce(empty, fn {{file_index, line}, id}, acc ->
-        count = count.(id, line)
-        update_in(acc, [elem(files, file_index - 1), line], &add.(&1 || 0, count))
+      |> Enum.reduce(empty, fn
+        {{:line, file_index, line}, id}, acc ->
+          update_in(acc, [elem(files, file_index - 1), line], &add.(&1 || 0, probe_count.(id)))
+
+        {{:branch, _}, _id}, acc ->
+          acc
       end)
 
-    %{source: elem(files, 0), files: lines}
+    # `counts: false` reports covered or not, also for arms.
+    cap = if match?({:line, _}, coverage), do: &min(&1, 1), else: & &1
+    empty = files |> Tuple.to_list() |> Map.new(&{&1, []})
+
+    branches =
+      points
+      |> Enum.reverse()
+      |> Enum.reduce(empty, fn {file_index, line, column, construct, arms}, acc ->
+        arms =
+          for {label, arm_line, arm_column, source} <- arms do
+            count =
+              case source do
+                {:probe, id} -> probe_count.(id)
+                {:derived, reach, ids} -> derived(probe_count, reach, ids)
+              end
+
+            %{label: label, line: arm_line, column: arm_column, count: cap.(count)}
+          end
+
+        point = %{line: line, column: column, construct: construct, arms: arms}
+        Map.update!(acc, elem(files, file_index - 1), &[point | &1])
+      end)
+
+    %{source: elem(files, 0), files: lines, branches: branches}
+  end
+
+  # Counters are read one after the other while processes that outlive the
+  # tests may still run the code, so the reach count can be behind.
+  defp derived(probe_count, reach, ids) do
+    max(probe_count.(reach) - (ids |> Enum.map(probe_count) |> Enum.sum()), 0)
   end
 
   # Returns a function from a probe's id and line to its count, and the
@@ -174,7 +269,8 @@ defmodule Cover.Collect do
   # code:get_coverage(cover_id_line, Mod) raises badarg, and
   # code:get_coverage(line, Mod) returns `{line, covered}` for each probe,
   # without its file. A line is covered (1) in every file of the module where
-  # it has a probe when any probe on that line number ran.
+  # it has a probe when any probe on that line number ran. Every branch
+  # probe has its own counter in this mode.
   defp counter({:line, coverage}) do
     covered = for {line, true} <- coverage, into: MapSet.new(), do: line
     {fn _id, line -> if MapSet.member?(covered, line), do: 1, else: 0 end, &max/2}

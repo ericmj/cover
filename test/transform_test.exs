@@ -37,9 +37,9 @@ defmodule Cover.TransformTest do
     )
 
     # The module's own file comes first, also without probes, and each
-    # probe is {file index, line}.
-    assert own.module_info(:attributes)[Cover.Transform.attribute()] ==
-             [{1, {own_file, kept_file}, {{2, 5}}}]
+    # line probe is {:line, file index, line}.
+    assert [{2, {^own_file, ^kept_file}, {{:line, 2, 5}}, [], 0, _hash}] =
+             own.module_info(:attributes)[Cover.Transform.attribute()]
 
     # Each probe became an executable_line counted under its id.
     assert own.kept(1) == 2
@@ -76,7 +76,8 @@ defmodule Cover.TransformTest do
       file
     )
 
-    assert own.module_info(:attributes)[Cover.Transform.attribute()] == [{1, {file}, {{1, 3}}}]
+    assert [{2, {^file}, {{:line, 1, 3}}, [], 0, _hash}] =
+             own.module_info(:attributes)[Cover.Transform.attribute()]
   end
 
   test "doesn't instrument unreachable private functions" do
@@ -98,7 +99,8 @@ defmodule Cover.TransformTest do
       file
     )
 
-    assert own.module_info(:attributes)[Cover.Transform.attribute()] == [{1, {file}, {{1, 2}}}]
+    assert [{2, {^file}, {{:line, 1, 2}}, [], 0, _hash}] =
+             own.module_info(:attributes)[Cover.Transform.attribute()]
   end
 
   test "adds an empty probe table to a module without probes" do
@@ -114,7 +116,8 @@ defmodule Cover.TransformTest do
       file
     )
 
-    assert own.module_info(:attributes)[Cover.Transform.attribute()] == [{1, {file}, {}}]
+    assert [{2, {^file}, {}, [], 0, _hash}] =
+             own.module_info(:attributes)[Cover.Transform.attribute()]
   end
 
   defp name(suffix),
