@@ -24,7 +24,13 @@ defmodule Cover.MixCase do
     # System.tmp_dir!/0 as escapes.
     dir = Path.expand("cover_#{name}_#{System.unique_integer([:positive])}", System.tmp_dir!())
     File.cp_r!(Path.expand("../fixtures/#{name}", __DIR__), dir)
-    ExUnit.Callbacks.on_exit(fn -> File.rm_rf!(dir) end)
+    # _build goes first: on Windows File.rm_rf!/1 can't remove the symlinks
+    # to the rebar dep's directories in it once their targets are gone.
+    ExUnit.Callbacks.on_exit(fn ->
+      File.rm_rf!(Path.join(dir, "_build"))
+      File.rm_rf!(dir)
+    end)
+
     dir
   end
 
