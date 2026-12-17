@@ -129,7 +129,7 @@ Version 1 tables are rejected. `Cover.Collect` returns each module as `%{source,
 
 ## 6. Decisions
 
-The recommended option of each was accepted (design.md decision 10).
+The recommended option of each was accepted (design.md decision 10), except that 7 and 8 were decided after the measurements in NOTES.md ("Branch coverage (M2)"), which put own counters above design goal 2: hex_solver 1.12x main's `mix cover`, the Jason 18-process run 1.84x, and 4.3x with `counts: false`.
 
 1. **Which Elixir-generated arms are shown.** (a) The false outcomes of `if` without `else`, `with` steps without `else` and `cond` without a truthy last condition, with pattern no-matches (`case`, function clauses, `fn`, `with ... else`, `try ... else`) hidden; (b) none; (c) all, including no-match crashes. Recommend (a). These are the false outcomes branch coverage exists to report; a pattern no-match is usually an intended crash and would be a permanent missed arm. Cost of (a): a `cond` whose last condition is exhaustive but not `true` shows an uncoverable arm.
 
@@ -143,6 +143,6 @@ The recommended option of each was accepted (design.md decision 10).
 
 6. **Branches in `counts: false`.** (a) Every branch probe own, with `counts` added to the build stamp, so toggling the option recompiles the project's apps (recommended). (b) No branch data in `counts: false`; the build stays mode-independent.
 
-7. **Own counters or synthetic lines.** README 4.1: a unique synthetic line per probe also gives separate native counters at no runtime cost, and works in `line` mode, but stack traces were checked in only three cases and a leaked synthetic line shows users a wrong line. Recommend own counters as design M2 says. Prototype synthetic lines only if the measured own-counter cost in 3.2 is above design goal 2.
+7. **Own counters or synthetic lines.** README 4.1: a unique synthetic line per probe also gives separate native counters at no runtime cost, and works in `line` mode, but stack traces were checked in only three cases and a leaked synthetic line shows users a wrong line. Decided: own counters, no synthetic lines, with the measured cost accepted.
 
-8. **Branch coverage on by default.** Always on in M2 (recommended, if the 3.2 measurements show no measurable cost), or opt-in with `test_coverage: [branches: true]`, which would add a third build-stamp input.
+8. **Branch coverage on by default.** Always on in M2, or opt-in with `test_coverage: [branches: true]`, which would add a third build-stamp input. Decided: always on, with no option, although the measurements show a cost.
