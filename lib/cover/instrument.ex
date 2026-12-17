@@ -172,9 +172,15 @@ defmodule Cover.Instrument do
                 {clause, nil}, arms ->
                   {clause, arms}
 
-                {{clause_meta, args, guards, body}, _file}, arms ->
-                  {probe, arm} =
-                    arm(def_label(name, args, guards), clause_position(clause_meta), point)
+                # An arm has no file of its own, so a clause from another
+                # file than the first clause's reports the point's position.
+                {{clause_meta, args, guards, body}, clause_file}, arms ->
+                  position =
+                    if clause_file == first_file,
+                      do: clause_position(clause_meta),
+                      else: {nil, nil}
+
+                  {probe, arm} = arm(def_label(name, args, guards), position, point)
 
                   {{clause_meta, args, guards, prepend(probe, body)}, [arm | arms]}
               end)

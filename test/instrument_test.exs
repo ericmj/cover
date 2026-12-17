@@ -520,6 +520,41 @@ defmodule Cover.InstrumentTest do
                [{own_file, 4}, {own_file, 6}]
     end
 
+    test "the arms of a function with clauses in two files are at its point" do
+      kept_file = Path.join(File.cwd!(), "tmp/#{inspect(__MODULE__)}/kept_point.ex")
+
+      kept =
+        compile_module(
+          """
+          defmacro __using__(_opts) do
+            quote location: :keep do
+              def handle(:known), do: :known
+            end
+          end
+          """,
+          kept_file
+        )
+
+      {_source, _definitions, _probes, %{points: points}} =
+        instrument_all(
+          """
+          use #{inspect(kept)}
+
+          # On line 5, where the macro's file has no clause.
+          def handle(_other), do: :unknown
+          """,
+          file: unit_path("own.ex")
+        )
+
+      # The point is at the first clause, in the macro's file, and the
+      # caller's clause reports that position instead of a line of its own
+      # file.
+      assert [{^kept_file, 4, nil, :def, arms}] = points
+
+      assert [{"handle(:known)", 4, nil, {:probe, _}}, {"handle(_other)", 4, nil, {:probe, _}}] =
+               arms
+    end
+
     test "a clause under @file is filed under that file" do
       own_file = unit_path("own.ex")
       other_file = unit_path("other.eex")
@@ -574,6 +609,12 @@ defmodule Cover.InstrumentTest do
   # and instruments its definitions. Returns the module source, the
   # instrumented definitions and the probes.
   defp instrument(body, opts) do
+    {source, definitions, probes, _branches} = instrument_all(body, opts)
+    {source, definitions, probes}
+  end
+
+  # instrument/2 with the branch probes and points too.
+  defp instrument_all(body, opts) do
     name = Module.concat(__MODULE__, "M#{System.unique_integer([:positive])}")
     file = opts[:file] || unit_path("#{inspect(name)}.ex")
     include? = opts[:include?] || fn _tuple, _file -> true end
@@ -587,8 +628,8 @@ defmodule Cover.InstrumentTest do
     {:ok, %{definitions: definitions, file: ^file}} =
       backend.debug_info(:elixir_v1, name, data, [])
 
-    {definitions, probes, _branches} = Cover.Instrument.definitions(definitions, file, include?)
-    {source, definitions, probes}
+    {definitions, probes, branches} = Cover.Instrument.definitions(definitions, file, include?)
+    {source, definitions, probes, branches}
   end
 
   # Asserts that the lines with probes in the module's own file, apart from
