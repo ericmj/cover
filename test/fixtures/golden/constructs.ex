@@ -106,6 +106,17 @@ defmodule Golden.Constructs do
   def variables(cond, case) do
     cond + case # cov: 1
   end
+
+  def inlining(x) do
+    a = inlined(x) # cov: 1
+    b = inlined(a) # cov: 1
+    a + b # cov: 1
+  end
+
+  @compile {:inline, inlined: 1}
+  defp inlined(x) do
+    x + 1 # cov: 2
+  end
 end
 
 defmodule Golden.ConstructsCalls do
@@ -134,6 +145,7 @@ defmodule Golden.ConstructsCalls do
     C.defaults(1, 3)
     C.anonymous(&Function.identity/1, 1)
     C.variables(1, 2)
+    C.inlining(1)
     :ok
   end
 end

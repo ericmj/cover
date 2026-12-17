@@ -65,9 +65,14 @@ defmodule Cover.Collect do
   end
 
   defp lines(module, {files, probes}) do
+    # The compiler copies a probe into every place it inlines a function
+    # (`@compile {:inline, ...}`), and each copy has its own counter with the
+    # same id.
     counts =
       if :erlang.module_loaded(module) and tuple_size(probes) > 0 do
-        Map.new(:code.get_coverage(:cover_id_line, module))
+        Enum.reduce(:code.get_coverage(:cover_id_line, module), %{}, fn {id, count}, acc ->
+          Map.update(acc, id, count, &(&1 + count))
+        end)
       else
         %{}
       end
