@@ -137,7 +137,7 @@ defmodule Cover.Report.HTML do
           %{^line => 0} -> {~s( class="uncovered"), "0"}
           %{^line => count} when taken < length(arms) -> {~s( class="partial"), int(count)}
           %{^line => count} -> {~s( class="covered"), int(count)}
-          %{} when taken < length(arms) -> {~s( class="partial"), ""}
+          %{} when taken > 0 and taken < length(arms) -> {~s( class="partial"), ""}
           %{} -> {"", ""}
         end
 
