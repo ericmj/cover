@@ -22,9 +22,9 @@ defmodule Mix.Tasks.Cover do
       `executable_line` probes natively (`+JPcover line` with
       `counts: false`, see below)
 
-  Only `.ex` files under the project root and outside the deps and build
-  directories are instrumented. The child exits with the status of
-  `mix test`, and so does this task.
+  Only `.ex` files under the project root and outside the build directory
+  and the directories of dependencies are instrumented. The child exits
+  with the status of `mix test`, and so does this task.
 
   ## Threshold
 
@@ -107,7 +107,7 @@ defmodule Mix.Tasks.Cover do
          " "
        )},
       {"COVER_ROOT", root},
-      {"COVER_EXCLUDE", Enum.join([Mix.Project.deps_path(), build], path_separator())},
+      {"COVER_EXCLUDE", Enum.join(excludes(build, config), path_separator())},
       {"COVER_EXPORT", export}
     ]
 
@@ -260,6 +260,14 @@ defmodule Mix.Tasks.Cover do
     [File.read!(source) | Enum.map([Cover.Transform, Cover.Instrument], & &1.module_info(:md5))]
     |> :erlang.md5()
     |> Base.encode16(case: :lower)
+  end
+
+  # Dependencies outside the deps path (path dependencies inside the
+  # project) are compiled as their own projects, without Cover on the code
+  # path. Umbrella children are the project's own apps.
+  defp excludes(build, config) do
+    deps = Mix.Project.deps_paths() |> Map.drop(project_apps(config)) |> Map.values()
+    [Mix.Project.deps_path(), build | deps]
   end
 
   defp project_apps(config) do

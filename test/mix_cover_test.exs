@@ -217,6 +217,36 @@ defmodule Mix.Tasks.CoverTest.FailingTests do
   end
 end
 
+defmodule Mix.Tasks.CoverTest.PathDependency do
+  use Cover.MixCase, async: true
+
+  test "doesn't instrument a path dependency inside the project" do
+    # Mix compiles it as its own project, without Cover on the code path.
+    dir = copy_project()
+    File.mkdir_p!(Path.join(dir, "sub/lib"))
+
+    File.write!(Path.join(dir, "sub/mix.exs"), """
+    defmodule Sub.MixProject do
+      use Mix.Project
+      def project, do: [app: :sub, version: "0.1.0"]
+    end
+    """)
+
+    File.write!(Path.join(dir, "sub/lib/sub.ex"), "defmodule Sub, do: def(hi, do: :hi)\n")
+    mix_exs = Path.join(dir, "mix.exs")
+
+    File.write!(
+      mix_exs,
+      String.replace(File.read!(mix_exs), "deps: [", ~s|deps: [{:sub, path: "sub"},|)
+    )
+
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
+    refute output =~ "Sub"
+  end
+end
+
 defmodule Mix.Tasks.CoverTest.Threshold do
   use Cover.MixCase, async: true
 

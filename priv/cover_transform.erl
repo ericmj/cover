@@ -36,7 +36,8 @@ instrumented(Forms) ->
     lists:any(fun({attribute, _, ?ATTRIBUTE, _}) -> true; (_) -> false end, Forms).
 
 %% A file is instrumented when it is under the project root, outside every
-%% excluded directory (deps and build paths), and isn't an .exs script.
+%% excluded directory (the build path and the directories of dependencies),
+%% and isn't an .exs script.
 included(File) when is_binary(File) ->
     case config() of
         {Root, Excludes} ->
