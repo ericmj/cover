@@ -869,7 +869,7 @@ defmodule Cover.Instrument do
         {:else, {else_seq, [{:->, else_meta, _} | _] = clauses}}, arms ->
           {{:else, clause_arms(else_seq, else_meta, :else, clauses)}, arms}
 
-        {key, {_seq, clauses}}, arms when key in [:rescue, :catch, :else] ->
+        {key, {_seq, clauses}}, arms when key in [:rescue, :catch] ->
           {{key, clauses}, arms}
 
         other, arms ->

@@ -268,8 +268,8 @@ defmodule Mix.Tasks.Cover do
         error -> error
       after
         :code.set_coverage_mode(previous)
-        :code.purge(module)
         :code.delete(module)
+        :code.purge(module)
       end
 
     case result do
