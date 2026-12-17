@@ -10,8 +10,11 @@ defmodule Cover.Collect do
   `modules` is `%{module => %{source: file, files: %{file => %{line => count}}}}`
   for every instrumented module, where `source` is the module's own source
   file. Every line with a probe is present; a line's count is the sum of its
-  probes' counters. `not_instrumented` is `[{module, reason}]` for the
-  modules without a probe table, where `reason` is `:no_debug_info`,
+  probes' counters. A module that was reloaded without its probe table (a
+  test recompiling it, or loading it from another build path) lost its
+  counts, and the table in its beam gives its lines, each with count 0.
+  `not_instrumented` is `[{module, reason}]` for the modules without a probe
+  table, where `reason` is `:no_debug_info`,
   `:erlang` or `:excluded` (the transform didn't include its source file).
   """
   def collect(compile_path, consolidation_path) do
@@ -20,8 +23,17 @@ defmodule Cover.Collect do
       |> beams(consolidation_path)
       |> Enum.reduce({%{}, []}, fn {module, beam}, {modules, not_instrumented} ->
         case table(module, beam) do
-          {:ok, table} -> {Map.put(modules, module, lines(module, table)), not_instrumented}
-          :error -> {modules, [{module, reason(beam)} | not_instrumented]}
+          {:ok, table} ->
+            {Map.put(modules, module, lines(module, table)), not_instrumented}
+
+          :error ->
+            case :erlang.module_loaded(module) and beam_table(beam) do
+              {:ok, table} ->
+                {Map.put(modules, module, table_lines(table, :not_loaded)), not_instrumented}
+
+              _ ->
+                {modules, [{module, reason(beam)} | not_instrumented]}
+            end
         end
       end)
 
@@ -71,16 +83,19 @@ defmodule Cover.Collect do
   end
 
   defp table(module, beam) do
-    attributes =
-      if :erlang.module_loaded(module) do
-        module.module_info(:attributes)
-      else
-        case :beam_lib.chunks(String.to_charlist(beam), [:attributes]) do
-          {:ok, {_, [attributes: attributes]}} -> attributes
-          {:error, _, _} -> []
-        end
-      end
+    if :erlang.module_loaded(module),
+      do: attributes_table(module.module_info(:attributes)),
+      else: beam_table(beam)
+  end
 
+  defp beam_table(beam) do
+    case :beam_lib.chunks(String.to_charlist(beam), [:attributes]) do
+      {:ok, {_, [attributes: attributes]}} -> attributes_table(attributes)
+      {:error, _, _} -> :error
+    end
+  end
+
+  defp attributes_table(attributes) do
     case Keyword.fetch(attributes, Cover.Transform.attribute()) do
       {:ok, [{1, files, probes}]} -> {:ok, {files, probes}}
       _ -> :error

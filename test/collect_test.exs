@@ -91,6 +91,23 @@ defmodule Cover.CollectTest do
       assert results.not_instrumented == []
     end
 
+    test "reads the probe table of a module reloaded without one from its beam", paths do
+      # A test recompiles the module with Code.compile_file/1, without debug
+      # info, or loads it from another build path. The counts of the
+      # instrumented version are lost with it.
+      reloaded = name("Reloaded")
+      source = "defmodule #{inspect(reloaded)} do\n  def run(x) do\n    x + 1\n  end\nend\n"
+      write_beams(paths.compile_path, compile_instrumented(source))
+      purge([reloaded])
+      compile_string(source, Path.join(System.tmp_dir!(), "cover_collect_reloaded.ex"))
+      assert reloaded.run(1) == 2
+
+      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path)
+      file = instrumented_path("#{inspect(reloaded)}.ex")
+      assert results.modules[reloaded] == %{source: file, files: %{file => %{3 => 0}}}
+      assert results.not_instrumented == []
+    end
+
     test "lists the modules without a probe table and why", paths do
       no_debug_info = name("NoDebugInfo")
       excluded = name("Excluded")
