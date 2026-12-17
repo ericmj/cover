@@ -95,7 +95,7 @@ defmodule Mix.Tasks.Cover do
       {"MIX_ENV", "test"},
       {"MIX_BUILD_PATH", build},
       {"ERL_COMPILER_OPTIONS", compiler_options()},
-      {"ERL_LIBS", join_env(System.get_env("ERL_LIBS"), libs, ":")},
+      {"ERL_LIBS", join_env(System.get_env("ERL_LIBS"), libs, path_separator())},
       # Mix prunes ERL_LIBS from the code path before compiling, so the
       # transform is loaded when the VM starts.
       # TODO: remove once Mix lets a test_coverage tool set the coverage mode before compiling (design.md 7.2)
@@ -106,7 +106,7 @@ defmodule Mix.Tasks.Cover do
          " "
        )},
       {"COVER_ROOT", root},
-      {"COVER_EXCLUDE", Enum.join([Mix.Project.deps_path(), build], ":")},
+      {"COVER_EXCLUDE", Enum.join([Mix.Project.deps_path(), build], path_separator())},
       {"COVER_EXPORT", export}
     ]
 
@@ -279,6 +279,15 @@ defmodule Mix.Tasks.Cover do
   defp join_env(nil, value, _sep), do: value
   defp join_env("", value, _sep), do: value
   defp join_env(existing, value, sep), do: existing <> sep <> value
+
+  # The separator of ERL_LIBS, which priv/cover_transform.erl also splits
+  # COVER_EXCLUDE on.
+  defp path_separator do
+    case :os.type() do
+      {:win32, _} -> ";"
+      {:unix, _} -> ":"
+    end
+  end
 
   defp mix_executable do
     bundled = Path.expand("../../bin/mix", :code.lib_dir(:elixir))

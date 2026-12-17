@@ -63,13 +63,20 @@ config() ->
                     false ->
                         none;
                     Root ->
-                        Excludes = string:lexemes(os:getenv("COVER_EXCLUDE", ""), ":"),
+                        Excludes = string:lexemes(os:getenv("COVER_EXCLUDE", ""), separator()),
                         {path(Root), [path(E) || E <- Excludes]}
                 end,
             persistent_term:put(?MODULE, Config),
             Config;
         Config ->
             Config
+    end.
+
+%% The separator of ERL_LIBS, which `mix cover` joins COVER_EXCLUDE with.
+separator() ->
+    case os:type() of
+        {win32, _} -> ";";
+        _ -> ":"
     end.
 
 path(Path) ->
