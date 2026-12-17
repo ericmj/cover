@@ -14,6 +14,21 @@
 # case, ||, fn, ...) counts before it runs. A ||/&&/and/or operator written on a later
 # line than its left operand starts counts on its own line once the left
 # operand is evaluated.
+#
+# Branch arms (design-m2.md 5): each branch point, in the order the
+# constructs start in the source (outer first), with a counter per arm in
+# the table under `{:arm, point_id, arm_index}`. Clause bodies get a counter
+# first; `if`/`unless` always get an `else`; `&&`/`||`/`and`/`or` are
+# rewritten to the `case` Kernel generates; a `with` step with a pattern
+# checks a renamed copy of the pattern against the right side's value; a
+# `cond` whose last condition isn't a truthy atom gets a last clause that
+# counts "no clause matched" and raises CondClauseError. Points with fewer
+# than two arms are left out, as Cover does.
+#
+# With `steps: true`, `cond` conditions and `with` steps also get a region
+# counted before they're evaluated, which is when Cover counts their line
+# (the generative test needs it; the golden fixtures annotate those lines
+# with `# line:` instead).
 defmodule AstOracle do
   @branching [:if, :unless, :case, :cond, :try, :receive, :with, :for, :fn, :||, :&&, :and, :or]
   # Nodes whose arguments are patterns, guards or names, not evaluated code
@@ -44,9 +59,16 @@ defmodule AstOracle do
     :defmacrop
   ]
 
-  def instrument(source, file, table) do
+  @doc """
+  Returns `{quoted, regions, points}`. Each point is
+  `%{id: id, line: line, column: column, construct: construct, arms: positions}`
+  where `positions` are the arms' `{line, column}`.
+  """
+  def instrument(source, file, table, opts \\ []) do
     Process.put(:regions, [])
     Process.put(:oracle_table, table)
+    Process.put(:oracle_points, [])
+    Process.put(:oracle_steps, Keyword.get(opts, :steps, false))
 
     quoted =
       Code.string_to_quoted!(source,
@@ -56,7 +78,14 @@ defmodule AstOracle do
       )
 
     instrumented = quoted |> expr() |> Macro.postwalk(&unwrap/1)
-    {instrumented, Process.get(:regions)}
+    {instrumented, Process.get(:regions), Enum.reverse(Process.get(:oracle_points))}
+  end
+
+  @doc """
+  The arm counts of each point, from hits/1.
+  """
+  def arm_counts(point, hits) do
+    for index <- 0..(length(point.arms) - 1), do: Map.get(hits, {:arm, point.id, index}, 0)
   end
 
   # A table for the counters, owned by the calling process. Each table has
@@ -111,13 +140,28 @@ defmodule AstOracle do
 
   defp do_block?(_), do: false
 
-  # Definitions: leave the head and guards alone, instrument the body.
+  # Definitions: leave the head and guards alone, instrument the body. A
+  # function with two or more clauses is a point at its first clause.
   defp expr({kind, meta, [head, kw]}) when kind in [:def, :defp, :defmacro, :defmacrop] do
-    if do_block?(kw), do: {kind, meta, [head, keyword_body(kw)]}, else: {kind, meta, [head, kw]}
+    if do_block?(kw) do
+      arm = next_def_clause(def_key(kind, head))
+      kw = keyword_body(kw)
+
+      kw =
+        case arm do
+          nil -> kw
+          {id, index} -> kw_update(kw, :do, &prepend_arm(&1, id, index))
+        end
+
+      {kind, meta, [head, kw]}
+    else
+      {kind, meta, [head, kw]}
+    end
   end
 
   defp expr({:defmodule, meta, [name, kw]}) do
     [{k, b}] = kw
+    Process.put(:oracle_defs, def_groups(b))
 
     stmts =
       case b do
@@ -135,22 +179,179 @@ defmodule AstOracle do
 
   defp expr({op, meta, [left, right]} = node) when op in [:||, :&&, :and, :or] do
     {start_line, _} = start(node)
+    op_pos = pos(meta)
+    right_pos = start(right)
+
+    arms =
+      case op do
+        op when op in [:&&, :||] -> [right_pos, op_pos]
+        :and -> [op_pos, right_pos]
+        :or -> [right_pos, op_pos]
+      end
+
+    id = new_point(op_pos, op, arms)
 
     if meta[:line] == start_line do
-      {op, meta, [expr(left), hit(right)]}
+      boolean_case(op, id, expr(left), hit(right))
     else
       # The operator is on a later line than its left operand: it runs, on its
       # own line, once the left operand is evaluated.
       var = Macro.unique_var(:left, __MODULE__)
       {:__block__, _, [bump, _]} = hit_at({meta[:line], meta[:column]}, nil)
       left = {:__block__, [], [{:=, [], [var, expr(left)]}, bump, var]}
-      {op, meta, [left, hit(right)]}
+      boolean_case(op, id, left, hit(right))
     end
   end
 
-  defp expr({:fn, meta, clauses}), do: {:fn, meta, Enum.map(clauses, &clause/1)}
+  defp expr({:fn, meta, clauses}) do
+    id = clauses_point(pos(meta), :fn, clauses)
+    {:fn, meta, clauses |> Enum.map(&clause/1) |> clause_arms(id, 0)}
+  end
 
-  defp expr({name, meta, args}) when is_list(args) do
+  defp expr({:case, meta, args} = node) when is_list(args) do
+    clauses = kw_get(List.last(args), :do)
+    id = clauses_point(pos(meta), :case, clauses)
+    node |> call_expr() |> update_last_kw(:do, &clause_arms(&1, id, 0))
+  end
+
+  defp expr({:receive, meta, [kw]} = node) do
+    clauses = List.wrap(kw_get(kw, :do))
+    clauses = if Enum.all?(clauses, &match?({:->, _, _}, &1)), do: clauses, else: []
+    after_clauses = kw_get(kw, :after) || []
+
+    id =
+      if length(clauses) + length(after_clauses) >= 2,
+        do: new_point(pos(meta), :receive, Enum.map(clauses ++ after_clauses, &arrow_pos/1))
+
+    node
+    |> call_expr()
+    |> update_last_kw(:do, &if(clauses == [], do: &1, else: clause_arms(&1, id, 0)))
+    |> update_last_kw(:after, &clause_arms(&1, id, length(clauses)))
+  end
+
+  defp expr({op, meta, [_condition, kw]} = node) when op in [:if, :unless] and is_list(kw) do
+    do_body = kw_get(kw, :do)
+    else_body = kw_get(kw, :else)
+    {truthy, falsy} = if op == :if, do: {do_body, else_body}, else: {else_body, do_body}
+    id = new_point(pos(meta), :if, [body_pos(truthy, meta), body_pos(falsy, meta)])
+    {do_index, else_index} = if op == :if, do: {0, 1}, else: {1, 0}
+    {^op, meta, [condition, kw]} = call_expr(node)
+    kw = if kw_get(kw, :else) == nil, do: kw ++ [else: nil], else: kw
+
+    kw =
+      kw
+      |> kw_update(:do, &prepend_arm(&1, id, do_index))
+      |> kw_update(:else, &prepend_arm(&1, id, else_index))
+
+    {op, meta, [condition, kw]}
+  end
+
+  defp expr({:cond, meta, [kw]} = node) do
+    clauses = kw_get(kw, :do)
+    {:->, _, [[last], _]} = List.last(clauses)
+    last = key(last)
+    no_match? = not (is_atom(last) and last not in [false, nil])
+    positions = Enum.map(clauses, &arrow_pos/1) ++ if(no_match?, do: [pos(meta)], else: [])
+    id = if length(positions) >= 2, do: new_point(pos(meta), :cond, positions)
+
+    node
+    |> call_expr()
+    |> update_last_kw(:do, fn clauses ->
+      clauses =
+        if Process.get(:oracle_steps) do
+          Enum.map(clauses, fn {:->, m, [[condition], body]} ->
+            if literal?(condition),
+              do: {:->, m, [[condition], body]},
+              else: {:->, m, [[hit(condition)], body]}
+          end)
+        else
+          clauses
+        end
+
+      clauses = clause_arms(clauses, id, 0)
+
+      if id && no_match? do
+        raise_clause =
+          quote do
+            true ->
+              unquote(arm_hit(id, length(clauses)))
+              raise CondClauseError
+          end
+
+        clauses ++ raise_clause
+      else
+        clauses
+      end
+    end)
+  end
+
+  defp expr({:with, meta, args}) when is_list(args) do
+    {steps, [kw]} = Enum.split(args, -1)
+    else_clauses = kw_get(kw, :else) || []
+    else_id = clauses_point(pos(meta), :with, else_clauses)
+    line = meta[:line]
+
+    steps =
+      Enum.map(steps, fn
+        {:<-, step_meta, [left, _right]} = step ->
+          id =
+            if not var?(left),
+              do: new_point(pos(step_meta), :<-, [pos(step_meta), pos(step_meta)])
+
+          {:<-, step_meta, [left, right]} = arg(step, line)
+          right = if id, do: match_arms(left, right, id), else: right
+          right = if Process.get(:oracle_steps), do: bump_before(start(step), right), else: right
+          {:<-, step_meta, [left, right]}
+
+        other ->
+          step = arg(other, line)
+          if Process.get(:oracle_steps), do: bump_before(start(other), step), else: step
+      end)
+
+    kw = kw |> keyword_body() |> kw_update(:else, &clause_arms(&1, else_id, 0))
+    {:with, meta, steps ++ [kw]}
+  end
+
+  defp expr({:try, meta, [kw]}) do
+    handlers =
+      for {k, clauses} <- kw, key(k) in [:rescue, :catch], clause <- clauses, do: clause
+
+    id =
+      if handlers != [],
+        do: new_point(pos(meta), :try, [pos(meta) | Enum.map(handlers, &arrow_pos/1)])
+
+    {kw, _index} =
+      Enum.map_reduce(kw, 1, fn {k, v}, index ->
+        case key(k) do
+          :do when id != nil ->
+            var = Macro.unique_var(:completed, __MODULE__)
+            body = {:__block__, [], [{:=, [], [var, body(v)]}, arm_hit(id, 0), var]}
+            {{k, body}, index}
+
+          handler when handler in [:rescue, :catch] and id != nil ->
+            {{k, v |> Enum.map(&clause/1) |> clause_arms(id, index)}, index + length(v)}
+
+          :else ->
+            [first | _] = v
+            else_id = clauses_point(arrow_pos(first), :else, v)
+            {{k, v |> Enum.map(&clause/1) |> clause_arms(else_id, 0)}, index}
+
+          _ ->
+            [{k, v}] = keyword_body([{k, v}])
+            {{k, v}, index}
+        end
+      end)
+
+    {:try, meta, [kw]}
+  end
+
+  defp expr({_name, _meta, args} = node) when is_list(args), do: call_expr(node)
+
+  defp expr({left, right}), do: {expr(left), expr(right)}
+  defp expr(list) when is_list(list), do: Enum.map(list, &expr/1)
+  defp expr(other), do: other
+
+  defp call_expr({name, meta, args}) do
     {init, last} = Enum.split(args, -1)
     line = if is_atom(name) and name in @no_line_args, do: nil, else: meta[:line]
 
@@ -166,10 +367,6 @@ defmodule AstOracle do
         {expr_head(name), meta, []}
     end
   end
-
-  defp expr({left, right}), do: {expr(left), expr(right)}
-  defp expr(list) when is_list(list), do: Enum.map(list, &expr/1)
-  defp expr(other), do: other
 
   defp pipe(left, right) do
     var = Macro.unique_var(:stage, __MODULE__)
@@ -244,5 +441,251 @@ defmodule AstOracle do
       end
 
     {:__block__, [], [bump, node]}
+  end
+
+  ## Branch points
+
+  defp new_point({line, column}, construct, arms) do
+    points = Process.get(:oracle_points)
+    id = length(points)
+    point = %{id: id, line: line, column: column, construct: construct, arms: arms}
+    Process.put(:oracle_points, [point | points])
+    id
+  end
+
+  defp clauses_point(position, construct, clauses) do
+    if length(clauses) >= 2,
+      do: new_point(position, construct, Enum.map(clauses, &arrow_pos/1))
+  end
+
+  defp arm_hit(id, index) do
+    key = Macro.escape({:arm, id, index})
+
+    quote do
+      :ets.update_counter(unquote(Process.get(:oracle_table)), unquote(key), 1, {unquote(key), 0})
+    end
+  end
+
+  defp prepend_arm(body, id, index), do: {:__block__, [], [arm_hit(id, index), body]}
+
+  defp clause_arms(clauses, nil, _start), do: clauses
+
+  defp clause_arms(clauses, id, start) do
+    clauses
+    |> Enum.with_index(start)
+    |> Enum.map(fn {{:->, meta, [head, body]}, index} ->
+      {:->, meta, [head, prepend_arm(body, id, index)]}
+    end)
+  end
+
+  # The case Kernel generates for each operator, with an arm counter in the
+  # clauses Cover reports.
+  defp boolean_case(:&&, id, left, right) do
+    x = Macro.unique_var(:x, __MODULE__)
+
+    quote do
+      case unquote(left) do
+        unquote(x) when unquote(x) in [false, nil] ->
+          unquote(arm_hit(id, 1))
+          unquote(x)
+
+        _ ->
+          unquote(arm_hit(id, 0))
+          unquote(right)
+      end
+    end
+  end
+
+  defp boolean_case(:||, id, left, right) do
+    x = Macro.unique_var(:x, __MODULE__)
+
+    quote do
+      case unquote(left) do
+        unquote(x) when unquote(x) in [false, nil] ->
+          unquote(arm_hit(id, 0))
+          unquote(right)
+
+        unquote(x) ->
+          unquote(arm_hit(id, 1))
+          unquote(x)
+      end
+    end
+  end
+
+  defp boolean_case(op, id, left, right) when op in [:and, :or] do
+    other = Macro.unique_var(:other, __MODULE__)
+    {on_false, on_true} = if op == :and, do: {false, right}, else: {right, true}
+
+    quote do
+      case unquote(left) do
+        false ->
+          unquote(arm_hit(id, 0))
+          unquote(on_false)
+
+        true ->
+          unquote(arm_hit(id, 1))
+          unquote(on_true)
+
+        unquote(other) ->
+          :erlang.error({:badbool, unquote(op), unquote(other)})
+      end
+    end
+  end
+
+  # Counts whether the step's value matches its pattern, through a copy of
+  # the pattern whose variables don't bind the step's.
+  defp match_arms(left, right, id) do
+    value = Macro.unique_var(:value, __MODULE__)
+    pattern = renamed_pattern(left)
+
+    quote do
+      unquote(value) = unquote(right)
+
+      if match?(unquote(pattern), unquote(value)),
+        do: unquote(arm_hit(id, 0)),
+        else: unquote(arm_hit(id, 1))
+
+      unquote(value)
+    end
+  end
+
+  defp renamed_pattern({:when, meta, [pattern, guard]}) do
+    used = vars(guard)
+    rename = &rename_var(&1, used)
+    {:when, meta, [Macro.prewalk(pattern, rename), Macro.prewalk(guard, rename)]}
+  end
+
+  defp renamed_pattern(pattern), do: Macro.prewalk(pattern, &rename_var(&1, MapSet.new()))
+
+  defp rename_var({:^, _, _} = pin, _used), do: {:__oracle_pin__, pin}
+
+  defp rename_var({name, meta, context} = var, used) when is_atom(name) and is_atom(context) do
+    cond do
+      name == :_ or String.starts_with?(Atom.to_string(name), "_") -> var
+      MapSet.member?(used, name) -> {:"oracle_#{name}", meta, context}
+      true -> {:_, meta, context}
+    end
+  end
+
+  defp rename_var(other, _used), do: other
+
+  defp vars(ast) do
+    {_, vars} =
+      Macro.prewalk(ast, MapSet.new(), fn
+        {name, _, context} = var, acc when is_atom(name) and is_atom(context) ->
+          {var, MapSet.put(acc, name)}
+
+        other, acc ->
+          {other, acc}
+      end)
+
+    vars
+  end
+
+  defp var?({name, _meta, context}) when is_atom(name) and is_atom(context), do: true
+  defp var?(_ast), do: false
+
+  defp literal?({:__block__, _, [literal]}), do: not is_tuple(literal) and not is_list(literal)
+  defp literal?(_ast), do: false
+
+  defp bump_before(position, ast) do
+    {:__block__, _, [bump, _]} = hit_at(position, nil)
+    {:__block__, [], [bump, ast]}
+  end
+
+  # The functions of a module by name and arity, each a list of the positions
+  # of its clauses. A clause after `defoverridable` starts a new function.
+  defp def_groups(body) do
+    statements =
+      case body do
+        {:__block__, _, statements} when is_list(statements) -> statements
+        other -> [other]
+      end
+
+    {groups, _open} =
+      Enum.reduce(statements, {%{}, MapSet.new()}, fn
+        {:defoverridable, _, _}, {groups, _open} ->
+          {groups, MapSet.new()}
+
+        {kind, _, [head, kw]}, {groups, open} when kind in [:def, :defp] ->
+          if do_block?(kw) do
+            {_name, meta, _args} = call_head(head)
+            key = def_key(kind, head)
+
+            groups =
+              if key in open,
+                do:
+                  Map.update!(groups, key, &List.update_at(&1, -1, fn g -> g ++ [pos(meta)] end)),
+                else: Map.update(groups, key, [[pos(meta)]], &(&1 ++ [[pos(meta)]]))
+
+            {groups, MapSet.put(open, key)}
+          else
+            {groups, open}
+          end
+
+        _other, acc ->
+          acc
+      end)
+
+    Process.put(:oracle_def_seen, %{})
+    groups
+  end
+
+  defp def_key(kind, head) when kind in [:def, :defp] do
+    {name, _meta, args} = call_head(head)
+    {name, length(List.wrap(args))}
+  end
+
+  defp def_key(_kind, _head), do: nil
+
+  defp call_head({:when, _, [head | _]}), do: call_head(head)
+  defp call_head({name, meta, args}), do: {name, meta, args}
+
+  # The point and arm index of the next clause of a function, or nil when
+  # its function has one clause.
+  defp next_def_clause(nil), do: nil
+
+  defp next_def_clause(key) do
+    groups = Map.get(Process.get(:oracle_defs, %{}), key, [])
+    seen = Process.get(:oracle_def_seen, %{})
+    {group, index, id} = Map.get(seen, key, {-1, 0, nil})
+
+    {group, index, id} =
+      if group >= 0 and index + 1 < length(Enum.at(groups, group)),
+        do: {group, index + 1, id},
+        else: {group + 1, 0, nil}
+
+    positions = Enum.at(groups, group)
+
+    id =
+      if index == 0 and length(positions) >= 2,
+        do: new_point(hd(positions), :def, positions),
+        else: id
+
+    Process.put(:oracle_def_seen, Map.put(seen, key, {group, index, id}))
+    if id, do: {id, index}
+  end
+
+  defp pos(meta), do: {meta[:line], meta[:column]}
+  defp arrow_pos({:->, meta, _}), do: pos(meta)
+
+  # Where an arm's body starts, or the construct's position without one.
+  defp body_pos(nil, meta), do: pos(meta)
+  defp body_pos({:__block__, _, [first, _ | _]}, meta), do: body_pos(first, meta)
+  defp body_pos(body, _meta), do: start(body)
+
+  defp kw_get(kw, k) do
+    Enum.find_value(kw, fn {key, value} -> if key(key) == k, do: value end)
+  end
+
+  defp kw_update(kw, k, fun) do
+    Enum.map(kw, fn {key, value} ->
+      if key(key) == k, do: {key, fun.(value)}, else: {key, value}
+    end)
+  end
+
+  defp update_last_kw({name, meta, args}, k, fun) do
+    {init, [kw]} = Enum.split(args, -1)
+    {name, meta, init ++ [kw_update(kw, k, fun)]}
   end
 end

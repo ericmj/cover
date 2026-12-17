@@ -158,7 +158,10 @@ defmodule Cover.GenerativeTest do
       compile_quiet(fn -> compile_string_instrumented(source, "gen_#{i}.ex") end)
 
     AstOracle.reset(table)
-    {quoted, regions} = AstOracle.instrument(Gen.source(inspect(oracle), body), file, table)
+
+    {quoted, regions, _points} =
+      AstOracle.instrument(Gen.source(inspect(oracle), body), file, table)
+
     compile_quiet(fn -> Code.compile_quoted(quoted, file) end)
 
     expected = for {x, y} <- @inputs, do: outcome(fn -> plain.f(x, y) end)
