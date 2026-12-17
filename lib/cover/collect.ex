@@ -14,10 +14,12 @@ defmodule Cover.Collect do
   test recompiling it, or loading it from another build path) lost its
   counts, and the table in its beam gives its lines, each with count 0.
   `not_instrumented` is `[{module, reason}]` for the modules without a probe
-  table, where `reason` is `:no_debug_info`,
-  `:erlang` or `:excluded` (the transform didn't include its source file).
+  table, except those whose source file is in one of `dependency_dirs` (the
+  mocks `Mox.defmock/2` defines, for example), where `reason` is
+  `:no_debug_info`, `:erlang` or `:excluded` (the transform didn't include
+  its source file).
   """
-  def collect(compile_path, consolidation_path) do
+  def collect(compile_path, consolidation_path, dependency_dirs) do
     {modules, not_instrumented} =
       compile_path
       |> beams(consolidation_path)
@@ -32,7 +34,9 @@ defmodule Cover.Collect do
                 {Map.put(modules, module, table_lines(table, :not_loaded)), not_instrumented}
 
               _ ->
-                {modules, [{module, reason(beam)} | not_instrumented]}
+                if dependency?(beam, dependency_dirs),
+                  do: {modules, not_instrumented},
+                  else: {modules, [{module, reason(beam)} | not_instrumented]}
             end
         end
       end)
@@ -99,6 +103,17 @@ defmodule Cover.Collect do
     case Keyword.fetch(attributes, Cover.Transform.attribute()) do
       {:ok, [{1, files, probes}]} -> {:ok, {files, probes}}
       _ -> :error
+    end
+  end
+
+  defp dependency?(beam, dirs) do
+    with {:ok, {_, [compile_info: info]}} <-
+           :beam_lib.chunks(String.to_charlist(beam), [:compile_info]),
+         source when is_list(source) <- info[:source] do
+      source = List.to_string(source)
+      Enum.any?(dirs, &String.starts_with?(source, &1 <> "/"))
+    else
+      _ -> false
     end
   end
 

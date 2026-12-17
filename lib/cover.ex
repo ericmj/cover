@@ -28,6 +28,7 @@ defmodule Cover do
     end
 
     consolidation_path = Mix.Project.consolidation_path()
+    dependency_dirs = Map.values(Mix.Project.deps_paths())
 
     # Counts from compiling (macros, module attributes, module bodies) depend
     # on which files this run recompiled, so only the test run is reported.
@@ -40,21 +41,21 @@ defmodule Cover do
     cond do
       dir = System.get_env("COVER_EXPORT") ->
         fn ->
-          results = Cover.Collect.collect(compile_path, consolidation_path)
+          results = Cover.Collect.collect(compile_path, consolidation_path, dependency_dirs)
           path = Path.join(dir, "#{Mix.Project.config()[:app]}.etf")
           Cover.Report.export(results, path)
         end
 
       name = opts[:export] ->
         fn ->
-          results = Cover.Collect.collect(compile_path, consolidation_path)
+          results = Cover.Collect.collect(compile_path, consolidation_path, dependency_dirs)
           export(results, name, opts)
         end
 
       true ->
         fn ->
           Mix.shell().info("\nGenerating cover results ...\n")
-          results = Cover.Collect.collect(compile_path, consolidation_path)
+          results = Cover.Collect.collect(compile_path, consolidation_path, dependency_dirs)
           Cover.Report.write(results, opts)
         end
     end

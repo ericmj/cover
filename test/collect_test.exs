@@ -45,7 +45,7 @@ defmodule Cover.CollectTest do
     end
   end
 
-  describe "collect/2" do
+  describe "collect/3" do
     setup do
       dir = Path.join(System.tmp_dir!(), "cover_collect_#{System.unique_integer([:positive])}")
       compile_path = Path.join(dir, "ebin")
@@ -81,7 +81,7 @@ defmodule Cover.CollectTest do
 
       purge([unloaded])
       assert called.run(1) == 2
-      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path)
+      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path, [])
       file = instrumented_path("#{inspect(called)}.ex")
 
       assert results.modules[called] == %{source: file, files: %{file => %{3 => 1, 6 => 0}}}
@@ -102,7 +102,7 @@ defmodule Cover.CollectTest do
       compile_string(source, Path.join(System.tmp_dir!(), "cover_collect_reloaded.ex"))
       assert reloaded.run(1) == 2
 
-      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path)
+      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path, [])
       file = instrumented_path("#{inspect(reloaded)}.ex")
       assert results.modules[reloaded] == %{source: file, files: %{file => %{3 => 0}}}
       assert results.not_instrumented == []
@@ -137,7 +137,7 @@ defmodule Cover.CollectTest do
       write_beams(paths.compile_path, [{erlang, binary}])
       purge([no_debug_info, excluded])
 
-      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path)
+      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path, [])
       assert results.modules == %{}
 
       assert results.not_instrumented ==
@@ -146,6 +146,28 @@ defmodule Cover.CollectTest do
                  {excluded, :excluded},
                  {erlang, :erlang}
                ])
+    end
+
+    test "doesn't list the modules a dependency defines", paths do
+      # Mox.defmock/2 defines a module in the caller's compile path with
+      # deps/mox/lib/mox.ex as its source.
+      mock = name("Mock")
+      dep = Path.join(System.tmp_dir!(), "cover_collect_dep")
+
+      write_beams(
+        paths.compile_path,
+        compile_string(
+          "defmodule #{inspect(mock)} do\n  def run, do: :run\nend\n",
+          Path.join(dep, "lib/dep.ex")
+        )
+      )
+
+      purge([mock])
+      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path, [dep])
+      assert results == %{modules: %{}, not_instrumented: []}
+
+      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path, [])
+      assert results == %{modules: %{}, not_instrumented: [{mock, :excluded}]}
     end
 
     test "takes a module's beam from the consolidation path when it's there", paths do
@@ -178,7 +200,7 @@ defmodule Cover.CollectTest do
       )
 
       purge([protocol, other])
-      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path)
+      results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path, [])
       assert results == %{modules: %{}, not_instrumented: [{protocol, :excluded}]}
     end
   end
