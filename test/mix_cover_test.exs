@@ -62,6 +62,38 @@ defmodule Mix.Tasks.CoverTest.Project do
     assert source_lines(impl, 24..24) == ["     1..|      length(list)"]
   end
 
+  test "reports generated code, structs and macro-only modules", %{dir: dir} = context do
+    assert context.status == 0, context.output
+
+    # Code that `use GenServer` injects from GenServer's file isn't instrumented.
+    server = File.read!(Path.join(dir, "cover/Elixir.Sample.Server.txt"))
+
+    assert source_lines(server, 29..32) == [
+             "        |    use GenServer",
+             "        |  ",
+             "        |    def init(state) do",
+             "     1..|      {:ok, state}"
+           ]
+
+    point = File.read!(Path.join(dir, "cover/Elixir.Sample.Point.txt"))
+
+    assert source_lines(point, 2..5) == [
+             "        |    defstruct x: 0, y: 0",
+             "        |  ",
+             "        |    def new(x) do",
+             "     0..|      %Sample.Point{x: x}"
+           ]
+
+    # Sample.Macros has no probes and is loaded while compiling
+    # Sample.UsesMacros, before the counters are reset.
+    macros = File.read!(Path.join(dir, "cover/Elixir.Sample.Macros.txt"))
+
+    assert source_lines(macros, 2..3) == [
+             "        |    defmacro double(x) do",
+             "        |      quote do: unquote(x) * 2"
+           ]
+  end
+
   test "warns about the modules that aren't instrumented", %{dir: dir} = context do
     %{output: output, status: status} = context
     assert status == 0, output
@@ -266,6 +298,13 @@ defmodule Mix.Tasks.CoverTest.Partitions do
              "     1..|    defp negative(0), do: :zero",
              "     1..|    defp negative(_), do: :negative"
            ]
+
+    # mix cover.report passes counts: false from mix.exs to the merge.
+    set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0], counts: false]")
+    {output, status} = mix(dir, ["cover.report"])
+    assert status == 0, output
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
+    assert source_lines(report, 3..3) == ["     1..|      if x > 0 do"]
   end
 end
 
