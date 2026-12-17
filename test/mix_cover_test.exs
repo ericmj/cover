@@ -308,6 +308,57 @@ defmodule Mix.Tasks.CoverTest.Partitions do
   end
 end
 
+defmodule Mix.Tasks.CoverTest.BranchThreshold do
+  use Cover.MixCase, async: true
+
+  # The exports are written by hand, in the shape Cover.Collect returns.
+  test "mix cover.report sums the arms and exits with status 3 below the branch threshold" do
+    dir = copy_project()
+    set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0, branch_threshold: 60]]")
+    source = "lib/sample.ex"
+    digest = :erlang.md5(File.read!(Path.join(dir, source)))
+
+    for {name, truthy} <- [{"a", 1}, {"b", 0}] do
+      arms = [
+        %{label: "truthy", line: 4, column: nil, count: truthy},
+        %{label: "falsy", line: 6, column: nil, count: 0}
+      ]
+
+      point = %{line: 3, column: nil, construct: :if, arms: arms}
+
+      export = %{
+        version: 2,
+        modules: %{
+          Sample => %{
+            source: source,
+            files: %{source => %{3 => 1}},
+            branches: %{source => [point]}
+          }
+        },
+        not_instrumented: [],
+        digests: %{source => digest}
+      }
+
+      File.mkdir_p!(Path.join(dir, "cover"))
+      File.write!(Path.join(dir, "cover/#{name}.cover"), :erlang.term_to_binary(export))
+    end
+
+    {output, status} = mix(dir, ["cover.report"])
+    assert status == 3, output
+    assert output =~ ~r/\|\s+100\.00%\s+\|\s+50\.00%\s+\|\s+Sample\s+\|/
+
+    assert output =~ """
+           Coverage test failed, threshold not met:
+
+               Branch coverage:  50.00%
+               Threshold:        60.00%
+           """
+
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
+    assert report =~ ~r/\nBranches in .*lib\/sample\.ex\n3:- if  truthy=1 falsy=0\n$/
+  end
+end
+
 defmodule Mix.Tasks.CoverTest.ReportWithoutExports do
   use Cover.MixCase, async: true
 

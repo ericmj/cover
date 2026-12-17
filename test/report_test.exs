@@ -55,6 +55,24 @@ defmodule Cover.ReportTest do
       assert generated() == ["text coverage results in #{inspect(dir)} directory"]
     end
 
+    test "writes the counts of lines and arms to cover.etf", %{dir: dir} do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      modules = put_in(modules(dir)[Own][:branches], %{own => [point(2, 3, [1, 0])]})
+      Cover.Report.write(%{modules: modules, not_instrumented: []}, output: dir, summary: false)
+      etf = dir |> Path.join("cover.etf") |> File.read!() |> :erlang.binary_to_term()
+
+      # A module without branch data gets an empty `:branches`.
+      assert etf == %{
+               version: 2,
+               modules: %{
+                 modules
+                 | Own.Other => Map.put(modules[Own.Other], :branches, %{}),
+                   Uses => Map.put(modules[Uses], :branches, %{})
+               }
+             }
+    end
+
     test "writes each format in a list", %{dir: dir} do
       assert write(dir, format: [:lcov, :html, :text, :lcov]) == [
                "Elixir.Own.Other.html",
@@ -237,16 +255,28 @@ defmodule Cover.ReportTest do
   end
 
   describe "export/2 and merge/2" do
-    # Exports `lines` of Own in lib/own.ex and lib/kept.ex.
+    # Exports `lines` of Own in lib/own.ex and lib/kept.ex, and the branch
+    # points in `lines[:branches]` as `[own: points, kept: points]`, if any.
     defp export(dir, name, lines, not_instrumented \\ []) do
       own = Path.expand(Path.join(dir, "lib/own.ex"))
       kept = Path.expand(Path.join(dir, "lib/kept.ex"))
       files = %{own => lines[:own], kept => lines[:kept]}
+      paths = %{own: own, kept: kept}
 
-      results = %{
-        modules: %{Own => %{source: own, files: files}},
-        not_instrumented: not_instrumented
-      }
+      result =
+        case lines[:branches] do
+          nil ->
+            %{source: own, files: files}
+
+          branches ->
+            %{
+              source: own,
+              files: files,
+              branches: Map.new(branches, fn {key, points} -> {paths[key], points} end)
+            }
+        end
+
+      results = %{modules: %{Own => result}, not_instrumented: not_instrumented}
 
       path = Path.join(dir, "cover/#{name}.cover")
       Cover.Report.export(results, path)
@@ -270,11 +300,73 @@ defmodule Cover.ReportTest do
                modules: %{
                  Own => %{
                    source: own,
-                   files: %{own => %{2 => 4, 4 => 2}, kept => %{3 => 1, 5 => 1}}
+                   files: %{own => %{2 => 4, 4 => 2}, kept => %{3 => 1, 5 => 1}},
+                   branches: %{}
                  }
                },
                not_instrumented: [{B, :no_debug_info}, {:a, :erlang}]
              }
+    end
+
+    test "sums the counts of each arm of each module, file and point", %{dir: dir} do
+      write_sources(dir)
+
+      a =
+        export(dir, "a",
+          own: %{2 => 1},
+          kept: %{3 => 1},
+          branches: [own: [point(2, 3, [1, 0]), point(2, 9, [0, 0])], kept: [point(3, 9, [2, 0])]]
+        )
+
+      b =
+        export(dir, "b",
+          own: %{2 => 1},
+          kept: %{3 => 0},
+          branches: [own: [point(2, 3, [1, 2]), point(2, 9, [0, 1])], kept: [point(3, 9, [0, 0])]]
+        )
+
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+
+      assert Cover.Report.merge([a, b], []).modules[Own].branches == %{
+               own => [point(2, 3, [2, 2]), point(2, 9, [0, 1])],
+               kept => [point(3, 9, [2, 0])]
+             }
+
+      assert Cover.Report.merge([a, b], counts: false).modules[Own].branches == %{
+               own => [point(2, 3, [1, 1]), point(2, 9, [0, 1])],
+               kept => [point(3, 9, [1, 0])]
+             }
+    end
+
+    test "raises when two exports list different branch points", %{dir: dir} do
+      write_sources(dir)
+      a = export(dir, "a", own: %{2 => 1}, kept: %{}, branches: [own: [point(2, 3, [1, 0])]])
+      b = export(dir, "b", own: %{2 => 1}, kept: %{}, branches: [own: [point(2, 3, [1, 0, 0])]])
+
+      message =
+        "Can't merge the coverage exports #{a} and #{b}: they list different branch points " <>
+          "of Own in #{dir}/lib/own.ex, so they were made by different versions of Cover"
+
+      assert_raise Mix.Error, message, fn -> Cover.Report.merge([a, b], []) end
+
+      # The same points with other positions.
+      b = export(dir, "b", own: %{2 => 1}, kept: %{}, branches: [own: [point(2, 4, [1, 0])]])
+      assert_raise Mix.Error, message, fn -> Cover.Report.merge([a, b], []) end
+    end
+
+    test "raises on an export of another version", %{dir: dir} do
+      write_sources(dir)
+      a = export(dir, "a", own: %{2 => 1}, kept: %{})
+      b = Path.join(dir, "cover/b.cover")
+      export = a |> File.read!() |> :erlang.binary_to_term()
+      File.write!(b, :erlang.term_to_binary(%{export | version: 1}))
+
+      message =
+        "Can't merge the coverage export #{b}: it was made by another version of Cover. " <>
+          ~s(Run "mix cover" again to export it with this one)
+
+      assert_raise Mix.Error, message, fn -> Cover.Report.merge([a, b], []) end
     end
 
     test "counts a line as 1 when it ran in any export with counts: false", %{dir: dir} do
@@ -293,21 +385,31 @@ defmodule Cover.ReportTest do
       # paths. An export stores paths relative to the directory it was
       # written from, and merge/2 expands them against its own.
       write_sources(dir)
-      a = export(dir, "a", own: %{2 => 1}, kept: %{})
+      a = export(dir, "a", own: %{2 => 1}, kept: %{}, branches: [own: [point(2, 3, [1, 0])]])
       relative = Path.join(dir, "lib/own.ex")
       kept = Path.join(dir, "lib/kept.ex")
 
-      assert %{modules: %{Own => %{source: ^relative, files: files}}, digests: digests} =
-               a |> File.read!() |> :erlang.binary_to_term()
+      assert %{
+               version: 2,
+               modules: %{Own => %{source: ^relative, files: files, branches: branches}},
+               digests: digests
+             } = a |> File.read!() |> :erlang.binary_to_term()
 
       assert Map.keys(files) == Enum.sort([relative, kept])
+      assert Map.keys(branches) == [relative]
       assert Map.keys(digests) == Enum.sort([relative, kept])
 
       # An export from a checkout elsewhere, with the same sources.
       other =
         :erlang.term_to_binary(%{
-          version: 1,
-          modules: %{Own => %{source: relative, files: %{relative => %{2 => 2}}}},
+          version: 2,
+          modules: %{
+            Own => %{
+              source: relative,
+              files: %{relative => %{2 => 2}},
+              branches: %{relative => [point(2, 3, [0, 1])]}
+            }
+          },
           not_instrumented: [],
           digests: Map.take(digests, [relative])
         })
@@ -316,8 +418,11 @@ defmodule Cover.ReportTest do
       File.write!(b, other)
       own = Path.expand(relative)
 
-      assert Cover.Report.merge([a, b], []).modules[Own] ==
-               %{source: own, files: %{own => %{2 => 3}, Path.expand(kept) => %{}}}
+      assert Cover.Report.merge([a, b], []).modules[Own] == %{
+               source: own,
+               files: %{own => %{2 => 3}, Path.expand(kept) => %{}},
+               branches: %{own => [point(2, 3, [1, 1])]}
+             }
     end
 
     test "raises when a source file differs between two exports", %{dir: dir} do

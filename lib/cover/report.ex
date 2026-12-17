@@ -13,8 +13,8 @@ defmodule Cover.Report do
       * `:html`: `<output>/index.html` and `<output>/<module>.html` per
         module (`Cover.Report.HTML`)
       * `:lcov`: `<output>/lcov.info` (`Cover.Report.Lcov`)
-    * `<output>/cover.etf`, the raw per-line counts as
-      `%{version: 1, modules: modules}`
+    * `<output>/cover.etf`, the raw per-line and per-arm counts as
+      `%{version: 2, modules: modules}`, each module with `:branches`
     * the coverage summary table, unless `summary: false`, with a
       `Branches` column when a module has branch points; when the total is
       below `summary: [threshold: n]` (default 90), or the branch total is
@@ -33,9 +33,11 @@ defmodule Cover.Report do
     output = Keyword.get(opts, :output, "cover")
     File.mkdir_p!(output)
 
+    modules = Map.new(results, fn {module, result} -> {module, with_branches(result)} end)
+
     File.write!(
       Path.join(output, "cover.etf"),
-      :erlang.term_to_binary(%{version: 1, modules: results})
+      :erlang.term_to_binary(%{version: 2, modules: modules})
     )
 
     for format <- formats, do: write_format(format, results, output)
@@ -102,7 +104,7 @@ defmodule Cover.Report do
           do: {Path.relative_to(file, root), digest(file)}
 
     modules = map_paths(results.modules, &Path.relative_to(&1, root))
-    export = Map.merge(results, %{version: 1, modules: modules, digests: digests})
+    export = Map.merge(results, %{version: 2, modules: modules, digests: digests})
 
     File.mkdir_p!(Path.dirname(path))
     File.write!(path, :erlang.term_to_binary(export))
@@ -116,9 +118,14 @@ defmodule Cover.Report do
   defp map_paths(modules, fun) do
     Map.new(modules, fn {module, result} ->
       files = Map.new(result.files, fn {file, lines} -> {fun.(file), lines} end)
-      {module, %{result | source: fun.(result.source), files: files}}
+      branches = Map.new(branches(result), fn {file, points} -> {fun.(file), points} end)
+
+      {module,
+       %{with_branches(result) | source: fun.(result.source), files: files, branches: branches}}
     end)
   end
+
+  defp with_branches(result), do: Map.put(result, :branches, branches(result))
 
   defp absolute(export, root) do
     digests = Map.new(export.digests, fn {file, digest} -> {Path.expand(file, root), digest} end)
@@ -134,23 +141,34 @@ defmodule Cover.Report do
 
   @doc """
   Reads the exports at `paths` and merges them into one result, summing the
-  counts of each line of each module and file. Raises when a source file's
-  digest differs between two exports, because their lines don't match.
-  With `counts: false` in `opts`, a line's count is 1 when it ran in any
-  export.
+  counts of each line, and of each arm of each branch point, of each module
+  and file. Raises when an export has another version than 2, when a source
+  file's digest differs between two exports, because their lines don't
+  match, and when two exports list different branch points for a module and
+  file. With `counts: false` in `opts`, a line's or arm's count is 1 when it
+  ran in any export.
   """
   def merge(paths, opts) do
     root = root()
 
     exports =
-      Enum.map(paths, &{&1, &1 |> File.read!() |> :erlang.binary_to_term() |> absolute(root)})
+      Enum.map(paths, fn path ->
+        export = path |> File.read!() |> :erlang.binary_to_term()
+        check_version!(export, path)
+        {path, absolute(export, root)}
+      end)
 
     check_digests!(exports)
+    check_branches!(exports)
 
     modules =
       Enum.reduce(exports, %{}, fn {_path, export}, acc ->
         Map.merge(acc, export.modules, fn _module, a, b ->
-          %{a | files: merge_files(a.files, b.files)}
+          %{
+            a
+            | files: merge_files(a.files, b.files),
+              branches: merge_branches(a.branches, b.branches)
+          }
         end)
       end)
 
@@ -169,13 +187,73 @@ defmodule Cover.Report do
           {file, Map.new(lines, fn {line, count} -> {line, min(count, 1)} end)}
         end)
 
-      {module, %{result | files: files}}
+      branches =
+        Map.new(result.branches, fn {file, points} ->
+          {file, map_arms(points, fn arm -> %{arm | count: min(arm.count, 1)} end)}
+        end)
+
+      {module, %{result | files: files, branches: branches}}
     end)
+  end
+
+  defp map_arms(points, fun) do
+    Enum.map(points, fn point -> %{point | arms: Enum.map(point.arms, fun)} end)
   end
 
   defp merge_files(a, b) do
     Map.merge(a, b, fn _file, a_lines, b_lines ->
       Map.merge(a_lines, b_lines, fn _line, a_count, b_count -> a_count + b_count end)
+    end)
+  end
+
+  # Points are summed by index, so exports must list the same points. With
+  # the same sources, they differ only when different versions of Cover
+  # made them.
+  defp merge_branches(a, b) do
+    Map.merge(a, b, fn _file, a_points, b_points ->
+      Enum.zip_with(a_points, b_points, fn a_point, b_point ->
+        arms =
+          Enum.zip_with(a_point.arms, b_point.arms, fn a_arm, b_arm ->
+            %{a_arm | count: a_arm.count + b_arm.count}
+          end)
+
+        %{a_point | arms: arms}
+      end)
+    end)
+  end
+
+  defp check_version!(%{version: 2}, _path), do: :ok
+
+  defp check_version!(_export, path) do
+    Mix.raise(
+      "Can't merge the coverage export #{path}: it was made by another version of Cover. " <>
+        "Run \"mix cover\" again to export it with this one"
+    )
+  end
+
+  defp check_branches!(exports) do
+    Enum.reduce(exports, %{}, fn {path, export}, seen ->
+      Enum.reduce(export.modules, seen, fn {module, result}, seen ->
+        Enum.reduce(result.branches, seen, fn {file, points}, seen ->
+          key = {module, file}
+          points = map_arms(points, &Map.delete(&1, :count))
+
+          case seen do
+            %{^key => {^points, _}} ->
+              seen
+
+            %{^key => {_, other}} ->
+              Mix.raise(
+                "Can't merge the coverage exports #{other} and #{path}: they list different " <>
+                  "branch points of #{inspect(module)} in #{Path.relative_to_cwd(file)}, " <>
+                  "so they were made by different versions of Cover"
+              )
+
+            %{} ->
+              Map.put(seen, key, {points, path})
+          end
+        end)
+      end)
     end)
   end
 
