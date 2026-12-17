@@ -119,10 +119,7 @@ defmodule Mix.Tasks.Cover do
         cd: root
       ])
 
-    status =
-      receive do
-        {^port, {:exit_status, status}} -> status
-      end
+    status = wait(port)
 
     if export do
       write_umbrella_report(export, config, args)
@@ -130,6 +127,19 @@ defmodule Mix.Tasks.Cover do
 
     if status != 0 do
       exit({:shutdown, status})
+    end
+  end
+
+  # On Windows the child's stdout is a pipe to the port even with
+  # `:nouse_stdio`, so its output arrives as data.
+  defp wait(port) do
+    receive do
+      {^port, {:data, data}} ->
+        IO.binwrite(data)
+        wait(port)
+
+      {^port, {:exit_status, status}} ->
+        status
     end
   end
 
@@ -290,7 +300,8 @@ defmodule Mix.Tasks.Cover do
   end
 
   defp mix_executable do
-    bundled = Path.expand("../../bin/mix", :code.lib_dir(:elixir))
+    name = if match?({:win32, _}, :os.type()), do: "mix.bat", else: "mix"
+    bundled = Path.expand("../../bin/#{name}", :code.lib_dir(:elixir))
     if File.regular?(bundled), do: bundled, else: System.find_executable("mix")
   end
 end
