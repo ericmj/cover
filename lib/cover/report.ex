@@ -301,6 +301,11 @@ defmodule Cover.Report do
     end)
   end
 
+  @doc false
+  # A module's branch points by file. Results without branch data have no
+  # `:branches` key.
+  def branches(result), do: Map.get(result, :branches, %{})
+
   ## Summary
 
   @doc false

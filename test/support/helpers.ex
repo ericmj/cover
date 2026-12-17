@@ -130,6 +130,8 @@ defmodule Cover.TestHelpers do
 
   @doc """
   Parses lcov `content` into `%{file => %{da: %{line => count}, lf: n, lh: n}}`.
+  A record with branch data also has `brda: [{line, block, branch, taken}]`,
+  in file order, with `taken` an integer or `"-"`, and `brf` and `brh`.
   """
   def parse_lcov(content) do
     import ExUnit.Assertions
@@ -152,6 +154,22 @@ defmodule Cover.TestHelpers do
 
           "LH:" <> n, acc ->
             Map.put(acc, :lh, String.to_integer(n))
+
+          "BRDA:" <> brda, acc ->
+            [line, block, branch, taken] = String.split(brda, ",")
+            taken = if taken == "-", do: taken, else: String.to_integer(taken)
+
+            brda =
+              {String.to_integer(line), String.to_integer(block), String.to_integer(branch),
+               taken}
+
+            Map.update(acc, :brda, [brda], &(&1 ++ [brda]))
+
+          "BRF:" <> n, acc ->
+            Map.put(acc, :brf, String.to_integer(n))
+
+          "BRH:" <> n, acc ->
+            Map.put(acc, :brh, String.to_integer(n))
         end)
 
       {file, record}

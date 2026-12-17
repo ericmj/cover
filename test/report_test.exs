@@ -280,6 +280,67 @@ defmodule Cover.ReportTest do
              end_of_record
              """
     end
+
+    test "writes the branch records of every module ahead of the lines", %{dir: dir} do
+      file = Path.expand(Path.join(dir, "lib/a.ex"))
+      other = Path.expand(Path.join(dir, "lib/b.ex"))
+
+      modules = %{
+        B => %{
+          source: file,
+          files: %{file => %{3 => 0}},
+          branches: %{file => [point(3, 5, [1, 0])]}
+        },
+        A => %{
+          source: file,
+          files: %{file => %{3 => 2, 5 => 0}, other => %{1 => 1}},
+          branches: %{
+            file => [
+              # The line ran, so untaken arms are 0.
+              point(3, nil, [0, 0]),
+              point(7, 3, [0, 0]),
+              point(3, 9, [0, 2]),
+              point(5, 3, [0, 0])
+            ],
+            other => []
+          }
+        }
+      }
+
+      Cover.Report.Lcov.write(modules, dir)
+
+      # Points on one line are numbered by module, then column. A point
+      # whose arms are all 0 on a line with count 0 (5) or without a probe
+      # (7) is `-`.
+      assert File.read!(Path.join(dir, "lcov.info")) == """
+             SF:#{dir}/lib/a.ex
+             BRDA:3,0,0,0
+             BRDA:3,0,1,2
+             BRDA:3,1,0,0
+             BRDA:3,1,1,0
+             BRDA:3,2,0,1
+             BRDA:3,2,1,0
+             BRDA:5,0,0,-
+             BRDA:5,0,1,-
+             BRDA:7,0,0,-
+             BRDA:7,0,1,-
+             BRF:10
+             BRH:2
+             DA:3,2
+             DA:5,0
+             LF:2
+             LH:1
+             end_of_record
+             SF:#{dir}/lib/b.ex
+             DA:1,1
+             LF:1
+             LH:1
+             end_of_record
+             """
+
+      assert parse_lcov(File.read!(Path.join(dir, "lcov.info")))["#{dir}/lib/a.ex"].brda
+             |> Enum.take(2) == [{3, 0, 0, 0}, {3, 0, 1, 2}]
+    end
   end
 
   describe "HTML" do
@@ -350,6 +411,17 @@ defmodule Cover.ReportTest do
 
       assert Enum.all?(uses_rows, &(&1.class == nil))
     end
+  end
+
+  # A branch point in the shape of `Cover.Collect`, with arms labelled
+  # "a0", "a1", ... on the point's line.
+  defp point(line, column, counts, construct \\ :case) do
+    arms =
+      for {count, i} <- Enum.with_index(counts) do
+        %{label: "a#{i}", line: line, column: column && column + i, count: count}
+      end
+
+    %{line: line, column: column, construct: construct, arms: arms}
   end
 
   defp write_sources(dir) do
