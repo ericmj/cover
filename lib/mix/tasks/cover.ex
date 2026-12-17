@@ -97,12 +97,13 @@ defmodule Mix.Tasks.Cover do
       {"ERL_COMPILER_OPTIONS", compiler_options()},
       {"ERL_LIBS", join_env(System.get_env("ERL_LIBS"), libs, path_separator())},
       # Mix prunes ERL_LIBS from the code path before compiling, so the
-      # transform is loaded when the VM starts.
+      # transform is loaded when the VM starts. elixir.bat expands this
+      # variable inside a parenthesized block, so it can't contain ")".
       # TODO: remove once Mix lets a test_coverage tool set the coverage mode before compiling (design.md 7.2)
       {"ELIXIR_ERL_OPTIONS",
        join_env(
          System.get_env("ELIXIR_ERL_OPTIONS"),
-         "+JPcover #{mode} -eval code:ensure_loaded(cover_transform)",
+         "+JPcover #{mode} -s cover_transform config",
          " "
        )},
       {"COVER_ROOT", root},

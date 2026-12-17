@@ -113,7 +113,7 @@ Other costs:
 
 Yes. `MIX_BUILD_PATH=_build/test/cover` gives the child its own deps, project and consolidated protocols, and Mix's staleness tracking works inside it: later runs recompile nothing. The child never compiles into `_build/test/lib` (`test/mix_cover_test.exs` checks it), and `mix test` and `mix compile` without Cover don't touch `_build/test/cover`. Three things in 3.1 didn't work as written:
 
-1. `ERL_LIBS` alone doesn't make the transform available. Mix prunes code paths that aren't deps before compiling (`compile.all.ex:53`), so the child VM loads the module at start with `-eval code:ensure_loaded(cover_transform)` in `ELIXIR_ERL_OPTIONS`. A loaded module stays loaded after its path is removed.
+1. `ERL_LIBS` alone doesn't make the transform available. Mix prunes code paths that aren't deps before compiling (`compile.all.ex:53`), so the child VM loads the module at start with `-s cover_transform config` in `ELIXIR_ERL_OPTIONS`. A loaded module stays loaded after its path is removed.
 2. The transform can't be a module of the Cover package (`src/`): when the child compiles the `cover` dep, Mix purges a module before compiling a source file of the same name (`compile.erlang.ex:95`), and then no parse transform is loaded. It lives in `priv/cover_transform.erl`, and `mix cover` compiles it into the child's build.
 3. rebar3 doesn't see the child's `ERL_LIBS`: Mix sets `ERL_LIBS=<build>/lib` for it (`deps.compile.ex:357`), and rebar3 inherits `ERL_COMPILER_OPTIONS`, so Erlang deps (ecto's `telemetry`) failed with "undefined parse transform". `mix cover` also copies the transform to `<build>/lib/cover_transform/ebin`.
 
