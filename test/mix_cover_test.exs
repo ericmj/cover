@@ -89,7 +89,8 @@ defmodule Mix.Tasks.CoverTest do
     assert own =~ ~r"^/.*/lib/uses_kept.ex$"
     assert kept =~ ~r"^/.*/lib/kept.ex$"
     # The caller's own clause of a function the macro also defines a clause
-    # of is in the caller's file.
+    # of is in the caller's file. uses_kept.ex has no final newline, and the
+    # next section still starts after a blank line.
     assert Enum.at(own_lines, 3) == "     0..|    def handle(_other), do: :unknown"
     assert Enum.at(own_lines, 5) == "     1..|    def own, do: kept(1)"
 

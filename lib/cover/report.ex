@@ -133,11 +133,17 @@ defmodule Cover.Report do
 
     body =
       case File.read(file) do
-        {:ok, source} -> source_lines(source, lines)
+        # The next section starts after a blank line, also when the file has
+        # no final newline.
+        {:ok, source} -> [source_lines(source, lines) | final_newline(source)]
         {:error, _} -> []
       end
 
     [header | body]
+  end
+
+  defp final_newline(source) do
+    if String.ends_with?(source, "\n"), do: [], else: ["\n"]
   end
 
   defp source_lines(source, lines) do
