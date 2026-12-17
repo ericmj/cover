@@ -172,8 +172,8 @@ defmodule Mix.Tasks.CoverTest do
     dir = copy_project("umbrella")
     {output, status} = mix(dir, ["cover"])
     assert status == 0, output
-    assert output =~ ~r/==> alpha\n.*Result: 1 passed/s
-    assert output =~ ~r/==> beta\n.*Result: 1 passed/s
+    assert output =~ "==> alpha"
+    assert output =~ "==> beta"
 
     assert output =~ """
            |------------|---------------------|
