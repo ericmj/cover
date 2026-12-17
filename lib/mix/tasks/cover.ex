@@ -31,7 +31,9 @@ defmodule Mix.Tasks.Cover do
   As with `mix test --cover`, when the total coverage is below
   `test_coverage: [summary: [threshold: n]]` (default 90), the task prints
   the coverage and the threshold and exits with status 3, also when tests
-  failed. `summary: false` turns off the summary and the threshold.
+  failed. `summary: [branch_threshold: n]`, unset by default, does the same
+  for the branch coverage. `summary: false` turns off the summary and the
+  thresholds.
 
   ## Counts
 

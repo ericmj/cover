@@ -164,6 +164,29 @@ defmodule Cover.ReportTest do
       messages()
     end
 
+    # Own with 2 of its 4 arms in its own file taken: 50% of the branches,
+    # and an arm in another file, which isn't counted. Own.Other has none.
+    defp write_branch_summary(dir, opts) do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+
+      modules = %{
+        Own => %{
+          source: own,
+          files: %{own => %{2 => 1, 4 => 0}, kept => %{3 => 1}},
+          branches: %{
+            own => [point(2, 3, [1, 0]), point(4, 3, [1, 0])],
+            kept => [point(3, 9, [0])]
+          }
+        },
+        Own.Other => %{source: own, files: %{own => %{8 => 1}}, branches: %{}}
+      }
+
+      Cover.Report.write(%{modules: modules, not_instrumented: []}, [output: dir] ++ opts)
+      messages()
+    end
+
     defp messages do
       receive do
         {:mix_shell, :info, [message]} -> [IO.iodata_to_binary(message) | messages()]
@@ -176,8 +199,33 @@ defmodule Cover.ReportTest do
       # A total below the threshold registers exit status 3 for the test VM,
       # so `mix cover` tests check that end to end.
       messages = write_summary(dir, summary: [threshold: 50])
+      # Without branch points there's no Branches column.
+      assert "| Percentage | Module     |" in messages
       assert Enum.any?(messages, &(&1 =~ ~r/\|\s+50\.00%\s+\|\s+Own\s+\|/))
       assert Enum.any?(messages, &(&1 =~ ~r/\|\s+50\.00%\s+\|\s+Total\s+\|/))
+      refute Enum.any?(messages, &(&1 =~ "threshold not met"))
+    end
+
+    test "prints each module's branch percentage in its own file", %{dir: dir} do
+      messages = write_branch_summary(dir, summary: [threshold: 0])
+
+      assert [
+               "| Percentage | Branches | Module     |",
+               "|------------|----------|------------|",
+               "|     50.00% |   50.00% | Own        |",
+               "|    100.00% |        - | Own.Other  |",
+               "|------------|----------|------------|",
+               "|     66.67% |   50.00% | Total      |",
+               ""
+             ] = Enum.take(messages, 7)
+
+      refute Enum.any?(messages, &(&1 =~ "threshold not met"))
+    end
+
+    test "passes when the branch total equals the branch threshold", %{dir: dir} do
+      # A branch total below the threshold registers exit status 3 for the
+      # test VM, so a `mix cover.report` test checks that end to end.
+      messages = write_branch_summary(dir, summary: [threshold: 0, branch_threshold: 50])
       refute Enum.any?(messages, &(&1 =~ "threshold not met"))
     end
 

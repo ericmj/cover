@@ -15,15 +15,17 @@ defmodule Cover.Report do
       * `:lcov`: `<output>/lcov.info` (`Cover.Report.Lcov`)
     * `<output>/cover.etf`, the raw per-line counts as
       `%{version: 1, modules: modules}`
-    * the coverage summary table, unless `summary: false`; when the total is
-      below `summary: [threshold: n]` (default 90), a message, and exit
-      status 3 when the VM stops
+    * the coverage summary table, unless `summary: false`, with a
+      `Branches` column when a module has branch points; when the total is
+      below `summary: [threshold: n]` (default 90), or the branch total is
+      below `summary: [branch_threshold: n]` (unset by default), a message,
+      and exit status 3 when the VM stops
     * a warning listing the modules that aren't instrumented
 
   Each module's text file and HTML page show the module's own source file,
   followed by every other file the module has lines in (`location: :keep`,
-  EEx templates). The percentages cover the lines of the module's own
-  source file.
+  EEx templates). The percentages cover the lines and branch points of the
+  module's own source file.
   """
   def write(results, opts) do
     formats = formats(Keyword.get(opts, :format, :text))
@@ -353,38 +355,89 @@ defmodule Cover.Report do
   defp percentage(_covered, 0), do: 100.0
   defp percentage(covered, total), do: covered / total * 100
 
+  @doc false
+  # Each module's branch percentage over the points in its own source file,
+  # as percentages/1 does for lines, and the total. A module without points
+  # there has nil, and the total is nil when no module has any.
+  def branch_percentages(results) do
+    {modules, {covered, total}} =
+      Enum.map_reduce(results, {0, 0}, fn {module, result}, {all_covered, all_total} ->
+        points = Map.get(branches(result), result.source, [])
+        counts = for point <- points, arm <- point.arms, do: arm.count
+        total = length(counts)
+        covered = Enum.count(counts, &(&1 > 0))
+        {{module, branch_percentage(covered, total)}, {all_covered + covered, all_total + total}}
+      end)
+
+    {Map.new(modules), branch_percentage(covered, total)}
+  end
+
+  defp branch_percentage(_covered, 0), do: nil
+  defp branch_percentage(covered, total), do: covered / total * 100
+
+  @doc false
+  # Whether any module has branch points. Without any, the reports have no
+  # branch columns.
+  def branches?(results) do
+    Enum.any?(results, fn {_module, result} ->
+      Enum.any?(branches(result), fn {_file, points} -> points != [] end)
+    end)
+  end
+
   defp summary(results, opts) do
-    threshold =
-      if is_list(opts),
-        do: Keyword.get(opts, :threshold, @default_threshold),
-        else: @default_threshold
+    opts = if is_list(opts), do: opts, else: []
+    threshold = Keyword.get(opts, :threshold, @default_threshold)
+    branch_threshold = Keyword.get(opts, :branch_threshold)
 
     {modules, total} = percentages(results)
-    modules = modules |> Enum.sort() |> Enum.map(fn {pct, module} -> {pct, inspect(module)} end)
-    width = modules |> Enum.map(&String.length(elem(&1, 1))) |> Enum.max(fn -> 0 end) |> max(10)
-    separator = String.duplicate("-", width)
+    {module_branches, branch_total} = branch_percentages(results)
+    branches? = branches?(results)
 
-    Mix.shell().info("| Percentage | #{String.pad_trailing("Module", width)} |")
-    Mix.shell().info("|------------|-#{separator}-|")
-    Enum.each(modules, &display(&1, threshold, width))
-    Mix.shell().info("|------------|-#{separator}-|")
-    display({total, "Total"}, threshold, width)
+    modules =
+      modules
+      |> Enum.sort()
+      |> Enum.map(fn {pct, module} -> {pct, module_branches[module], inspect(module)} end)
+
+    width = modules |> Enum.map(&String.length(elem(&1, 2))) |> Enum.max(fn -> 0 end) |> max(10)
+    separator = String.duplicate("-", width)
+    {header, rule} = if branches?, do: {" Branches |", "----------|"}, else: {"", ""}
+    display = &display(&1, threshold, branches? && branch_threshold, width)
+
+    Mix.shell().info("| Percentage |#{header} #{String.pad_trailing("Module", width)} |")
+    Mix.shell().info("|------------|#{rule}-#{separator}-|")
+    Enum.each(modules, display)
+    Mix.shell().info("|------------|#{rule}-#{separator}-|")
+    display.({total, branch_total, "Total"})
     Mix.shell().info("")
+
+    failed =
+      [
+        total < threshold && {"Coverage:  ", total, "Threshold: ", threshold},
+        branch_threshold && branch_total && branch_total < branch_threshold &&
+          {"Branch coverage: ", branch_total, "Threshold:       ", branch_threshold}
+      ]
+      |> Enum.filter(& &1)
 
     # The message and exit status of Mix's own tool (mix/tasks/test.coverage.ex).
     # System.at_exit/1 hooks run last registered first, and `mix test`
     # registers its hook for failed tests after calling this, so status 3
     # wins over test failures, as with Mix's tool.
-    if total < threshold do
+    if failed != [] do
       Mix.shell().info("Coverage test failed, threshold not met:\n")
-      Mix.shell().info("    Coverage:  #{format_number(total, 6)}%")
-      Mix.shell().info("    Threshold: #{format_number(threshold, 6)}%")
-      Mix.shell().info("")
+
+      for {label, coverage, threshold_label, threshold} <- failed do
+        Mix.shell().info("    #{label}#{format_number(coverage, 6)}%")
+        Mix.shell().info("    #{threshold_label}#{format_number(threshold, 6)}%")
+        Mix.shell().info("")
+      end
+
       System.at_exit(fn _ -> exit({:shutdown, 3}) end)
     end
   end
 
-  defp display({percentage, name}, threshold, width) do
+  # `branch_threshold` is false without a branch column, nil when the
+  # column isn't colored.
+  defp display({percentage, branches, name}, threshold, branch_threshold, width) do
     color = if percentage >= threshold, do: :green, else: :red
 
     Mix.shell().info([
@@ -394,9 +447,20 @@ defmodule Cover.Report do
       "%",
       :reset,
       " | ",
+      branch_cell(branches, branch_threshold),
       String.pad_trailing(name, width),
       " |"
     ])
+  end
+
+  defp branch_cell(_branches, false), do: []
+  defp branch_cell(nil, _branch_threshold), do: [String.pad_leading("-", 8), " | "]
+
+  defp branch_cell(branches, nil), do: [format_number(branches, 7), "% | "]
+
+  defp branch_cell(branches, branch_threshold) do
+    color = if branches >= branch_threshold, do: :green, else: :red
+    [color, format_number(branches, 7), "%", :reset, " | "]
   end
 
   defp format_number(number, length), do: :io_lib.format("~#{length}.2f", [number / 1])
