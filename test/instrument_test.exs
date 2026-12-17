@@ -312,6 +312,21 @@ defmodule Cover.InstrumentTest do
                ~r/^hit\(\) case hit\(case a do .* -> id\(b\) end\) do /
     end
 
+    test "a probe on every path removes the probes of all branches on its line" do
+      # Both clauses count line 3 on some paths, so the merged `seen` holds
+      # both probes, and `|> id()` removes both.
+      {definitions, _probes} =
+        assert_probes("""
+        def f(x) do
+          case x do # probe
+            1 -> id(1); _ -> id(2) end |> id() # probe
+        end
+        """)
+
+      assert body(definitions, {:f, 1}) ==
+               "hit() id(hit(case x do 1 -> id(1) _ -> id(2) end))"
+    end
+
     test "an anonymous function's probes are independent of the probes around it" do
       # The function's body may run any number of times, or never: the
       # probe of `|> id()` on its last line is neither skipped nor replaces
