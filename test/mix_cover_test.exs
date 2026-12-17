@@ -128,8 +128,8 @@ defmodule Mix.Tasks.CoverTest do
       mix_exs,
       String.replace(
         File.read!(mix_exs),
-        "[tool: Cover]",
-        "[tool: Cover, format: [:text, :html, :lcov]]"
+        "[tool: Cover,",
+        "[tool: Cover, format: [:text, :html, :lcov],"
       )
     )
 
