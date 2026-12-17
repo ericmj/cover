@@ -307,6 +307,16 @@ defmodule Cover.InstrumentTest do
       end
       """)
     end
+
+    test "a try body that is a 2-tuple is kept" do
+      # On one line the body gets no probe of its own and stays a 2-tuple.
+      {definitions, _probes} =
+        assert_probes("""
+        def f(x), do: try(do: {x, id(x)}, after: x) # probe
+        """)
+
+      assert body(definitions, {:f, 1}) == "hit() try do {x, id(x)} after x end"
+    end
   end
 
   describe "one probe per line and path" do
