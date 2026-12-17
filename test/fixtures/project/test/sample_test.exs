@@ -7,6 +7,8 @@ defmodule SampleTest do
     assert Sample.Size.size([1, 2]) == 2
     assert :erl_dep.double(2) == 4
     assert {:ok, _} = GenServer.start_link(Sample.Server, :state)
+    assert Sample.UsesKept.own() == 2
+    assert Sample.Template.render([1, 2]) =~ "2"
   end
 
   @tag :fail

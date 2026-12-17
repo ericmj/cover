@@ -1,0 +1,6 @@
+<%= for item <- items do %>
+  <%= item %>
+<% end %>
+<%= if items == [] do %>
+  none
+<% end %>

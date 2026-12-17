@@ -13,8 +13,10 @@ defmodule Cover.Report do
     * the coverage summary table, unless `summary: false`
     * a warning listing the modules that aren't instrumented
 
-  Each module's text file and percentage cover the lines of the module's own
-  source file.
+  Each module's text file shows the module's own source file, followed by
+  every other file the module has lines in (`location: :keep`, EEx
+  templates). The percentages cover the lines of the module's own source
+  file.
   """
   def write(%{modules: results, not_instrumented: not_instrumented}, opts) do
     output = Keyword.get(opts, :output, "cover")
@@ -32,7 +34,7 @@ defmodule Cover.Report do
     )
 
     for {module, %{source: source, files: files}} <- results do
-      text(source, Map.fetch!(files, source), Path.join(output, "#{module}.txt"))
+      text(source, files, Path.join(output, "#{module}.txt"))
     end
 
     if summary = Keyword.get(opts, :summary, true) do
@@ -73,12 +75,25 @@ defmodule Cover.Report do
 
   ## Text
 
-  # Same layout as OTP cover's analyse_to_file/3 without the html option.
-  defp text(file, lines, path) do
+  # Each section has the layout of OTP cover's analyse_to_file/3 without the
+  # html option. The module's own source file comes first, then each other
+  # file the module has lines in (`location: :keep`, EEx templates), sorted,
+  # each after a blank line.
+  defp text(source, files, path) do
     {{y, mo, d}, {h, mi, s}} = :calendar.local_time()
     pad = &String.pad_leading(Integer.to_string(&1), 2, "0")
     timestamp = "#{y}-#{pad.(mo)}-#{pad.(d)} at #{pad.(h)}:#{pad.(mi)}:#{pad.(s)}"
+    others = files |> Map.keys() |> List.delete(source) |> Enum.sort()
 
+    sections =
+      for file <- [source | others] do
+        section(file, Map.fetch!(files, file), timestamp)
+      end
+
+    File.write!(path, Enum.intersperse(sections, "\n"))
+  end
+
+  defp section(file, lines, timestamp) do
     header = [
       "File generated from ",
       file,
@@ -95,7 +110,7 @@ defmodule Cover.Report do
         {:error, _} -> []
       end
 
-    File.write!(path, [header | body])
+    [header | body]
   end
 
   defp source_lines(source, lines) do

@@ -86,6 +86,44 @@ defmodule Mix.Tasks.CoverTest do
     refute output =~ "Enumerable"
   end
 
+  test "reports lines in other files after the module's own source", %{dir: dir} do
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+
+    # Code that `use Sample.Kept` injects with `location: :keep`.
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.UsesKept.txt"))
+    assert [{own, own_lines}, {kept, kept_lines}] = sections(report)
+    assert own =~ ~r"^/.*/lib/uses_kept.ex$"
+    assert kept =~ ~r"^/.*/lib/kept.ex$"
+    assert Enum.at(own_lines, 3) == "     1..|    def own, do: kept(1)"
+
+    assert Enum.slice(kept_lines, 1..8) == [
+             "        |    defmacro __using__(_opts) do",
+             "        |      quote location: :keep do",
+             "        |        def kept(x) do",
+             "     1..|          x + 1",
+             "        |        end",
+             "        |  ",
+             "     0..|        def kept_unused do",
+             "        |          :unused"
+           ]
+
+    # An EEx template compiled into a function. `<%= item %>` has no probe:
+    # the call EEx generates for it has no line.
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.Template.txt"))
+    assert [{_own, _}, {template, template_lines}] = sections(report)
+    assert template =~ ~r"^/.*/lib/template.eex$"
+
+    assert template_lines == [
+             "     1..|  <%= for item <- items do %>",
+             "        |    <%= item %>",
+             "        |  <% end %>",
+             "     1..|  <%= if items == [] do %>",
+             "        |    none",
+             "        |  <% end %>"
+           ]
+  end
+
   test "exits with the status of mix test", %{dir: dir} do
     {output, status} = mix(dir, ["cover", "--only", "fail"])
     assert status == 2, output
@@ -144,6 +182,18 @@ defmodule Mix.Tasks.CoverTest do
   defp source_lines(report, range) do
     lines = report |> String.split("\n") |> Enum.drop(4)
     Enum.map(range, &Enum.at(lines, &1 - 1))
+  end
+
+  # The sections of a text report as {file, lines}.
+  defp sections(report) do
+    for section <- String.split(report, "\n\nFile generated from ") do
+      [header, "", _stars, "" | lines] = String.split(section, "\n")
+
+      [file | _] =
+        header |> String.replace_prefix("File generated from ", "") |> String.split(" by COVER ")
+
+      {file, Enum.reject(lines, &(&1 == ""))}
+    end
   end
 
   defp mix(dir, args) do

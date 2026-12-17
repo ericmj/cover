@@ -108,9 +108,11 @@ defmodule Cover.Instrument do
        do: definition
 
   defp definition({tuple, kind, meta, clauses} = definition, file, include?) do
+    # `location: :keep` and EEx store the file relative to the directory the
+    # compiler runs in.
     file =
       case Keyword.get(meta, :file) do
-        {other, _line} -> other
+        {other, _line} -> Path.expand(other)
         nil -> file
       end
 
@@ -130,8 +132,18 @@ defmodule Cover.Instrument do
   defp def_clause(clause), do: instrument_def_clause(clause)
 
   defp instrument_def_clause({meta, args, guards, body}) do
-    {body, _seen} = body(body, line(meta), %{})
+    {body, _seen} = body(body, clause_line(meta), %{})
     {meta, args, guards, body}
+  end
+
+  # Under `location: :keep` and `@file`, :line is the caller's line and :file
+  # holds the line in the other file, which is 0 when `@file` gives no line
+  # (EEx templates).
+  defp clause_line(meta) do
+    case Keyword.get(meta, :file) do
+      {_file, line} -> line(line: line)
+      nil -> line(meta)
+    end
   end
 
   ## Bodies
