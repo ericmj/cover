@@ -13,7 +13,7 @@
 %%
 %% TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 -module(cover_transform).
--export([parse_transform/2, included/1, config/0]).
+-export([parse_transform/2, included/1]).
 
 -define(ATTRIBUTE, cover_probes).
 
@@ -45,9 +45,7 @@ included(File) when is_binary(File) ->
                 filename:extension(File) =/= <<".exs">>;
         none ->
             false
-    end;
-included(_) ->
-    false.
+    end.
 
 under(File, Dir) ->
     Size = byte_size(Dir),

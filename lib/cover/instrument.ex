@@ -92,8 +92,6 @@ defmodule Cover.Instrument do
 
   defp renumber(ast, _ids), do: ast
 
-  def marker, do: @marker
-
   # Macros run at compile time; their counts belong to compile-time coverage.
   defp definition({_tuple, kind, _meta, _clauses} = definition, _file, _include?)
        when kind in [:defmacro, :defmacrop],
