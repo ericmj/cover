@@ -45,6 +45,12 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      # TEMP on the Windows runner has an 8.3 short name (RUNNER~1). Mix
+      # compares a rebar dep's src symlink with File.read_link/1, which
+      # returns the long name, and fails to replace the link when they differ.
+      - if: runner.os == 'Windows'
+        run: echo "TMPDIR=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+
       - uses: erlef/setup-beam@v1
         with:
           elixir-version: ${{ matrix.elixir }}
