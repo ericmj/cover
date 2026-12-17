@@ -28,7 +28,7 @@ defmodule Cover do
     end
 
     consolidation_path = Mix.Project.consolidation_path()
-    dependency_dirs = Map.values(Mix.Project.deps_paths())
+    dependency_dirs = dependency_dirs(Mix.Project.deps_paths(), File.cwd!())
 
     # Counts from compiling (macros, module attributes, module bodies) depend
     # on which files this run recompiled, so only the test run is reported.
@@ -69,5 +69,13 @@ defmodule Cover do
     output = Keyword.get(opts, :output, "cover")
     Cover.Report.export(results, Path.join(output, "#{name}.cover"))
     Mix.shell().info("Run \"mix cover.report\" once all exports complete")
+  end
+
+  # The directories of the project's dependencies, without a path dependency
+  # on a directory that holds the project (`path: ".."`), whose sources
+  # include the project's own.
+  @doc false
+  def dependency_dirs(deps_paths, root) do
+    for {_app, dir} <- deps_paths, Path.relative_to(root, dir) == root, do: dir
   end
 end

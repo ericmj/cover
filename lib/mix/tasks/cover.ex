@@ -266,7 +266,11 @@ defmodule Mix.Tasks.Cover do
   # project) are compiled as their own projects, without Cover on the code
   # path. Umbrella children are the project's own apps.
   defp excludes(build, config) do
-    deps = Mix.Project.deps_paths() |> Map.drop(project_apps(config)) |> Map.values()
+    deps =
+      Mix.Project.deps_paths()
+      |> Map.drop(project_apps(config))
+      |> Cover.dependency_dirs(File.cwd!())
+
     [Mix.Project.deps_path(), build | deps]
   end
 
