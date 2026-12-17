@@ -185,6 +185,32 @@ Each is marked in the code with a `TODO` naming the design section 7 item:
 * 7.2 (Mix support for instrumenting test tools): the child VM, the separate build path and setting `+JPcover line_counters` in `ELIXIR_ERL_OPTIONS` (`lib/mix/tasks/cover.ex`).
 * 7.3 (positions for keywords and operands): literal bodies counted on their clause's line (`lib/cover/instrument.ex`).
 
+## Supported versions
+
+Cover needs Elixir 1.17 or later on Erlang/OTP 27 or later (`elixir: "~> 1.17"` in mix.exs). `.github/workflows/ci.yml` runs `mix compile --warnings-as-errors` and `mix test` (golden, generative and `mix cover` end to end) on every pair below, on ubuntu-24.04 with `erlef/setup-beam`, and `mix format --check-formatted` on Elixir 1.20 with OTP 29 only, because the formatter's output differs between Elixir versions. The matrix is every released Elixir minor that supports OTP 27 or later, with each OTP version from 27 up that the minor supports (`lib/elixir/pages/references/compatibility-and-deprecations.md` in Elixir), and Elixir main. setup-beam resolves each entry to the latest patch release; the versions in the first green run (https://github.com/ericmj/cover/actions/runs/50129235935, 2026-12-17) are in parentheses.
+
+| Elixir | OTP |
+|---|---|
+| 1.17 (1.17.3) | 27 (27.3.4.21) |
+| 1.18 (1.18.6) | 27 |
+| 1.19 (1.19.7) | 27, 28 (28.5.0.10) |
+| 1.20 (1.20.5) | 27, 28, 29 (29.2) |
+| main (1.22.0-dev f44e5f7) | 29 |
+
+Why these minimums:
+
+* OTP 27: `code:coverage_support/0`, `code:set_coverage_mode/1`, the `line_counters` mode and `code:get_coverage(cover_id_line, Mod)` first appear in OTP 27.0. OTP 25 and 26 would need the `counters` fallback of design 3.4, which isn't built, so Elixir 1.17 and 1.18 on OTP 25 and 26, and Elixir 1.19 on OTP 26, aren't supported.
+* Elixir 1.17: the oldest minor that runs on OTP 27. Elixir 1.16 and older support OTP 26 at most, so they're excluded by the OTP requirement, not by the definitions map.
+
+The `elixir_v1` definitions map has the shape the transform needs on every version from 1.17 to main. The differences found, and what was changed for them:
+
+* Elixir 1.17 doesn't put `default: true` in the metadata of the `super` call a default-argument clause makes (1.18 and later do). `Cover.Instrument` now recognizes those clauses by the `super` call having more arguments than the clause, which holds on every version: a `super` the user writes must have the clause's arity (`elixir_expand:resolve_super/3`). `Golden.Overridden` in `test/fixtures/golden/constructs.ex` checks that a user's `super` keeps its probe.
+* Elixir 1.17 reads `ERL_COMPILER_OPTIONS` on every compile instead of caching it in the `elixir_erl_compiler` persistent term. `mix cover` sets the variable for the whole child VM, so it works unchanged; the test helper now sets the variable as well as the cache.
+* Mix before 1.19 loads every `*_test.exs` under `test/` and has no `test_load_filters`, so the sample project's test file is now `test/fixtures/project/test/sample_tests.exs` and the sample project sets `test_pattern` and `test_load_filters` for it.
+* ExUnit's summary line differs in 1.19 and 1.20, so `test/mix_cover_test.exs` no longer matches it.
+
+Not in the matrix: Elixir 1.21, which has only a release candidate (v1.21.0-rc.0, 2026-11-30). Add it with OTP 27, 28 and 29 when 1.21.0 is released.
+
 ## Rerunning
 
 ```console
