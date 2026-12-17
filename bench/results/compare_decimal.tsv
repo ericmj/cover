@@ -1,0 +1,158 @@
+modules: :cover 7, Cover 7, both 7
+lines instrumented by both: 927
+  count_differs: 14
+  covered_differs: 3
+  line_only_in_cover_tool: 92
+  line_only_in_otp: 41
+  same: 910
+
+line_only_in_cover_tool	Decimal	241	nil	960	defstruct sign: 1, coef: 0, exp: 0
+line_only_in_cover_tool	Decimal	244	nil	15333	quote bind_quoted: binding() do
+line_only_in_otp	Decimal	304	9	nil	defmacro is_decimal(term) do
+line_only_in_otp	Decimal	305	9	nil	case __CALLER__.context do
+line_only_in_otp	Decimal	307	8	nil	quote generated: true do
+line_only_in_otp	Decimal	315	0	nil	raise ArgumentError,
+line_only_in_otp	Decimal	320	1	nil	quote do
+line_only_in_otp	Decimal	423	886	nil	true ->
+count_differs	Decimal	520	103	304	sum_sign([{sign1, coef1, exp1}, {-sign3, coef3, exp3}, {-sign2, coef2, exp2}]) > 0 -> :gt
+line_only_in_cover_tool	Decimal	616	nil	242	cond do
+line_only_in_cover_tool	Decimal	617	nil	242	adjusted_exp1 == adjusted_exp2 ->
+line_only_in_otp	Decimal	629	123	nil	true ->
+line_only_in_cover_tool	Decimal	678	nil	505	terms
+line_only_in_cover_tool	Decimal	679	nil	505	|> sum_terms([])
+line_only_in_cover_tool	Decimal	680	nil	505	|> List.keysort(0)
+line_only_in_cover_tool	Decimal	681	nil	505	|> :lists.reverse()
+count_differs	Decimal	713	8779	13072	coef_adjustment = coef_length(coef)
+count_differs	Decimal	714	8779	13072	exp + coef_adjustment - 1
+count_differs	Decimal	723	4551	18753	coef < 10 -> 1
+count_differs	Decimal	737	851	5244	coef < 10_000_000_000 -> 10
+line_only_in_cover_tool	Decimal	1002	nil	643	%Decimal{sign: sign, coef: coef, exp: exp1 - exp2 - adjust},
+line_only_in_cover_tool	Decimal	1004	nil	643	rem != 0,
+line_only_in_otp	Decimal	1168	35	nil	def div_rem(%Decimal{sign: sign1, coef: :inf} = num1, %Decimal{sign: sign2}) do
+line_only_in_cover_tool	Decimal	1171	nil	35	{%{num1 | sign: sign}, rem_error}
+line_only_in_otp	Decimal	1174	60	nil	def div_rem(%Decimal{sign: sign1} = num1, %Decimal{sign: sign2, coef: :inf}) do
+line_only_in_cover_tool	Decimal	1176	nil	60	{context(%Decimal{sign: sign, coef: 0, exp: 0}), context(num1)}
+line_only_in_otp	Decimal	1179	11	nil	def div_rem(%Decimal{coef: 0}, %Decimal{coef: 0}) do
+line_only_in_cover_tool	Decimal	1181	nil	11	{error, error}
+line_only_in_otp	Decimal	1184	0	nil	def div_rem(%Decimal{sign: sign1}, %Decimal{sign: sign2, coef: 0}) do
+line_only_in_cover_tool	Decimal	1188	nil	0	{div_error, rem_error}
+line_only_in_cover_tool	Decimal	1204	nil	167	{quotient, exact_rem(num1, num2, result, signals, ctx)}
+line_only_in_otp	Decimal	1206	474	nil	:zero ->
+line_only_in_cover_tool	Decimal	1207	nil	474	{context(%Decimal{sign: div_sign, coef: 0, exp: 0}, [], false, ctx),
+line_only_in_cover_tool	Decimal	1208	nil	474	zero_quotient_rem(num1, num2, ctx)}
+line_only_in_cover_tool	Decimal	1244	nil	1015	case compare(num1, num2) do
+line_only_in_cover_tool	Decimal	1253	nil	23	sign1 != sign2 ->
+line_only_in_cover_tool	Decimal	1295	nil	1015	case compare(num1, num2) do
+line_only_in_cover_tool	Decimal	1304	nil	23	sign1 != sign2 ->
+line_only_in_otp	Decimal	1523	42	nil	def round(num, places \\ 0, mode \\ :half_up)
+line_only_in_cover_tool	Decimal	1535	nil	2862	not exponent_in_range?(target_exp, ctx) ->
+line_only_in_otp	Decimal	1544	1726	nil	true ->
+line_only_in_cover_tool	Decimal	1636	nil	480	root * root == coef ->
+line_only_in_otp	Decimal	1643	1	nil	true ->
+line_only_in_cover_tool	Decimal	1671	nil	101	if shift >= 0,
+line_only_in_otp	Decimal	1783	1738	nil	def new(binary, opts \\ []) when is_binary(binary) and is_list(opts) do
+line_only_in_cover_tool	Decimal	1838	nil	929	float
+line_only_in_cover_tool	Decimal	1839	nil	929	|> float_to_shortest()
+line_only_in_otp	Decimal	1866	5	nil	def cast(term)
+line_only_in_cover_tool	Decimal	1868	nil	5	do: {:ok, new(term)}
+line_only_in_cover_tool	Decimal	1886	nil	23	is_integer(term) ->
+line_only_in_otp	Decimal	2010	4	nil	def to_string(num, type \\ :scientific)
+count_differs	Decimal	2031	97	238	if exp >= 0 do
+line_only_in_cover_tool	Decimal	2032	nil	97	[digits, zeroes(exp)]
+line_only_in_cover_tool	Decimal	2037	nil	22	[binary_part(digits, 0, diff), ?., binary_part(digits, diff, length - diff)]
+line_only_in_cover_tool	Decimal	2039	nil	119	["0.", zeroes(-diff), digits]
+line_only_in_cover_tool	Decimal	2053	nil	3298	cond do
+line_only_in_cover_tool	Decimal	2054	nil	3298	exp == 0 ->
+line_only_in_cover_tool	Decimal	2062	nil	142	["0.", zeroes(diff - 1), digits]
+line_only_in_cover_tool	Decimal	2065	nil	428	[binary_part(digits, 0, split), ?., binary_part(digits, split, length - split)]
+line_only_in_otp	Decimal	2068	2696	nil	true ->
+count_differs	Decimal	2070	1858	2696	if length > 1 do
+line_only_in_cover_tool	Decimal	2071	nil	1858	[binary_part(digits, 0, 1), ?., binary_part(digits, 1, length - 1)]
+line_only_in_cover_tool	Decimal	2077	nil	2696	[mantissa, ?E, exp_sign, :erlang.integer_to_binary(adjusted)]
+line_only_in_cover_tool	Decimal	2113	nil	33	[zeroes(digits - byte_size(binary)), binary]
+line_only_in_otp	Decimal	2119	33	nil	defp integer_to_decimal_iodata(int, digits, pad?) do
+line_only_in_cover_tool	Decimal	2127	nil	33	integer_to_decimal_iodata(high, high_digits, pad?),
+line_only_in_cover_tool	Decimal	2128	nil	33	integer_to_decimal_iodata(low, low_digits, true)
+line_only_in_cover_tool	Decimal	2139	nil	15363	int >= pow10(digits) ->
+line_only_in_otp	Decimal	2145	14701	nil	true ->
+line_only_in_cover_tool	Decimal	2183	nil	4304	limit!(:max_digits, Keyword.get(opts, :max_digits, @default_to_string_max_digits))
+count_differs	Decimal	2236	8	128	exp == 0 -> digits
+line_only_in_cover_tool	Decimal	2318	nil	201	"cannot convert #{inspect(normalized)} without losing precision. Use Decimal.round/3 first."
+covered_differs	Decimal	2380	0	1119	num == 0 ->
+line_only_in_otp	Decimal	2387	491	nil	true ->
+line_only_in_cover_tool	Decimal	2431	nil	116	{scaled, exp - shift}
+line_only_in_cover_tool	Decimal	2433	nil	375	{scaled <<< 1, exp - shift - 1}
+line_only_in_cover_tool	Decimal	2446	nil	25	{scaled >>> 53, exp + shift - 1}
+line_only_in_cover_tool	Decimal	2448	nil	603	{scaled >>> 52, exp + shift}
+line_only_in_cover_tool	Decimal	2461	nil	1119	case rem <<< 1 do
+line_only_in_otp	Decimal	2522	1459	nil	defp add_align(coef1, exp1, coef2, exp2) when exp1 > exp2,
+line_only_in_cover_tool	Decimal	2523	nil	1459	do: {coef1 * pow10(exp1 - exp2), coef2}
+line_only_in_otp	Decimal	2525	1498	nil	defp add_align(coef1, exp1, coef2, exp2) when exp1 < exp2,
+line_only_in_cover_tool	Decimal	2526	nil	1498	do: {coef1, coef2 * pow10(exp2 - exp1)}
+line_only_in_cover_tool	Decimal	2532	nil	559	zero_exp >= exp ->
+line_only_in_otp	Decimal	2538	115	nil	true ->
+line_only_in_cover_tool	Decimal	2540	nil	115	%Decimal{sign: sign, coef: coef * pow10(exp - zero_exp), exp: zero_exp},
+line_only_in_cover_tool	Decimal	2592	nil	450	{num1, num2}
+line_only_in_cover_tool	Decimal	2594	nil	605	{num2, num1}
+line_only_in_otp	Decimal	2600	1167	nil	defp add_scale_to_base(coef, exp, base_exp) when exp >= base_exp do
+line_only_in_cover_tool	Decimal	2601	nil	1167	{coef * pow10(exp - base_exp), false}
+line_only_in_cover_tool	Decimal	2611	nil	60	{Kernel.div(coef, divisor), Kernel.rem(coef, divisor) != 0}
+covered_differs	Decimal	2621	0	1035	sum_sign == 0 -> {tail_sign, true}
+count_differs	Decimal	2633	1180	2425	coef > 0 -> 1
+line_only_in_cover_tool	Decimal	2654	nil	549	{coef1 * pow10(shift), coef2}
+line_only_in_cover_tool	Decimal	2656	nil	771	{coef1, coef2 * pow10(-shift)}
+line_only_in_cover_tool	Decimal	2684	nil	643	rem != 0 ->
+line_only_in_otp	Decimal	2693	47	nil	true ->
+covered_differs	Decimal	2717	0	84	coef == 0 -> :zero
+count_differs	Decimal	2733	863	2026	gap < 0 ->
+line_only_in_otp	Decimal	2739	677	nil	true ->
+count_differs	Decimal	2747	32	677	digits <= 0 ->
+line_only_in_otp	Decimal	2753	617	nil	true ->
+line_only_in_cover_tool	Decimal	2759	nil	573	{:ok, %Decimal{sign: div_sign, coef: coef, exp: 0}}
+line_only_in_cover_tool	Decimal	2794	nil	398	%Decimal{sign: sign1, coef: coef1 - prod, exp: Kernel.min(exp1, exp2)},
+line_only_in_cover_tool	Decimal	2868	nil	1726	exp == target_exp ->
+line_only_in_otp	Decimal	2876	1219	nil	true ->
+line_only_in_cover_tool	Decimal	2880	nil	1219	if increment?(rounding, sign, signif, guard, rest?),
+line_only_in_cover_tool	Decimal	2909	nil	8347	num_digits > precision ->
+line_only_in_otp	Decimal	2915	1152	nil	true ->
+line_only_in_cover_tool	Decimal	2926	nil	7195	if increment?(rounding, sign, signif, guard, rest?),
+count_differs	Decimal	2999	19377	9734	defp context(num, signals \\ []), do: context(num, signals, false)
+line_only_in_otp	Decimal	3094	352	nil	defp exponent_limits(%Decimal{coef: coef} = result, _digits, _context, _unrounded, _sticky?)
+line_only_in_cover_tool	Decimal	3096	nil	352	do: {result, []}
+line_only_in_cover_tool	Decimal	3112	nil	118	{%{result | exp: emax}, [:clamped]}
+line_only_in_cover_tool	Decimal	3115	nil	232	{%{result | exp: etiny(context)}, [:clamped]}
+line_only_in_otp	Decimal	3117	3255	nil	true ->
+line_only_in_cover_tool	Decimal	3118	nil	3255	{result, []}
+line_only_in_cover_tool	Decimal	3133	nil	2122	{overflow_result(result, context), [:overflow, :inexact, :rounded]}
+line_only_in_otp	Decimal	3144	5356	nil	true ->
+line_only_in_cover_tool	Decimal	3145	nil	5356	{result, []}
+line_only_in_cover_tool	Decimal	3163	nil	124	{num, [:subnormal]}
+line_only_in_cover_tool	Decimal	3173	nil	912	cond do
+count_differs	Decimal	3174	361	912	signif == 0 -> [:underflow, :subnormal, :inexact, :rounded, :clamped]
+line_only_in_cover_tool	Decimal	3180	nil	912	{%Decimal{sign: sign, coef: signif, exp: exp + drop}, signals}
+line_only_in_cover_tool	Decimal	3255	nil	1	"#{inspect(key)} must be a non-negative integer or :infinity, got: #{inspect(value)}"
+line_only_in_cover_tool	Decimal	3300	nil	110	{%Decimal{coef: :inf}, rest}
+line_only_in_cover_tool	Decimal	3309	nil	91	{%Decimal{coef: :NaN}, rest}
+line_only_in_cover_tool	Decimal	3319	nil	2375	case after_int do
+count_differs	Decimal	3325	11	2375	total_size == 0 ->
+line_only_in_otp	Decimal	3338	2247	nil	true ->
+line_only_in_cover_tool	Decimal	3344	nil	2236	{%Decimal{coef: coef, exp: exp}, rest}
+line_only_in_cover_tool	Decimal	3365	nil	103	{%Decimal{coef: coef, exp: exp}, rest}
+line_only_in_cover_tool	Decimal	3367	nil	10	_ -> :error
+line_only_in_cover_tool	Decimal	3404	nil	122	binary_part(bin, int_size + 1 + float_size - significant, significant)
+line_only_in_cover_tool	Decimal	3420	nil	683	case rest do
+line_only_in_cover_tool	Decimal	3495	nil	1	"implicit conversion of #{inspect(other)} to Decimal is not allowed. Use Decimal.from_float/1"
+line_only_in_cover_tool	Decimal	3586	nil	12	Decimal.gt?(num, dbl_max(1)) ->
+line_only_in_otp	Decimal	3592	6	nil	true ->
+line_only_in_cover_tool	Decimal	3599	nil	10	Decimal.lt?(num, dbl_max(-1)) ->
+line_only_in_otp	Decimal	3605	5	nil	true ->
+line_only_in_cover_tool	Decimal.Context	96	nil	169	defstruct precision: 34,
+line_only_in_otp	Decimal.Context	145	10966	nil	def set(%Context{} = context) do
+line_only_in_otp	Decimal.Context	182	3	nil	true ->
+line_only_in_cover_tool	Decimal.Error	17	nil	1402	defexception [:signal, :reason]
+line_only_in_otp	Decimal.Macros	5	0	nil	if Version.match?(System.version(), ">= 1.7.0") do
+line_only_in_otp	Decimal.Macros	6	0	nil	quote do
+line_only_in_cover_tool	Inspect.Decimal	3615	nil	0	defimpl Inspect, for: Decimal do
+line_only_in_cover_tool	JSON.Encoder.Decimal	3629	nil	0	defimpl JSON.Encoder, for: Decimal do
+line_only_in_cover_tool	JSON.Encoder.Decimal	3631	nil	2	[?", Decimal.to_string(decimal, :scientific, max_digits: :infinity), ?"]
+line_only_in_cover_tool	String.Chars.Decimal	3621	nil	0	defimpl String.Chars, for: Decimal do

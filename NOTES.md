@@ -1,0 +1,187 @@
+# M0 notes
+
+Results of the M0 prototype defined in `coverage-research/design.md` section 6. Dates are 2026-12-17.
+
+Environment for everything below: Apple M5 Max, 18 cores, 128 GB, macOS (Darwin 27.0.0), Elixir 1.20.5 (compiled with Erlang/OTP 29) and Erlang/OTP 29.2 with the JIT, both from mise. OTP is the stock 29.2 build, without https://github.com/erlang/otp/pull/12444. Other agents were running on the machine the whole time: the 1-minute load average was between 6.3 and 11.9 during every measurement.
+
+## What exists
+
+* `priv/cover_transform.erl`: the parse transform named in `ERL_COMPILER_OPTIONS`. It filters by source path (`COVER_ROOT`, minus `COVER_EXCLUDE`, minus `.exs`) and skips forms that already carry the probe table, then calls `Cover.Transform`.
+* `Cover.Instrument`: places probe markers on the `elixir_v1` definitions.
+* `Cover.Transform`: re-translates with `elixir_erl:debug_info(erlang_v1, ...)`, turns markers into `executable_line`, swaps only the function forms into the original forms and adds the probe table attribute.
+* `Cover.Collect` and `Cover.Report`: `code:get_coverage(cover_id_line, Mod)`, per-line counts, the text report in the format of OTP cover's text analysis (what Mix's `--coverage-format text` writes), the Mix summary table, and `cover/cover.etf` with the raw counts.
+* `Mix.Tasks.Cover` (`mix cover`): runs `mix test --cover` in a child OS process (design 3.1).
+* Tests: golden fixtures with the AST oracle (`test/golden_test.exs`, 3 fixtures), the generative differential test (`test/generative_test.exs`), and `mix cover` end to end on a sample project (`test/mix_cover_test.exs`).
+* `bench/`: setup of decimal, hex_solver and ecto at the pinned SHAs, the `:cover` comparison and its classifier, and the wall time scripts. Raw results are in `bench/results/`.
+
+Usage in a project:
+
+```elixir
+def project, do: [test_coverage: [tool: Cover], ...]
+def cli, do: [preferred_envs: [cover: :test]]
+defp deps, do: [{:cover, path: "...", only: :test, runtime: false}]
+```
+
+## Exit criteria
+
+| Criterion | Result |
+|---|---|
+| Golden fixtures pass | Yes. `basics.ex` (the fixture ported from `verification/golden`), `constructs.ex` and `operators.ex`. The oracle agrees with every annotation, and Cover agrees with every annotated line except a strict list of literal-only bodies (4 + 10 + 2 lines, `*.known.exs`), which design 3.2 says are counted on the `if`/`->`/`def` line. |
+| Generative test: same values and exceptions, counts match the oracle | Yes. 6,300 programs (seed 1 × 300, seeds 2 to 7 × 1,000), 15 inputs each: no semantic difference, no count difference. The test runs 300 programs (seed 1) in `mix test`. |
+| decimal, hex_solver, ecto give the same test results under `mix cover` as plain `mix test` | Yes, apart from two failures that also happen without Cover (below). |
+| Per-line comparison with `:cover`, differences listed with causes | Every difference is classified, none unexplained. Below. |
+| Wall times, median of ≥5 runs | 7 runs each. Below. |
+
+## Test results on the real projects
+
+Test counts are identical in every mode: decimal 358 passed, 53 skipped; hex_solver 225 passed; ecto 1612 passed. Two failures that aren't Cover's show up in some runs of several modes:
+
+* ecto `Ecto.RepoTest` "prepare_for_query" tests fail with "the table identifier does not refer to an existing ETS table". Each test's `setup` runs `_ = PrepareRepo.start_link(...)`, linked to the test process, and ignores `{:error, {:already_started, _}}`. When the test that started the repo exits, the repo and its ETS table can still be stopping while the next test uses it. Plain `mix test test/ecto/repo_test.exs --seed 406742` failed 2 of 4 runs. It fails more often under instrumentation: in the wall time runs, 3 of 7 plain, 3 of 7 `mix test --cover`, 6 of 7 `mix cover`; in the child-only runs, 2 of 7 plain and 5 of 7 child.
+* hex_solver property `union/2 with different version` (`test/hex_solver/constraints/version_test.exs:178`) found `Constraint.union(1.0.0-rc.0, 1.0.0-rc)` returning a range instead of a union, in 3 of 12 full-suite `mix test --cover --seed 0` runs. Generated values differ between runs with the same seed. It failed in none of 15 plain runs and none of 15 Cover runs (8 `mix cover`, 7 child only), but nothing in the failure points at a coverage tool: it's an assertion on `Constraint.union/2`'s return value.
+
+## Comparison with `:cover`
+
+Method: `bench/compare.exs`. `:cover` counts are `cover:analyse(Mod, calls, line)` from `mix test --cover --export-coverage` on the plain build; Cover's are `cover/cover.etf` from `mix cover`, on lines of each module's own source file. Both with `--seed 0`. Two `:cover` runs are compared first, and lines whose counts differ between them are listed as nondeterministic and not compared. hex_solver runs with `--exclude property`: with properties, two `:cover` runs with the same seed differed on 828 of 1,372 lines. All three projects have the same modules in both tools (7, 35, 102).
+
+| | decimal | hex_solver | ecto |
+|---|---|---|---|
+| lines both instrument | 927 | 1,309 | 5,876 |
+| same count | 910 | 1,271 | 5,726 |
+| nondeterministic between two `:cover` runs | 0 | 0 | 45 |
+| different count, both > 0 | 14 | 34 | 102 |
+| one tool 0, the other > 0 | 3 | 4 | 3 |
+| lines only Cover instruments | 92 | 194 | 1,361 |
+| lines only `:cover` instruments | 41 | 63 | 560 |
+
+In all 10 rows where one tool reports 0, it's `:cover` that reports 0 for a line that ran: a `cond` condition evaluated to false (`num == 0 ->`), a call line whose `&` capture never ran (`HexSolver.PartialSolution:184`, where `Enum.reduce/3` ran 922 times), an `or` operator line whose right operand always ran.
+
+Every differing row is assigned a cause by `bench/classify.exs` (source text plus each module's debug info); the "unclassified" group is empty for all three. Raw rows: `bench/results/compare_*.tsv`, grouped with examples: `bench/results/classify_*.txt`.
+
+| Cause | decimal | hex_solver | ecto |
+|---|---|---|---|
+| The same count on a nearby line: `:cover` counts a 2-tuple, list or literal on its clause's line (it has no line in the expanded AST), Cover on the line where the expression starts (a variable or call in it) | 35 | 81 | 761 |
+| A line inside a multi-line expression (call arguments, list or map elements, interpolations): Cover counts calls on lines no earlier probe counted, `:cover` doesn't | 48 | 86 | 731 |
+| Pipeline stage: Cover counts it once its input is evaluated, `:cover` counts the whole pipeline on its last line (README 2.5) | 4 | 35 | 165 |
+| Macro body, or code a macro generates with the macro's own line (`quote bind_quoted:`): Cover doesn't instrument macros | 7 | 1 | 110 |
+| Clause generated for default arguments: Cover skips it, `:cover` counts it on the `def` line | 4 | 12 | 54 |
+| Definitions generated by `defstruct`, `defimpl`, `defprotocol`, `use`: Cover counts them on that line, `:cover` doesn't count `defstruct` | 6 | 23 | 45 |
+| Clause head line `pattern ->`: Cover counts the clause there when its body is a literal | 14 | 17 | 41 |
+| `def` line: `:cover` counts a literal statement (`:ok`) on the clause's line, Cover counts it with the statement before it | 1 | 3 | 27 |
+| `cond` condition: Cover counts each evaluation, `:cover` counts the clause body | 12 | 14 | 12 |
+| `true ->` in `cond`: no probe on a literal condition, its body's line counts | 14 | 12 | 11 |
+| Line with a call and an anonymous function (`&` capture, one-line `fn`): `:cover` counts the function body, Cover counts entries into the line | 0 | 4 | 22 |
+| `for` generator line: `:cover` counts once per element, Cover counts evaluations of the enumerable | 0 | 2 | 20 |
+| Function inlined with `@compile {:inline, ...}`: `:cover` loses counts | 3 | 0 | 11 |
+| `when` line of a multi-line head: `:cover` counts it and the body, Cover only the body | 0 | 0 | 6 |
+| Multi-line `and`/`or`: `:cover` counts the operator line only when the right operand doesn't run, Cover counts every evaluation | 0 | 4 | 5 |
+| `if`/`case` line whose first clause body has no line: `:cover` counts that body there, Cover counts evaluations | 2 | 0 | 4 |
+| `for` line: `:cover` counts the body's runs there (README 3.1 item 2), Cover counts evaluations | 0 | 1 | 1 |
+
+The inlining row was checked against ground truth: in a copy of decimal without `@compile {:inline, adjust_exp: 1}`, BEAM call-count tracing over the same `--seed 0` run counted 13,072 calls to `Decimal.adjust_exp/1`. Cover reports 13,072 on its lines, `:cover` 8,779.
+
+## Wall times
+
+`bench/bench.sh`: whole-command wall time, 7 rounds, each round running plain `mix test`, `mix test --cover` and `mix cover` once per project, so load changes hit every mode. All builds were compiled before the first round. `--seed 0`, full test suites (hex_solver with properties). Raw: `bench/results/wall_times.tsv`, summary by `bench/summarize.exs`.
+
+| project | plain | `mix test --cover` | `mix cover` |
+|---|---|---|---|
+| decimal | 1.81 s | 2.08 s (1.15x) | 2.09 s (1.16x) |
+| hex_solver | 2.47 s | 2.61 s (1.06x) | 2.78 s (1.13x) |
+| ecto | 3.27 s | 3.83 s (1.17x) | 3.83 s (1.17x) |
+
+Medians; load average 7.1 to 11.9. `mix test --cover` exits 3 on hex_solver and ecto because their coverage is under Mix's default 90% threshold; the time is the same either way.
+
+`mix cover` isn't faster than `mix test --cover` here, unlike the 0.98x to 1.00x the research prototype measured (README 5.2). The prototype ran `mix test` directly. To separate the parent VM, `bench/child_only.sh` times the child's command with the same environment, without the parent, against plain `mix test` (7 rounds, load 6.3 to 8.1, `bench/results/child_only.tsv`):
+
+| project | plain | child only |
+|---|---|---|
+| decimal | 1.54 s | 1.65 s (1.07x) |
+| hex_solver | 2.44 s | 2.42 s (1.00x) |
+| ecto | 3.32 s | 3.50 s (1.05x) |
+
+So the instrumented test run costs 1.00x to 1.07x, and the parent `mix cover` VM (Mix start, project and dep loading, then waiting) adds roughly 0.2 to 0.4 s, which is the extra VM start design 3.1 expected. The two sessions ran at different loads, so the parent cost is an estimate from the difference of the two ratios, not a direct measurement.
+
+Other costs:
+
+* Compiling: ecto `mix compile --force` (project only), 5 interleaved runs each, median 1.03 s plain and 1.25 s with the transform (1.22x), load 7.3 to 7.6 (`bench/results/compile_ecto.tsv`). The transform translates each module a second time and the forms go through `erl_lint` (README 2.8).
+* Beam size: total `.beam` bytes of the project's own ebin, plain vs `_build/cover_test`: decimal 260,068 → 281,176 (+8.1%), hex_solver 458,588 → 486,384 (+6.1%), ecto 1,963,616 → 2,102,780 (+7.1%).
+* The first `mix cover` compiles every dep into `_build/cover_test` once.
+
+## Answers to the open questions
+
+### Design 3.1: does `MIX_BUILD_PATH` keep deps and the project consistent?
+
+Yes. `MIX_BUILD_PATH=_build/cover_test` gives the child its own deps, project and consolidated protocols, and Mix's staleness tracking works inside it: later runs recompile nothing. `_build/test` is never touched (`test/mix_cover_test.exs` checks it). Three things in 3.1 didn't work as written:
+
+1. `ERL_LIBS` alone doesn't make the transform available. Mix prunes code paths that aren't deps before compiling (`compile.all.ex:53`), so the child VM loads the module at start with `-eval code:ensure_loaded(cover_transform)` in `ELIXIR_ERL_OPTIONS`. A loaded module stays loaded after its path is removed.
+2. The transform can't be a module of the Cover package (`src/`): when the child compiles the `cover` dep, Mix purges a module before compiling a source file of the same name (`compile.erlang.ex:95`), and then no parse transform is loaded. It lives in `priv/cover_transform.erl`, and `mix cover` compiles it into the child's build.
+3. rebar3 doesn't see the child's `ERL_LIBS`: Mix sets `ERL_LIBS=<build>/lib` for it (`deps.compile.ex:357`), and rebar3 inherits `ERL_COMPILER_OPTIONS`, so Erlang deps (ecto's `telemetry`) failed with "undefined parse transform". `mix cover` also copies the transform to `<build>/lib/cover_transform/ebin`.
+
+The build has a stamp with a digest of the transform's source and of `Cover.Transform` and `Cover.Instrument`. When it changes, `mix cover` deletes the project's own apps from the build so they're instrumented again.
+
+### Design 3.3: do the forms from `debug_info(erlang_v1, ...)` match what `compile/2` produces?
+
+Yes, for every module tried: all modules of decimal, hex_solver and ecto (including consolidated protocols, `defimpl`, `@compile {:inline, ...}` and `use GenServer`), the fixtures (including `@on_load`), and the 6,300 generated programs. Only the forms of instrumented functions are taken from the re-translation; every other form of the original module is kept, including `__info__/1` with the real exports MD5, attributes, `-file` and specs. The transform checks that every probe placed in the Elixir AST is found exactly once in the translated forms and raises otherwise. That check found the one case where they don't match: Elixir drops unreachable private functions, so those aren't instrumented.
+
+Elixir calls the transform twice per module, the second time on the first call's output, as README 9.5 says. The probe table attribute marks forms already instrumented.
+
+### Design 3.5: where does the side table live?
+
+In a module attribute, `-cover_probes({1, Files, Probes})`, inserted after the `-module` attribute: `Files` is a tuple of source paths (the module's own file first), and element `Id` of `Probes` is `{FileIndex, Line}`. I chose it over a generated `__cover__/0` because it adds no exported function (`module_info(:exports)`, `__info__(:functions)` and `function_exported?/3` don't change), and it can be read from a beam that isn't loaded (`beam_lib:chunks(Beam, [attributes])`), which the report needs for modules no test loaded. It's regenerated with the module, including on protocol consolidation, because the transform runs again then.
+
+Two things about collection the design didn't anticipate:
+
+* `code:get_coverage(cover_id_line, Mod)` returns `[{Id, Count}]`, not `{{Id, Line}, Count}`.
+* An id can appear several times: the compiler copies a probe into every caller of an inlined function, and into blocks it duplicates for different paths through a clause (seen in `HexSolver.PackageLister`). Each copy has its own counter, so counts are summed per id. Before that fix, Cover reported 0 for lines that ran 227 times.
+
+## Line counting as built
+
+A line's count is the number of times execution entered it. This goes beyond the probe list in design 3.2 in ways the golden and generative tests forced:
+
+* A call on a line that no earlier probe on the same path counted gets a probe after its first argument is evaluated (a pipeline stage counts once its input exists; a multi-line argument counts when it's reached). This is the "after" marker `:cover_probe.hit(Id, Expr)`, which becomes `begin V = Expr, executable_line, V end` with a unique variable.
+* A branching construct (`case`, `cond`, `try`, `receive`, `with`, `for`, `fn`) that starts on such a line gets a probe before it, so the line counts its evaluations, not one clause's.
+* A `case` whose own line comes after its subject's first line (the operator line of a multi-line `&&`/`||`) counts that line once the subject is evaluated. This means `end || id(x)` counts every time the `||` runs, the same as `x || id(x)` on one line (README 2.6); README 3.1 item 4 had called that a false positive. It was needed to count a line once per evaluation when `&&`/`||` nest on one line.
+* A probe is skipped when an earlier probe on the same path counted its line. When a probe that runs on every path lands on a line that an earlier branch may have counted, the earlier branch's probe is removed. A probe inside a branch never removes earlier ones, so a line that ran is never reported as 0. The cost is that a line can be counted twice in one evaluation when it has probes in two branches at different nesting levels; the generative test didn't produce such a case after the fixes.
+* A clause body that is a variable from a macro's context (the pass-through clause of `||`) gets no probe.
+* Macros, default-argument clauses and unreachable functions get no probes.
+
+With these rules a line's count is a sum over its probes, which stays correct on OTP without PR 12444, where adjacent probes on one line share a counter.
+
+## What doesn't work, or isn't done
+
+* Literal-only bodies (`else :default`, `-> :ok`, a literal `def` body after a multi-line guard) are counted on the line of their clause, as design 3.2 says. The known-difference lists in `test/fixtures/golden/*.known.exs` pin these lines (`TODO` for design 7.3).
+* Modules compiled without debug info aren't instrumented: Elixir passes `{debug_info, {elixir_erl, none}}` to the transform, so there are no definitions to read, and the module is missing from the report without a message. (`mix test` compiles test files without debug info, which the tests had to turn back on for fixtures.)
+* Probes in code from other files under the project root (`location: :keep`, EEx templates) are placed and stored with their file, but the text report shows only each module's own source file, so those lines appear nowhere. Not tested on a real case.
+* Code a macro generates with the macro's own line (`quote bind_quoted:` assignments) is counted on the macro's line at runtime, for example `Decimal` line 244 with 15,333.
+* A `defstruct` line counts calls to the generated `__struct__/0,1`, so a struct only built with `%S{}` literals (expanded at compile time) shows its `defstruct` line as 0, for example `HexSolver.Assignment` line 6. `:cover` reports no line there. Whether to skip definitions a macro generates (`context:` in the definition's metadata) is a decision for design 3.2.
+* `mix cover` needs `test_coverage: [tool: Cover]` and `preferred_envs: [cover: :test]`. `mix test --cover` with `tool: Cover` stops with a message pointing to `mix cover`, because the VM isn't in `line_counters` mode.
+* The child inherits `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS` and `COVER_*`, so a test that starts `mix` or `elixir` in a subprocess gets them too. None of the three projects does.
+* Elixir 1.20.5's `mix test` has no `--coverage-format`; Cover always writes text. The summary is colored with Mix's default threshold of 90% but never fails the run (thresholds are M1).
+* Umbrella projects, partitions, HTML and lcov aren't done (out of M0 scope).
+
+## Workarounds and the Elixir changes they wait for
+
+Each is marked in the code with a `TODO` naming the design section 7 item:
+
+* 7.1 (supported instrumentation hook): the parse transform (`priv/cover_transform.erl`), the second-call check, re-translation through `debug_info(erlang_v1, ...)` (`lib/cover/transform.ex`), the build preparation for `ERL_LIBS` and rebar3 (`lib/mix/tasks/cover.ex`), and the tests overriding Elixir's cached `ERL_COMPILER_OPTIONS` (`test/support/helpers.ex`).
+* 7.2 (Mix support for instrumenting test tools): the child VM, the separate build path and setting `+JPcover line_counters` in `ELIXIR_ERL_OPTIONS` (`lib/mix/tasks/cover.ex`).
+* 7.3 (positions for keywords and operands): literal bodies counted on their clause's line (`lib/cover/instrument.ex`).
+
+## Rerunning
+
+```console
+mix test                                        # fixtures, generative (300 programs), mix cover end to end
+GEN_PROGRAMS=1000 GEN_SEED=2 mix test test/generative_test.exs
+WORK_DIR=/some/dir bench/setup.sh               # clones and compiles decimal, hex_solver, ecto
+WORK_DIR=/some/dir ROUNDS=7 bench/bench.sh > wall_times.tsv && elixir bench/summarize.exs wall_times.tsv
+WORK_DIR=/some/dir ROUNDS=7 bench/child_only.sh > child_only.tsv && elixir bench/summarize.exs child_only.tsv
+
+cd /some/dir/decimal
+MIX_ENV=test mix test --cover --export-coverage a --seed 0
+MIX_ENV=test mix test --cover --export-coverage b --seed 0
+COVER_TOOL=cover MIX_ENV=test mix cover --seed 0
+elixir COVER/bench/compare.exs cover/a.coverdata cover/b.coverdata > compare.tsv
+elixir COVER/bench/classify.exs compare.tsv _build/test/lib/decimal/ebin
+```
+
+For hex_solver add `--exclude property` to the three test commands.

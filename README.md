@@ -1,21 +1,30 @@
 # Cover
 
-**TODO: Add description**
-
-## Installation
-
-If [available in Hex](https://hex.pm/docs/publish), the package can be installed
-by adding `cover` to your list of dependencies in `mix.exs`:
+Line coverage for Elixir, placed from the expanded Elixir AST and counted by
+the VM's native line counters. M0 prototype of
+`coverage-research/design.md`; results and limitations are in
+[NOTES.md](NOTES.md).
 
 ```elixir
-def deps do
-  [
-    {:cover, "~> 0.1.0"}
-  ]
+# mix.exs
+def project do
+  [test_coverage: [tool: Cover], ...]
+end
+
+def cli do
+  [preferred_envs: [cover: :test]]
+end
+
+defp deps do
+  [{:cover, path: "...", only: :test, runtime: false}]
 end
 ```
 
-Documentation can be generated with [ExDoc](https://github.com/elixir-lang/ex_doc)
-and published on [HexDocs](https://hexdocs.pm). Once published, the docs can
-be found at <https://hexdocs.pm/cover>.
+```console
+mix cover [mix test arguments]
+```
 
+`mix cover` runs `mix test --cover` in a child VM that compiles the project
+into `_build/cover_test` with Cover's parse transform, and writes a text
+report per module to `cover/` in the format of `mix test --cover
+--coverage-format text`.

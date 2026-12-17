@@ -1,0 +1,303 @@
+modules: :cover 35, Cover 35, both 35
+lines instrumented by both: 1309
+  count_differs: 34
+  covered_differs: 4
+  line_only_in_cover_tool: 194
+  line_only_in_otp: 63
+  same: 1271
+
+line_only_in_otp	HexSolver	61	3	nil	def run(registry, dependencies, locked, overrides, opts \\ []) do
+line_only_in_cover_tool	HexSolver.Assignment	6	nil	0	defstruct term: nil,
+line_only_in_otp	HexSolver.Case	8	12	nil	using do
+line_only_in_cover_tool	HexSolver.Case	50	nil	0	StreamData.bind(StreamData.member_of(~w(> >= < <= == ~>)), fn operator ->
+line_only_in_cover_tool	HexSolver.Case	55	nil	0	StreamData.map(
+line_only_in_cover_tool	HexSolver.Case	56	nil	0	StreamData.list_of(term, min_length: 1, max_length: 2),
+line_only_in_cover_tool	HexSolver.Case	61	nil	0	StreamData.list_of(intersection, min_length: 1, max_length: 3),
+line_only_in_cover_tool	HexSolver.Case	62	nil	0	fn intersections ->
+line_only_in_cover_tool	HexSolver.Case	76	nil	1	|> File.read!()
+line_only_in_cover_tool	HexSolver.Case	77	nil	1	|> Jason.decode!()
+count_differs	HexSolver.Case	80	77735	1	for {package, versions} <- registry,
+line_only_in_cover_tool	HexSolver.Case	83	nil	77735	Enum.map(dependencies, fn {package, dependency} ->
+line_only_in_cover_tool	HexSolver.Case	91	nil	1	|> Enum.shuffle()
+count_differs	HexSolver.Case	94	77735	1	for(
+line_only_in_cover_tool	HexSolver.Case	95	nil	1	{_package, versions} <- registry,
+line_only_in_cover_tool	HexSolver.Case	97	nil	77735	do: Version.parse!(version)
+line_only_in_cover_tool	HexSolver.Case	99	nil	1	|> Enum.uniq()
+line_only_in_cover_tool	HexSolver.Case	100	nil	1	|> Enum.shuffle()
+count_differs	HexSolver.Case	103	162797	1	for {_package, versions} <- registry,
+line_only_in_cover_tool	HexSolver.Case	109	nil	1	|> Enum.uniq()
+line_only_in_cover_tool	HexSolver.Case	110	nil	1	|> Enum.shuffle()
+line_only_in_cover_tool	HexSolver.Case	143	nil	0	incompatibility
+line_only_in_cover_tool	HexSolver.Case	144	nil	0	|> do_packages_in_incompatibility()
+line_only_in_cover_tool	HexSolver.Case	177	nil	119	constraint: to_constraint(requirement),
+line_only_in_cover_tool	HexSolver.Case	192	nil	15	constraint: to_constraint(requirement),
+line_only_in_cover_tool	HexSolver.Case	195	nil	15	dependencies: to_dependencies(dependencies)
+line_only_in_cover_tool	HexSolver.Case	206	nil	16	version: HexSolver.Requirement.to_constraint!(version),
+line_only_in_cover_tool	HexSolver.Case	217	nil	2	version: HexSolver.Requirement.to_constraint!(version),
+line_only_in_cover_tool	HexSolver.Case	261	nil	0	Task.async(fn ->
+line_only_in_cover_tool	HexSolver.Case	302	nil	0	Task.async(fn ->
+line_only_in_cover_tool	HexSolver.Constraint	134	nil	37	not allows?(range, version) ->
+line_only_in_otp	HexSolver.Constraint	146	29	nil	true ->
+line_only_in_cover_tool	HexSolver.Constraint	157	nil	375	cond do
+count_differs	HexSolver.Constraint	158	208	375	not Range.allows_lower?(left, right) ->
+line_only_in_otp	HexSolver.Constraint	166	166	nil	true ->
+line_only_in_cover_tool	HexSolver.Constraint	176	nil	375	cond do
+count_differs	HexSolver.Constraint	177	299	375	not Range.allows_higher?(left, right) ->
+line_only_in_otp	HexSolver.Constraint	185	73	nil	true ->
+count_differs	HexSolver.Constraint	204	4	23	Range.strictly_lower?(union_range, range) ->
+line_only_in_cover_tool	HexSolver.Constraint	205	nil	4	{:cont, {range, acc}}
+line_only_in_cover_tool	HexSolver.Constraint	208	nil	2	{:halt, {range, acc}}
+line_only_in_otp	HexSolver.Constraint	210	17	nil	true ->
+line_only_in_cover_tool	HexSolver.Constraint	341	nil	3402	list == [] ->
+line_only_in_otp	HexSolver.Constraint	347	3369	nil	true ->
+line_only_in_cover_tool	HexSolver.Constraint	348	nil	3369	list
+count_differs	HexSolver.Constraint	349	662	3369	|> Enum.sort(&(compare(&1, &2) in [:lt, :eq]))
+line_only_in_cover_tool	HexSolver.Constraint	350	nil	3369	|> Enum.reduce([], fn constraint, acc ->
+count_differs	HexSolver.Constraint	354	3369	4008	acc == [] ->
+line_only_in_cover_tool	HexSolver.Constraint	355	nil	3369	[constraint]
+count_differs	HexSolver.Constraint	357	161	639	not allows_any?(previous, constraint) and
+count_differs	HexSolver.Constraint	358	639	478	not adjacent?(previous, constraint) ->
+line_only_in_cover_tool	HexSolver.Constraint	359	nil	456	[constraint | acc]
+line_only_in_otp	HexSolver.Constraint	361	183	nil	true ->
+line_only_in_cover_tool	HexSolver.Constraint	366	nil	3369	|> Enum.reverse()
+line_only_in_otp	HexSolver.Constraint	416	553	nil	true ->
+count_differs	HexSolver.Constraint	590	89	248	allows_any?(left, right) ->
+line_only_in_otp	HexSolver.Constraint	597	48	nil	true ->
+line_only_in_cover_tool	HexSolver.Constraint	616	nil	136	Range.strictly_lower?(right, left) ->
+line_only_in_otp	HexSolver.Constraint	622	90	nil	true ->
+line_only_in_cover_tool	HexSolver.Constraint	649	nil	36	case intersect(left, right) do
+count_differs	HexSolver.Constraint	674	237	258	(left.min != nil and left.min == right.max and (left.include_min or right.include_max)) or
+line_only_in_cover_tool	HexSolver.Constraints.Empty	4	nil	56	defstruct []
+line_only_in_cover_tool	HexSolver.Constraints.Range	19	nil	261	defstruct min: nil,
+line_only_in_otp	HexSolver.Constraints.Range	40	1278	nil	true ->
+line_only_in_otp	HexSolver.Constraints.Range	57	976	nil	true ->
+count_differs	HexSolver.Constraints.Range	141	5	6091	minimum_version?(min) -> {nil, false}
+count_differs	HexSolver.Constraints.Range	155	15	5597	minimum_version?(max) -> :empty
+line_only_in_cover_tool	HexSolver.Constraints.Range	194	nil	5514	predecessor(max) != min ->
+line_only_in_otp	HexSolver.Constraints.Range	203	13	nil	true ->
+line_only_in_cover_tool	HexSolver.Constraints.Union	13	nil	48	defstruct ranges: []
+line_only_in_otp	HexSolver.Failure	6	19	nil	def write(root, opts \\ []) do
+count_differs	HexSolver.Failure	25	66	21	|> Enum.map(fn {number, _message} -> number end)
+line_only_in_cover_tool	HexSolver.Failure	26	nil	21	|> Enum.filter(&is_integer/1)
+line_only_in_cover_tool	HexSolver.Failure	49	nil	74	derivations
+line_only_in_cover_tool	HexSolver.Failure	50	nil	74	|> count_derivations(conflict)
+line_only_in_otp	HexSolver.Failure	61	58	nil	defp visit(state, incompatibility, conclusion? \\ false) do
+line_only_in_cover_tool	HexSolver.Failure	78	nil	0	Incompatibility.to_string_and(conflict, other,
+line_only_in_cover_tool	HexSolver.Failure	90	nil	1	if conflict_line do
+line_only_in_cover_tool	HexSolver.Failure	96	nil	1	state
+line_only_in_cover_tool	HexSolver.Failure	97	nil	1	|> visit(without_line)
+line_only_in_cover_tool	HexSolver.Failure	111	nil	1	state
+line_only_in_cover_tool	HexSolver.Failure	112	nil	1	|> visit(first)
+line_only_in_cover_tool	HexSolver.Failure	113	nil	1	|> visit(second)
+line_only_in_otp	HexSolver.Failure	116	4	nil	true ->
+line_only_in_cover_tool	HexSolver.Failure	117	nil	4	state
+line_only_in_cover_tool	HexSolver.Failure	118	nil	4	|> visit(conflict, _conclusion? = true)
+line_only_in_cover_tool	HexSolver.Failure	119	nil	4	|> add_line()
+line_only_in_cover_tool	HexSolver.Failure	120	nil	4	|> visit(other)
+line_only_in_cover_tool	HexSolver.Failure	123	nil	4	conjunction,
+line_only_in_cover_tool	HexSolver.Failure	142	nil	1	Incompatibility.to_string_and(ext, derived,
+line_only_in_cover_tool	HexSolver.Failure	164	nil	12	state
+line_only_in_cover_tool	HexSolver.Failure	165	nil	12	|> visit(collapsed_derived)
+line_only_in_otp	HexSolver.Failure	175	18	nil	true ->
+line_only_in_cover_tool	HexSolver.Failure	176	nil	18	state
+line_only_in_cover_tool	HexSolver.Failure	177	nil	18	|> visit(derived)
+line_only_in_cover_tool	HexSolver.Failure	205	nil	6	%{
+line_only_in_otp	HexSolver.Failure	215	4	nil	defp add_line(state, message \\ nil) do
+line_only_in_cover_tool	HexSolver.Failure	259	nil	21	ansi: Keyword.get(opts, :ansi, false)
+line_only_in_cover_tool	HexSolver.Incompatibility	8	nil	0	defstruct terms: [], cause: nil
+line_only_in_cover_tool	HexSolver.Incompatibility	37	nil	49	|> Enum.reduce(%{}, fn term, map ->
+line_only_in_cover_tool	HexSolver.Incompatibility	41	nil	49	|> Map.values()
+count_differs	HexSolver.Incompatibility	42	107	49	|> Enum.group_by(& &1.package_range.name)
+count_differs	HexSolver.Incompatibility	43	101	49	|> Enum.flat_map(fn {_name, terms} -> merge_repos(terms) end)
+line_only_in_otp	HexSolver.Incompatibility	57	65	nil	{[positive | positives], negative} ->
+count_differs	HexSolver.Incompatibility	58	3	65	[Enum.reduce(negative, positive, &Term.intersect(&2, &1)) | positives]
+line_only_in_otp	HexSolver.Incompatibility	66	3	nil	def to_string(incompatibilty, opts \\ [])
+line_only_in_otp	HexSolver.Incompatibility	180	0	nil	def to_string_and(left, right, opts \\ [])
+line_only_in_cover_tool	HexSolver.Incompatibility	197	nil	36	cond do
+line_only_in_cover_tool	HexSolver.Incompatibility	198	nil	36	requires_both = try_requires_both(left, right, opts) ->
+line_only_in_otp	HexSolver.Incompatibility	207	15	nil	true ->
+line_only_in_cover_tool	HexSolver.Incompatibility	209	nil	15	to_string(left, opts),
+line_only_in_cover_tool	HexSolver.Incompatibility	210	nil	15	maybe_line(opts[:left_line]),
+line_only_in_cover_tool	HexSolver.Incompatibility	212	nil	15	to_string(right, opts),
+line_only_in_cover_tool	HexSolver.Incompatibility	213	nil	15	maybe_line(opts[:right_line])
+count_differs	HexSolver.Incompatibility	234	14	7	|> Enum.reject(& &1.positive)
+count_differs	HexSolver.Incompatibility	239	14	7	|> Enum.reject(& &1.positive)
+line_only_in_cover_tool	HexSolver.Incompatibility	245	nil	7	terse_every(left_positive, opts),
+line_only_in_cover_tool	HexSolver.Incompatibility	247	nil	7	cause_verb(dependency?),
+line_only_in_cover_tool	HexSolver.Incompatibility	250	nil	7	maybe_line(opts[:left_line]),
+line_only_in_cover_tool	HexSolver.Incompatibility	253	nil	7	maybe_line(opts[:right_line])
+line_only_in_cover_tool	HexSolver.Incompatibility	274	nil	21	cond do
+count_differs	HexSolver.Incompatibility	282	14	5	Term.satisfies?(Term.inverse(right_negative), left_positive) ->
+line_only_in_otp	HexSolver.Incompatibility	285	9	nil	true ->
+line_only_in_cover_tool	HexSolver.Incompatibility	292	nil	12	if length(prior_positives) > 1 do
+line_only_in_cover_tool	HexSolver.Incompatibility	301	nil	12	bright_term_abs(prior_negative, opts),
+line_only_in_cover_tool	HexSolver.Incompatibility	302	nil	12	maybe_line(prior_line),
+line_only_in_cover_tool	HexSolver.Incompatibility	304	nil	12	cause_verb(latter)
+count_differs	HexSolver.Incompatibility	309	24	12	|> Enum.reject(& &1.positive)
+line_only_in_cover_tool	HexSolver.Incompatibility	312	nil	12	[buffer, " ", latter_string, maybe_line(latter_line)]
+line_only_in_cover_tool	HexSolver.Incompatibility	342	nil	2	case positives do
+line_only_in_otp	HexSolver.Incompatibility	343	2	nil	[positive] ->
+line_only_in_cover_tool	HexSolver.Incompatibility	344	nil	2	[terse_every(positive, opts), " ", cause_verb(prior), " "]
+line_only_in_cover_tool	HexSolver.Incompatibility	353	nil	2	maybe_line(prior_line),
+line_only_in_cover_tool	HexSolver.Incompatibility	364	nil	2	[buffer, maybe_line(latter_line)]
+line_only_in_cover_tool	HexSolver.Incompatibility	391	nil	148	{:cont, term}
+line_only_in_cover_tool	HexSolver.Incompatibility	394	nil	148	{:cont, found}
+line_only_in_otp	HexSolver.Incompatibility	435	139	nil	defp bright_term_abs(term, opts),
+line_only_in_cover_tool	HexSolver.Incompatibility	436	nil	139	do: [bright(Term.to_string(term_abs(term)), opts), optional(term)]
+line_only_in_cover_tool	HexSolver.PackageLister	7	nil	3	defstruct registry: nil,
+line_only_in_cover_tool	HexSolver.PackageLister	23	nil	99	root_parents: root_parents(root_dependencies),
+line_only_in_otp	HexSolver.PackageLister	60	119	nil	%{^key => candidates} ->
+line_only_in_cover_tool	HexSolver.PackageLister	61	nil	119	{lister, candidates}
+line_only_in_cover_tool	HexSolver.PackageLister	67	nil	429	case versions do
+line_only_in_otp	HexSolver.PackageLister	80	373	nil	def dependencies_as_incompatibilities(%PackageLister{} = lister, package_repo, package, version) do
+line_only_in_cover_tool	HexSolver.PackageLister	88	nil	373	|> Enum.sort()
+line_only_in_cover_tool	HexSolver.PackageLister	89	nil	373	|> Enum.reject(fn {_dependency, %{label: label}} ->
+line_only_in_cover_tool	HexSolver.PackageLister	92	nil	373	|> Enum.reject(fn {dependency, _} ->
+line_only_in_cover_tool	HexSolver.PackageLister	103	nil	373	Enum.map_reduce(dependencies, lister, fn {dependency,
+line_only_in_cover_tool	HexSolver.PackageLister	145	nil	1	{nil, lister}
+line_only_in_cover_tool	HexSolver.PackageLister	147	nil	376	{Incompatibility.new([package_term, dependency_term], :dependency), lister}
+count_differs	HexSolver.PackageLister	155	377	373	|> Enum.filter(fn {_dependency, %{prefetch: prefetch}} -> prefetch end)
+count_differs	HexSolver.PackageLister	156	372	373	|> MapSet.new(fn {dependency, %{repo: repo}} -> {repo, dependency} end)
+line_only_in_cover_tool	HexSolver.PackageLister	165	nil	373	Enum.reduce(incompatibilities, already_returned, fn incompatibility, already_returned ->
+line_only_in_cover_tool	HexSolver.PackageLister	167	nil	376	case incompatibility do
+line_only_in_cover_tool	HexSolver.PackageLister	184	nil	373	{lister, incompatibilities}
+line_only_in_otp	HexSolver.PackageLister	190	302	nil	defp lower_bound(lister, _run, -1, _last) do
+line_only_in_cover_tool	HexSolver.PackageLister	191	nil	302	{lister, nil}
+line_only_in_otp	HexSolver.PackageLister	204	321	nil	defp upper_bound(lister, run, index) when index == tuple_size(run.versions) do
+line_only_in_cover_tool	HexSolver.PackageLister	205	nil	321	{lister, nil}
+line_only_in_otp	HexSolver.PackageLister	223	95	nil	%{^dependency => %{repo: repo, constraint: constraint, optional: optional, label: label}} ->
+line_only_in_otp	HexSolver.PackageLister	226	41	nil	%{} ->
+line_only_in_cover_tool	HexSolver.PackageLister	227	nil	41	{lister, false}
+line_only_in_otp	HexSolver.PackageLister	239	463	nil	%{^key => result} ->
+line_only_in_cover_tool	HexSolver.PackageLister	240	nil	463	{lister, result}
+line_only_in_cover_tool	HexSolver.PackageLister	255	nil	5	{lister, {:ok, [@version_1]}}
+line_only_in_otp	HexSolver.PackageLister	267	215	nil	defp strip_build(lister, repo, package, versions) do
+line_only_in_cover_tool	HexSolver.PackageLister	273	nil	4	{stripped, Map.put(build_versions, {repo, package, stripped}, version)}
+line_only_in_cover_tool	HexSolver.PackageLister	275	nil	328	{stripped, build_versions}
+line_only_in_cover_tool	HexSolver.PackageLister	279	nil	215	{%{lister | build_versions: build_versions}, {:ok, Enum.uniq(versions)}}
+line_only_in_otp	HexSolver.PackageLister	291	129	nil	%{^key => result} ->
+line_only_in_cover_tool	HexSolver.PackageLister	292	nil	129	{lister, result}
+line_only_in_otp	HexSolver.PackageLister	300	94	nil	defp uncached_dependencies(%PackageLister{} = lister, _repo, "$root", @version_1) do
+line_only_in_cover_tool	HexSolver.PackageLister	305	nil	18	[%{repo: nil, name: "$lock", constraint: @version_1, optional: false, label: "$lock"}]
+line_only_in_cover_tool	HexSolver.PackageLister	313	nil	94	{:ok, dependency_map(lock_dependency ++ root_dependencies)}
+line_only_in_otp	HexSolver.PackageLister	316	17	nil	defp uncached_dependencies(%PackageLister{locked: locked}, _repo, "$lock", @version_1) do
+count_differs	HexSolver.PackageLister	318	18	17	Map.new(locked, fn dependency ->
+line_only_in_cover_tool	HexSolver.PackageLister	339	nil	264	registry_version(lister, repo, package, version)
+line_only_in_cover_tool	HexSolver.PackageLister	355	nil	382	prefetch: Map.get(dependency, :prefetch, true)
+line_only_in_cover_tool	HexSolver.PackageRange	7	nil	4	defstruct repo: nil,
+line_only_in_cover_tool	HexSolver.PartialSolution	7	nil	0	defstruct assignments: [],
+line_only_in_otp	HexSolver.PartialSolution	14	0	nil	def relation(%PartialSolution{} = solution, %Term{} = term, opts \\ []) do
+line_only_in_otp	HexSolver.PartialSolution	38	364	nil	def satisfies?(%PartialSolution{} = solution, %Term{} = term, opts \\ []) do
+line_only_in_otp	HexSolver.PartialSolution	42	0	nil	def satisfier(%PartialSolution{} = solution, term, opts \\ []) do
+line_only_in_cover_tool	HexSolver.PartialSolution	49	nil	462	|> Enum.reverse()
+count_differs	HexSolver.PartialSolution	50	3731	462	|> Enum.filter(&(&1.term.package_range.name == name))
+line_only_in_cover_tool	HexSolver.PartialSolution	51	nil	462	|> Enum.reduce_while(%PartialSolution{}, fn assignment, partial ->
+line_only_in_cover_tool	HexSolver.PartialSolution	55	nil	462	{:halt, {:satisfier, assignment}}
+line_only_in_cover_tool	HexSolver.PartialSolution	57	nil	169	{:cont, partial}
+line_only_in_otp	HexSolver.PartialSolution	119	882	nil	defp assign(solution, term, incompatibility) do
+line_only_in_cover_tool	HexSolver.PartialSolution	128	nil	882	{assignment, solution}
+line_only_in_cover_tool	HexSolver.PartialSolution	172	nil	1050	|> Map.get(name, %{})
+line_only_in_cover_tool	HexSolver.PartialSolution	173	nil	1050	|> Map.pop(repo)
+line_only_in_cover_tool	HexSolver.PartialSolution	176	nil	1050	if old_assignment do
+covered_differs	HexSolver.PartialSolution	184	0	922	Enum.reduce(Map.values(negatives), assignment, &Assignment.intersect(&2, &1))
+line_only_in_cover_tool	HexSolver.PartialSolution	199	nil	460	|> Map.values()
+count_differs	HexSolver.PartialSolution	200	1356	460	|> Enum.reject(&Map.has_key?(solution.decisions, &1.term.package_range.name))
+count_differs	HexSolver.PartialSolution	201	599	460	|> Enum.reject(& &1.term.optional)
+line_only_in_otp	HexSolver.Registry.Process	38	333	nil	def put(repo \\ nil, package, version, dependencies) do
+line_only_in_cover_tool	HexSolver.Registry.Process	44	nil	352	Enum.map(dependencies, fn
+line_only_in_cover_tool	HexSolver.Registry.Process	49	nil	173	constraint: HexSolver.Requirement.to_constraint!(requirement),
+line_only_in_cover_tool	HexSolver.Registry.Process	63	nil	61	constraint: HexSolver.Requirement.to_constraint!(requirement),
+line_only_in_cover_tool	HexSolver.Registry.Process	88	nil	0	Enum.filter(dependencies, fn %{repo: repo, name: package} ->
+line_only_in_cover_tool	HexSolver.Registry.Process	114	nil	0	Enum.reject(dependencies, fn %{repo: repo, name: package} ->
+line_only_in_cover_tool	HexSolver.Registry.Process	146	nil	0	Process.get({__MODULE__, :dependencies, repo, package, version})
+line_only_in_otp	HexSolver.Registry.Process	161	0	nil	{{__MODULE__, :versions, _repo, _package}, _versions} = record ->
+line_only_in_cover_tool	HexSolver.Registry.Process	162	nil	0	[record]
+line_only_in_otp	HexSolver.Registry.Process	164	0	nil	{{__MODULE__, :dependencies, _repo, _package, _version}, _dependencies} = record ->
+line_only_in_cover_tool	HexSolver.Registry.Process	165	nil	0	[record]
+line_only_in_cover_tool	HexSolver.Registry.Process	198	nil	0	Enum.filter(dependencies, fn %{repo: repo, name: package} ->
+line_only_in_cover_tool	HexSolver.Registry.Process	207	nil	0	Enum.map(dependencies, fn %{
+line_only_in_otp	HexSolver.Requirement	18	1	nil	def to_constraint(%Elixir.Version{} = version) do
+line_only_in_cover_tool	HexSolver.Requirement	19	nil	1	{:ok, version}
+line_only_in_cover_tool	HexSolver.Requirement	46	nil	3363	Enum.reduce(acc, {[], []}, fn
+line_only_in_otp	HexSolver.Requirement	47	3931	nil	{:ok, constraint}, {constraints, disjoint} ->
+line_only_in_cover_tool	HexSolver.Requirement	48	nil	3931	{[Range.normalize(constraint) | constraints], disjoint}
+line_only_in_otp	HexSolver.Requirement	50	32	nil	{:disjoint, left, right}, {constraints, disjoint} ->
+line_only_in_cover_tool	HexSolver.Requirement	51	nil	32	{constraints, [{left, right} | disjoint]}
+line_only_in_otp	HexSolver.Requirement	73	3963	nil	defp take_intersection([op, version | rest], acc) do
+line_only_in_cover_tool	HexSolver.Requirement	74	nil	3963	{Enum.reverse([to_range(op, version) | acc]), rest}
+line_only_in_otp	HexSolver.Requirement	80	32	nil	%Empty{} ->
+line_only_in_cover_tool	HexSolver.Requirement	82	nil	32	{:disjoint, Constraint.to_requirement(intersection),
+line_only_in_cover_tool	HexSolver.Requirement	83	nil	32	Constraint.to_requirement(constraint)}}
+line_only_in_otp	HexSolver.Requirement	85	203	nil	intersection ->
+line_only_in_cover_tool	HexSolver.Requirement	86	nil	203	{:cont, {:ok, intersection}}
+line_only_in_cover_tool	HexSolver.Requirement	97	nil	1013	min: to_version({major, minor, 0, pre, nil}),
+line_only_in_cover_tool	HexSolver.Requirement	98	nil	1013	max: to_version({major + 1, 0, 0, [0], nil}),
+line_only_in_cover_tool	HexSolver.Requirement	105	nil	1442	min: to_version({major, minor, patch, pre, nil}),
+line_only_in_cover_tool	HexSolver.Requirement	106	nil	1442	max: to_version({major, minor + 1, 0, [0], nil}),
+line_only_in_otp	HexSolver.Requirement.Parser	173	3237	nil	defp maybe_prepend_buffer(buffer, [head | _] = acc)
+line_only_in_cover_tool	HexSolver.Requirement.Parser	175	nil	3237	do: [buffer | acc]
+line_only_in_otp	HexSolver.Requirement.Parser	177	963	nil	defp maybe_prepend_buffer(buffer, acc),
+line_only_in_cover_tool	HexSolver.Requirement.Parser	178	nil	963	do: [buffer, :== | acc]
+line_only_in_cover_tool	HexSolver.Requirement.Parser	189	nil	3363	{:ok, [op, version | acc]}
+line_only_in_cover_tool	HexSolver.Requirement.Parser	215	nil	4198	{:ok, {major, minor, patch, pre_parts, build_parts}}
+line_only_in_cover_tool	HexSolver.Requirement.Parser	217	nil	2	_other -> :error
+line_only_in_cover_tool	HexSolver.Requirement.Parser	246	nil	468	{:ok, parts}
+line_only_in_otp	HexSolver.Requirement.Parser	266	4198	nil	defp convert_parts_to_integer([], acc) do
+line_only_in_cover_tool	HexSolver.Requirement.Parser	267	nil	4198	{:ok, Enum.reverse(acc)}
+line_only_in_otp	HexSolver.Solver	28	38	nil	{:error, incompatibility, _state} ->
+line_only_in_cover_tool	HexSolver.Solver	29	nil	38	{:error, incompatibility}
+line_only_in_otp	HexSolver.Solver	39	460	nil	defp unit_propagation([], state) do
+line_only_in_cover_tool	HexSolver.Solver	40	nil	460	{:ok, state}
+line_only_in_cover_tool	HexSolver.Solver	47	nil	1055	Enum.reduce_while(incompatibilities, {changed, state}, fn
+line_only_in_cover_tool	HexSolver.Solver	68	nil	76	{:halt, {[result], state}}
+line_only_in_otp	HexSolver.Solver	70	38	nil	{:error, incompatibility} ->
+line_only_in_cover_tool	HexSolver.Solver	71	nil	38	{:halt, {:error, incompatibility, state}}
+line_only_in_otp	HexSolver.Solver	75	1976	nil	defp propagate_incompatibility(terms, unsatisified, incompatibility, state, opts \\ [])
+line_only_in_cover_tool	HexSolver.Solver	128	nil	367	PackageLister.dependencies_as_incompatibilities(
+line_only_in_cover_tool	HexSolver.Solver	139	nil	367	Enum.reduce(incompatibilities, {state, false}, fn incompatibility,
+count_differs	HexSolver.Solver	145	6	371	conflict or
+line_only_in_cover_tool	HexSolver.Solver	149	nil	371	{state, conflict}
+line_only_in_cover_tool	HexSolver.Solver	153	nil	367	if conflict do
+count_differs	HexSolver.Solver	183	574	913	&[incompatibility | &1]
+line_only_in_cover_tool	HexSolver.Solver	213	nil	38	{:error, incompatibility}
+line_only_in_cover_tool	HexSolver.Solver	220	nil	405	cond do
+line_only_in_cover_tool	HexSolver.Solver	225	nil	88	%{
+line_only_in_otp	HexSolver.Solver	227	88	nil	| most_recent_term: term,
+line_only_in_cover_tool	HexSolver.Solver	231	nil	88	max(
+line_only_in_otp	HexSolver.Solver	237	82	nil	true ->
+line_only_in_cover_tool	HexSolver.Solver	238	nil	82	%{
+line_only_in_otp	HexSolver.Solver	240	82	nil	| previous_satisfier_level:
+line_only_in_cover_tool	HexSolver.Solver	255	nil	57	PartialSolution.satisfier(
+line_only_in_cover_tool	HexSolver.Solver	257	nil	57	Term.inverse(difference),
+line_only_in_cover_tool	HexSolver.Solver	264	nil	57	%{
+line_only_in_otp	HexSolver.Solver	266	57	nil	| difference: difference,
+line_only_in_cover_tool	HexSolver.Solver	289	nil	76	if new_incompatibility?,
+line_only_in_cover_tool	HexSolver.Solver	304	nil	159	Enum.filter(
+count_differs	HexSolver.Solver	306	300	159	&(&1.package_range != resolution.most_recent_satisfier.term.package_range)
+line_only_in_cover_tool	HexSolver.Solver	325	nil	159	Incompatibility.new(
+line_only_in_cover_tool	HexSolver.Solver	371	nil	94	Enum.map(locked, fn %{repo: repo, name: package, version: version, label: label} ->
+line_only_in_cover_tool	HexSolver.Solver	377	nil	94	%{
+line_only_in_cover_tool	HexSolver.Term	7	nil	1	defstruct positive: true,
+line_only_in_otp	HexSolver.Term	13	0	nil	def relation(left, right, opts \\ []) do
+covered_differs	HexSolver.Term	53	0	2406	not compatible_package?(left, right) -> :disjoint
+covered_differs	HexSolver.Term	61	0	88	not compatible_package?(left, right) -> :overlapping
+count_differs	HexSolver.Term	68	66	1394	not compatible_package?(left, right) -> :subset
+covered_differs	HexSolver.Term	76	0	174	not compatible_package?(left, right) -> :overlapping
+line_only_in_otp	HexSolver.Term	137	388	nil	def satisfies?(%Term{} = left, %Term{} = right, opts \\ []) do
+count_differs	HexSolver.Term	138	382	388	(compatible_package?(left, right) or
+count_differs	HexSolver.UnsatisfiableRequirementError	7	12	24	defexception [:requirement, :left, :right]
+line_only_in_cover_tool	HexSolver.UnsatisfiableRequirementError	12	nil	34	"#{inspect(left)} and #{inspect(right)} are disjoint"
+line_only_in_cover_tool	Inspect.HexSolver.Assignment	27	nil	0	defimpl Inspect do
+line_only_in_cover_tool	Inspect.HexSolver.Constraints.Empty	10	nil	0	defimpl Inspect do
+line_only_in_cover_tool	Inspect.HexSolver.Constraints.Range	221	nil	0	defimpl Inspect do
+line_only_in_cover_tool	Inspect.HexSolver.Constraints.Union	19	nil	0	defimpl Inspect do
+line_only_in_cover_tool	Inspect.HexSolver.Incompatibility	445	nil	0	defimpl Inspect do
+line_only_in_cover_tool	Inspect.HexSolver.PackageRange	27	nil	0	defimpl Inspect do
+line_only_in_cover_tool	Inspect.HexSolver.Term	204	nil	0	defimpl Inspect do
+line_only_in_cover_tool	String.Chars.HexSolver.Assignment	23	nil	0	defimpl String.Chars do
+line_only_in_cover_tool	String.Chars.HexSolver.Constraints.Empty	6	nil	0	defimpl String.Chars do
+line_only_in_cover_tool	String.Chars.HexSolver.Constraints.Range	217	nil	0	defimpl String.Chars do
+line_only_in_cover_tool	String.Chars.HexSolver.Constraints.Union	15	nil	0	defimpl String.Chars do
+line_only_in_cover_tool	String.Chars.HexSolver.Incompatibility	441	nil	0	defimpl String.Chars do
+line_only_in_cover_tool	String.Chars.HexSolver.PackageRange	23	nil	0	defimpl String.Chars do
+line_only_in_cover_tool	String.Chars.HexSolver.Term	200	nil	0	defimpl String.Chars do

@@ -1,0 +1,12 @@
+# 2026-12-17 19:01 ecto mix compile --force, project only (deps already compiled), load at start: { 7.57 7.77 6.94 }
+mode	round	seconds	load
+plain	1	1.026	7.57
+transform	1	1.085	7.57
+plain	2	1.022	7.53
+transform	2	1.265	7.53
+plain	3	1.020	7.53
+transform	3	1.210	7.53
+plain	4	1.072	7.32
+transform	4	1.254	7.32
+plain	5	1.030	7.32
+transform	5	1.263	7.32
