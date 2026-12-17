@@ -13,7 +13,7 @@ defmodule Golden.Operators do
     if x == 1 do # cov: 1
       :a # cov: 1
     else
-      :b # cov: 0
+      nil # cov: 0
     end || id(x) # cov: 1 0
   end
 
