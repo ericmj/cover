@@ -13,6 +13,8 @@ jobs:
   test:
     name: Elixir ${{ matrix.elixir }}, OTP ${{ matrix.otp }}
     runs-on: ubuntu-24.04
+    # Elixir main can break the internals Cover reads before a release does.
+    continue-on-error: ${{ matrix.elixir == 'main' }}
     strategy:
       fail-fast: false
       matrix:
