@@ -200,11 +200,80 @@ defmodule Mix.Tasks.CoverTest.Project do
   test "collects branch counts", %{dir: dir} = context do
     assert context.status == 0, context.output
 
-    %{modules: modules} =
-      dir |> Path.join("cover/cover.etf") |> File.read!() |> :erlang.binary_to_term()
-
-    %{source: source, branches: branches} = modules[Sample]
+    %{source: source, branches: branches} = etf_modules(dir)[Sample]
     assert branches == %{source => sample_points(1)}
+  end
+
+  test "writes the branch points of cover.etf to lcov", %{dir: dir} = context do
+    assert context.status == 0, context.output
+    modules = etf_modules(dir)
+    root = String.replace_suffix(modules[Sample].source, "/lib/sample.ex", "")
+
+    # Each file's arms, as {point line, count}, from every module with points
+    # in it.
+    expected =
+      for {_module, %{branches: branches}} <- modules,
+          {file, points} <- branches,
+          point <- points,
+          arm <- point.arms,
+          reduce: %{} do
+        acc ->
+          arm = {point.line, arm.count}
+          Map.update(acc, Path.relative_to(file, root), [arm], &[arm | &1])
+      end
+
+    records = Cover.TestHelpers.parse_lcov(File.read!(Path.join(dir, "cover/lcov.info")))
+
+    for {file, record} <- records do
+      arms = Map.get(expected, file, [])
+      # `-` is an arm of a point that never ran.
+      brda = for {line, _block, _branch, taken} <- Map.get(record, :brda, []), do: {line, taken}
+
+      assert Enum.sort(Enum.map(brda, fn {line, t} -> {line, if(t == "-", do: 0, else: t)} end)) ==
+               Enum.sort(arms),
+             file
+
+      if arms != [] do
+        assert record.brf == length(arms), file
+        assert record.brh == Enum.count(arms, fn {_line, count} -> count > 0 end), file
+      end
+    end
+
+    sample =
+      for {line, _, _, taken} <- records["lib/sample.ex"].brda, line < 12, do: {line, taken}
+
+    assert sample == [{3, 1}, {3, 1}, {10, 1}, {10, 0}]
+  end
+
+  test "writes Sample's branch points to the text and HTML reports", %{dir: dir} = context do
+    assert context.status == 0, context.output
+    source = etf_modules(dir)[Sample].source
+
+    text =
+      for point <- sample_points(1) do
+        arms = Enum.map_join(point.arms, " ", &"#{&1.label}=#{&1.count}")
+        "#{point.line}:#{point.column || "-"} #{point.construct}  #{arms}\n"
+      end
+
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
+    assert String.ends_with?(report, "\n\nBranches in #{source}\n#{text}")
+
+    page = File.read!(Path.join(dir, "cover/Elixir.Sample.html"))
+    assert page =~ "<p>75.00% of the branches in lib/sample.ex covered</p>"
+
+    assert page =~
+             ~s(<tr class="covered"><td class="line">3</td><td class="count">2</td><td class="branches">2/2</td>)
+
+    assert page =~
+             ~s(<tr class="partial"><td class="line">10</td><td class="count">1</td><td class="branches">1/2</td>)
+
+    assert page =~
+             "<li>def at 10:8\n<ul>\n<li>negative(0) at 10:8: 1</li>\n<li>negative(_) at 11:8: 0</li>"
+
+    index = File.read!(Path.join(dir, "cover/index.html"))
+
+    assert index =~
+             ~s(<a href="Elixir.Sample.html">Sample</a></td><td class="percentage">60.00%</td><td class="percentage">75.00%</td>)
   end
 
   test "doesn't count calls made while compiling", %{dir: dir} = context do
@@ -340,12 +409,17 @@ defmodule Mix.Tasks.CoverTest.Partitions do
              "     1..|    defp negative(_), do: :negative"
            ]
 
+    # Arms are summed too: partition 1 takes the `if`'s false arm and
+    # negative(_), partition 2 both `if` arms and negative(0).
+    assert sample_arm_counts(dir) == [[1, 2], [1, 1]]
+
     # mix cover.report passes counts: false from mix.exs to the merge.
     set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0], counts: false]")
     {output, status} = mix(dir, ["cover.report"])
     assert status == 0, output
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
     assert source_lines(report, 3..3) == ["     1..|      if x > 0 do"]
+    assert sample_arm_counts(dir) == [[1, 1], [1, 1]]
   end
 end
 
@@ -418,8 +492,18 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
   # counts: false.
   test "reports covered or not covered with counts: false" do
     dir = copy_project()
+
+    File.write!(Path.join(dir, "test/positive_tests.exs"), """
+    defmodule PositiveTest do
+      use ExUnit.Case
+      test "positive", do: assert(Sample.classify(2) == :positive)
+      test "positive again", do: assert(Sample.classify(3) == :positive)
+    end
+    """)
+
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
+    assert sample_arm_counts(dir) == [[1, 3], [0, 1]]
 
     # Every branch probe has its own counter in line mode, so switching the
     # option recompiles the project.
@@ -452,10 +536,8 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
     assert Enum.at(kept_lines, 4) == "     1..|          x + 1"
     assert Enum.at(kept_lines, 7) == "     0..|        def kept_unused do"
 
-    %{modules: modules} =
-      dir |> Path.join("cover/cover.etf") |> File.read!() |> :erlang.binary_to_term()
-
-    %{source: source, branches: branches} = modules[Sample]
+    # Arms are 1 or 0, after the `if`'s true arm ran three times.
+    %{source: source, branches: branches} = etf_modules(dir)[Sample]
     assert branches == %{source => sample_points(1)}
   end
 end
@@ -531,8 +613,31 @@ defmodule Mix.Tasks.CoverTest.UmbrellaPartitions do
     defmodule BetaMoreTest do
       use ExUnit.Case
       test "quadruples", do: assert(Beta.quadruple(2) == 8)
+      test "positive", do: assert(Beta.sign(1) == :positive)
     end
     """)
+
+    # A branch point whose arms run in different partitions.
+    beta = Path.join(dir, "apps/beta/lib/beta.ex")
+
+    File.write!(
+      beta,
+      String.replace(
+        File.read!(beta),
+        "    Alpha.double(Alpha.double(x))\n  end\n",
+        "    Alpha.double(Alpha.double(x))\n  end\n\n" <>
+          "  def sign(x), do: if(x > 0, do: :positive, else: :negative)\n"
+      )
+    )
+
+    File.write!(
+      Path.join(dir, "apps/beta/test/beta_tests.exs"),
+      String.replace(
+        File.read!(Path.join(dir, "apps/beta/test/beta_tests.exs")),
+        ~r/end\s*$/,
+        "  test \"negative\", do: assert(Beta.sign(-1) == :negative)\nend\n"
+      )
+    )
 
     for partition <- ["1", "2"] do
       {output, status} = mix(dir, ["cover", "--partitions", "2"], partition: partition)
@@ -553,12 +658,20 @@ defmodule Mix.Tasks.CoverTest.UmbrellaPartitions do
            |      0.00% |    0.00% | Alpha.Shape         |
            |     50.00% |        - | Alpha               |
            |     50.00% |    0.00% | Alpha.Shape.Integer |
-           |    100.00% |        - | Beta                |
+           |    100.00% |  100.00% | Beta                |
            |------------|----------|---------------------|
            """
 
     report = File.read!(Path.join(dir, "cover/Elixir.Beta.txt"))
     assert source_lines(report, 3..3) == ["     2..|      Alpha.double(Alpha.double(x))"]
+
+    # Each partition took one arm of Beta.sign/1, and the merge sums them.
+    for name <- ["1.cover", "2.cover"] do
+      export = dir |> Path.join("cover/#{name}") |> File.read!() |> :erlang.binary_to_term()
+      assert arm_counts(export.modules[Beta]) == [[0, 1]]
+    end
+
+    assert arm_counts(etf_modules(dir)[Beta]) == [[1, 1]]
   end
 end
 

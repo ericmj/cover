@@ -121,6 +121,31 @@ defmodule Cover.MixCase do
   end
 
   @doc """
+  The modules of `<dir>/cover/cover.etf`.
+  """
+  def etf_modules(dir) do
+    %{modules: modules} =
+      dir |> Path.join("cover/cover.etf") |> File.read!() |> :erlang.binary_to_term()
+
+    modules
+  end
+
+  @doc """
+  The arm counts of each branch point in a module's own source file, sorted
+  within each point, so they don't depend on whether the Elixir version
+  reports an `if` on a boolean as a `case` (see AstOracle).
+  """
+  def arm_counts(%{source: source, branches: branches}) do
+    for point <- Map.fetch!(branches, source),
+        do: point.arms |> Enum.map(& &1.count) |> Enum.sort()
+  end
+
+  @doc """
+  arm_counts/1 of `Sample` in `dir`'s cover.etf.
+  """
+  def sample_arm_counts(dir), do: arm_counts(etf_modules(dir)[Sample])
+
+  @doc """
   Runs `mix` with `args` in `dir`. Returns `{output, exit_status}`.
   """
   def mix(dir, args, opts \\ []) do
