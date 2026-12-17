@@ -25,11 +25,20 @@
 # counts "no clause matched" and raises CondClauseError. Points with fewer
 # than two arms are left out, as Cover does.
 #
+# Before Elixir 1.20, `if`, `unless`, `and`, `or`, `!` and `!!` whose
+# condition returns a boolean are expanded to `false -> ...; true -> ...`
+# without the marker that names the operator (`elixir_expand:expand_case/5`),
+# so Cover reports them as `:case` points with a `false` and a `true` arm.
+# The oracle does the same there, deciding whether a condition returns a
+# boolean by the rules of `elixir_utils:returns_boolean/1` applied to the
+# source.
+#
 # With `steps: true`, `cond` conditions and `with` steps also get a region
 # counted before they're evaluated, which is when Cover counts their line
 # (the generative test needs it; the golden fixtures annotate those lines
 # with `# line:` instead).
 defmodule AstOracle do
+  @boolean_case Version.match?(System.version(), "< 1.20.0")
   @branching [:if, :unless, :case, :cond, :try, :receive, :with, :for, :fn, :||, :&&, :and, :or]
   # Nodes whose arguments are patterns, guards or names, not evaluated code
   # on the node's line.
@@ -190,7 +199,10 @@ defmodule AstOracle do
         :or -> [right_pos, op_pos]
       end
 
-    id = new_point(op_pos, op, arms)
+    id =
+      if op in [:and, :or] and boolean_case?(left),
+        do: new_point(op_pos, :case, arms),
+        else: new_point(op_pos, op, arms)
 
     if meta[:line] == start_line do
       boolean_case(op, id, expr(left), hit(right))
@@ -201,6 +213,33 @@ defmodule AstOracle do
       {:__block__, _, [bump, _]} = hit_at({meta[:line], meta[:column]}, nil)
       left = {:__block__, [], [{:=, [], [var, expr(left)]}, bump, var]}
       boolean_case(op, id, left, hit(right))
+    end
+  end
+
+  defp expr({:!, meta, [operand]} = node) do
+    {value, double?} =
+      case operand do
+        {:!, _, [value]} -> {value, true}
+        value -> {value, false}
+      end
+
+    if boolean_case?(value) do
+      id = new_point(pos(meta), :case, [pos(meta), pos(meta)])
+      {on_false, on_true} = if double?, do: {false, true}, else: {true, false}
+
+      quote do
+        case unquote(expr(value)) do
+          false ->
+            unquote(arm_hit(id, 0))
+            unquote(on_false)
+
+          true ->
+            unquote(arm_hit(id, 1))
+            unquote(on_true)
+        end
+      end
+    else
+      call_expr(node)
     end
   end
 
@@ -230,12 +269,24 @@ defmodule AstOracle do
     |> update_last_kw(:after, &clause_arms(&1, id, length(clauses)))
   end
 
-  defp expr({op, meta, [_condition, kw]} = node) when op in [:if, :unless] and is_list(kw) do
+  defp expr({op, meta, [condition, kw]} = node) when op in [:if, :unless] and is_list(kw) do
     do_body = kw_get(kw, :do)
     else_body = kw_get(kw, :else)
     {truthy, falsy} = if op == :if, do: {do_body, else_body}, else: {else_body, do_body}
-    id = new_point(pos(meta), :if, [body_pos(truthy, meta), body_pos(falsy, meta)])
-    {do_index, else_index} = if op == :if, do: {0, 1}, else: {1, 0}
+    truthy_pos = body_pos(truthy, meta)
+    falsy_pos = body_pos(falsy, meta)
+
+    # The `case` before Elixir 1.20 has the false arm first.
+    {id, truthy_index} =
+      if boolean_case?(condition),
+        do: {new_point(pos(meta), :case, [falsy_pos, truthy_pos]), 1},
+        else: {new_point(pos(meta), :if, [truthy_pos, falsy_pos]), 0}
+
+    falsy_index = 1 - truthy_index
+
+    {do_index, else_index} =
+      if op == :if, do: {truthy_index, falsy_index}, else: {falsy_index, truthy_index}
+
     {^op, meta, [condition, kw]} = call_expr(node)
     kw = if kw_get(kw, :else) == nil, do: kw ++ [else: nil], else: kw
 
@@ -454,6 +505,30 @@ defmodule AstOracle do
   end
 
   ## Branch points
+
+  defp boolean_case?(condition), do: @boolean_case and returns_boolean?(condition)
+
+  @comparisons [:==, :!=, :===, :!==, :<, :>, :<=, :>=]
+  @type_checks [:is_atom, :is_binary, :is_bitstring, :is_boolean, :is_float] ++
+                 [:is_function, :is_integer, :is_list, :is_number, :is_pid, :is_port] ++
+                 [:is_reference, :is_tuple, :is_map, :is_nil]
+
+  # Whether the expansion of `ast` returns a boolean by the rules of
+  # elixir_utils:returns_boolean/1: comparisons, type checks, `not`, and
+  # `and`/`or`/`!`/`if` whose results are all booleans.
+  defp returns_boolean?({:__block__, _, [literal]}), do: is_boolean(literal)
+  defp returns_boolean?({op, _, [_, _]}) when op in @comparisons, do: true
+  defp returns_boolean?({name, _, [_]}) when name in @type_checks, do: true
+  defp returns_boolean?({name, _, [_, _]}) when name in [:is_function, :is_map_key], do: true
+  defp returns_boolean?({op, _, [_]}) when op in [:not, :!], do: true
+
+  defp returns_boolean?({op, _, [left, right]}) when op in [:and, :or],
+    do: returns_boolean?(left) and returns_boolean?(right)
+
+  defp returns_boolean?({op, _, [_condition, kw]}) when op in [:if, :unless] and is_list(kw),
+    do: returns_boolean?(kw_get(kw, :do)) and returns_boolean?(kw_get(kw, :else))
+
+  defp returns_boolean?(_ast), do: false
 
   defp new_point({line, column}, construct, arms) do
     points = Process.get(:oracle_points)

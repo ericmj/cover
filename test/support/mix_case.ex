@@ -92,15 +92,18 @@ defmodule Cover.MixCase do
   failing one, where `classify/1` ran `count` times with 1 and with 0.
   """
   def sample_points(count) do
+    # Before Elixir 1.20, an `if` on a boolean is a `case` (see AstOracle).
+    {construct, labels} =
+      if Version.match?(System.version(), "< 1.20.0"),
+        do: {:case, ["false", "true"]},
+        else: {:if, ["truthy", "falsy"]}
+
     [
       %{
         line: 3,
         column: nil,
-        construct: :if,
-        arms: [
-          %{label: "truthy", line: 3, column: nil, count: count},
-          %{label: "falsy", line: 3, column: nil, count: count}
-        ]
+        construct: construct,
+        arms: for(label <- labels, do: %{label: label, line: 3, column: nil, count: count})
       },
       %{
         line: 10,
