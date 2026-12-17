@@ -294,6 +294,13 @@ defmodule Mix.Tasks.CoverTest do
                "they were made from different versions of lib/sample.ex"
   end
 
+  test "mix cover.report fails without exports" do
+    dir = copy_project()
+    {output, status} = mix(dir, ["cover.report"])
+    assert status == 1, output
+    assert output =~ "Could not find .cover file in cover"
+  end
+
   test "merges exports made in checkouts at different paths" do
     # Partitions on different CI machines often check out at different paths.
     [first, second] =

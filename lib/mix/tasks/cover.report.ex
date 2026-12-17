@@ -18,6 +18,8 @@ defmodule Mix.Tasks.Cover.Report do
   The exports must come from the same source files: when a file differs
   between two exports, the task stops with an error.
 
+  When the output directory has no exports, the task stops with an error.
+
   In an umbrella, run it at the root, where `mix cover` writes the exports
   of all child apps.
   """
@@ -28,8 +30,10 @@ defmodule Mix.Tasks.Cover.Report do
     output = Keyword.get(opts, :output, "cover")
 
     case Path.wildcard(Path.join(output, "*.cover")) do
+      # Unlike `mix test.coverage`, which exits 0 here, so a CI job whose
+      # exports didn't arrive doesn't pass the threshold without a report.
       [] ->
-        Mix.shell().error("Could not find .cover file in #{output}")
+        Mix.raise("Could not find .cover file in #{output}")
 
       paths ->
         for path <- paths, do: Mix.shell().info("Importing cover results: #{path}")
