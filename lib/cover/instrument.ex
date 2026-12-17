@@ -107,7 +107,13 @@ defmodule Cover.Instrument do
        when arity in [0, 1],
        do: definition
 
-  defp definition({tuple, kind, meta, clauses} = definition, file, include?) do
+  # Each clause has its own file: a macro with `location: :keep` can define
+  # one clause of a function and the caller another.
+  defp definition({tuple, kind, meta, clauses}, file, include?) do
+    {tuple, kind, meta, Enum.map(clauses, &included_clause(&1, tuple, file, include?))}
+  end
+
+  defp included_clause({meta, _args, _guards, _body} = clause, tuple, file, include?) do
     # `location: :keep` and EEx store the file relative to the directory the
     # compiler runs in.
     file =
@@ -118,9 +124,9 @@ defmodule Cover.Instrument do
 
     if include?.(tuple, file) do
       Process.put({__MODULE__, :file}, file)
-      {tuple, kind, meta, Enum.map(clauses, &def_clause/1)}
+      def_clause(clause)
     else
-      definition
+      clause
     end
   end
 

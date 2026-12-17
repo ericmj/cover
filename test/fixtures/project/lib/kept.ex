@@ -8,6 +8,8 @@ defmodule Sample.Kept do
       def kept_unused do
         :unused
       end
+
+      def handle(:known), do: :known
     end
   end
 end

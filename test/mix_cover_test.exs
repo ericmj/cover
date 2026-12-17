@@ -88,7 +88,10 @@ defmodule Mix.Tasks.CoverTest do
     assert [{own, own_lines}, {kept, kept_lines}] = sections(report)
     assert own =~ ~r"^/.*/lib/uses_kept.ex$"
     assert kept =~ ~r"^/.*/lib/kept.ex$"
-    assert Enum.at(own_lines, 3) == "     1..|    def own, do: kept(1)"
+    # The caller's own clause of a function the macro also defines a clause
+    # of is in the caller's file.
+    assert Enum.at(own_lines, 3) == "     0..|    def handle(_other), do: :unknown"
+    assert Enum.at(own_lines, 5) == "     1..|    def own, do: kept(1)"
 
     assert Enum.slice(kept_lines, 1..8) == [
              "        |    defmacro __using__(_opts) do",
