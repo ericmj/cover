@@ -28,9 +28,12 @@ defmodule Cover.Collect do
   `paths` to zero.
   """
   def reset(paths) do
+    # A module without probes (only macros, for example) is loaded without
+    # coverage, and code:reset_coverage/1 rejects it.
     for {module, beam} <- beams(paths),
         :erlang.module_loaded(module),
-        match?({:ok, _}, table(module, beam)) do
+        {:ok, {_files, probes}} <- [table(module, beam)],
+        tuple_size(probes) > 0 do
       :code.reset_coverage(module)
     end
 

@@ -94,6 +94,21 @@ defmodule Mix.Tasks.CoverTest do
            ]
   end
 
+  test "handles modules that only define macros" do
+    dir = copy_project()
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+
+    # Sample.Macros has no probes and is loaded while compiling
+    # Sample.UsesMacros, before the counters are reset.
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.Macros.txt"))
+
+    assert source_lines(report, 2..3) == [
+             "        |    defmacro double(x) do",
+             "        |      quote do: unquote(x) * 2"
+           ]
+  end
+
   defp copy_project do
     dir = Path.join(System.tmp_dir!(), "cover_project_#{System.unique_integer([:positive])}")
     File.cp_r!(Path.expand("fixtures/project", __DIR__), dir)
