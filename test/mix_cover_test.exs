@@ -22,6 +22,7 @@ defmodule Mix.Tasks.CoverTest.Project do
     %{dir: dir, output: output, status: status} = context
     assert status == 0, output
     assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ "output: café"
 
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
     assert report =~ ~r"^File generated from (\w:)?/.*/lib/sample.ex by COVER"

@@ -115,6 +115,7 @@ defmodule Mix.Tasks.Cover do
       Port.open({:spawn_executable, mix_executable()}, [
         :nouse_stdio,
         :exit_status,
+        :binary,
         args: ["test", "--cover" | args],
         env: Enum.map(env, fn {k, v} -> {String.to_charlist(k), env_value(v)} end),
         cd: root
@@ -132,11 +133,12 @@ defmodule Mix.Tasks.Cover do
   end
 
   # On Windows the child's stdout is a pipe to the port even with
-  # `:nouse_stdio`, so its output arrives as data.
+  # `:nouse_stdio`, so its output arrives as data, written as
+  # `Mix.Shell.IO.cmd/2` writes a command's output.
   defp wait(port) do
     receive do
       {^port, {:data, data}} ->
-        IO.binwrite(data)
+        IO.write(data)
         wait(port)
 
       {^port, {:exit_status, status}} ->

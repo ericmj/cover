@@ -9,6 +9,7 @@ defmodule SampleTest do
     assert {:ok, _} = GenServer.start_link(Sample.Server, :state)
     assert Sample.UsesKept.own() == 2
     assert Sample.Template.render([1, 2]) =~ "2"
+    IO.puts("output: café")
   end
 
   @tag :fail
