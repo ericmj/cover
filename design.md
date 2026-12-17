@@ -109,7 +109,7 @@ Steps 2 to 4 are a design to prototype in M0. The risk is in step 3: whether the
 
 Native `line_counters` by default. They cost nothing measurable in ordinary test suites (0.97x to 1.03x) and need no lookup per probe.
 
-Known cost: CPU-bound code run by many processes at once contends on shared counters (Jason with 18 processes, 14.9x; README 9.6 item 2). Option `counts: false` loads modules in `line` mode instead (a byte store per probe, 1.18x for the same Jason run) and reports covered or not covered, without counts.
+Known cost: CPU-bound code run by many processes at once contends on shared counters (Jason with 18 processes, 14.9x; README 9.6 item 2). Option `counts: false` loads modules in `line` mode instead (a byte store per probe, 1.18x for the same Jason run) and reports covered or not covered, without counts. In `line` mode the VM keeps no probe ids (OTP 27 to 29): `code:get_coverage(cover_id_line, Mod)` raises `badarg`, and `code:get_coverage(line, Mod)` returns `{Line, Covered}` per probe without its file. Collection maps those line numbers through the side table, so a line number that ran in one file of a module is covered in every file of that module with a probe on that line number.
 
 Fallback when `code:coverage_support()` is false (no JIT): the transform emits `:counters.add/3` on a reference fetched from `persistent_term`. Slower (1.12x to 1.43x on the test suites in README 9.3) but correct.
 

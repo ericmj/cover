@@ -109,8 +109,10 @@ defmodule Cover.Report do
   Reads the exports at `paths` and merges them into one result, summing the
   counts of each line of each module and file. Raises when a source file's
   digest differs between two exports, because their lines don't match.
+  With `counts: false` in `opts`, a line's count is 1 when it ran in any
+  export.
   """
-  def merge(paths) do
+  def merge(paths, opts) do
     exports = Enum.map(paths, &{&1, &1 |> File.read!() |> :erlang.binary_to_term()})
     check_digests!(exports)
 
@@ -121,10 +123,23 @@ defmodule Cover.Report do
         end)
       end)
 
+    modules = if Keyword.get(opts, :counts, true), do: modules, else: covered(modules)
+
     not_instrumented =
       exports |> Enum.flat_map(fn {_path, export} -> export.not_instrumented end) |> Enum.uniq()
 
     %{modules: modules, not_instrumented: Enum.sort(not_instrumented)}
+  end
+
+  defp covered(modules) do
+    Map.new(modules, fn {module, result} ->
+      files =
+        Map.new(result.files, fn {file, lines} ->
+          {file, Map.new(lines, fn {line, count} -> {line, min(count, 1)} end)}
+        end)
+
+      {module, %{result | files: files}}
+    end)
   end
 
   defp merge_files(a, b) do

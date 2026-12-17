@@ -96,19 +96,8 @@ defmodule Cover.Collect do
   end
 
   defp lines(module, {files, probes}) do
-    # The compiler can copy a probe: into every place it inlines a function
-    # (`@compile {:inline, ...}`), and when it duplicates a block for
-    # different paths through a clause. Each copy has its own counter with
-    # the same id.
-    counts =
-      if :erlang.module_loaded(module) and tuple_size(probes) > 0 do
-        Enum.reduce(:code.get_coverage(:cover_id_line, module), %{}, fn {id, count}, acc ->
-          Map.update(acc, id, count, &(&1 + count))
-        end)
-      else
-        %{}
-      end
-
+    loaded? = :erlang.module_loaded(module) and tuple_size(probes) > 0
+    {count, add} = counter(loaded? and :code.get_coverage_mode(module), module)
     empty = files |> Tuple.to_list() |> Map.new(&{&1, %{}})
 
     lines =
@@ -116,10 +105,37 @@ defmodule Cover.Collect do
       |> Tuple.to_list()
       |> Enum.with_index(1)
       |> Enum.reduce(empty, fn {{file_index, line}, id}, acc ->
-        count = Map.get(counts, id, 0)
-        update_in(acc, [elem(files, file_index - 1), line], &((&1 || 0) + count))
+        count = count.(id, line)
+        update_in(acc, [elem(files, file_index - 1), line], &add.(&1 || 0, count))
       end)
 
     %{source: elem(files, 0), files: lines}
   end
+
+  # Returns a function from a probe's id and line to its count, and the
+  # function that adds the counts of the probes on one line.
+  defp counter(:line_counters, module) do
+    # The compiler can copy a probe: into every place it inlines a function
+    # (`@compile {:inline, ...}`), and when it duplicates a block for
+    # different paths through a clause. Each copy has its own counter with
+    # the same id.
+    counts =
+      Enum.reduce(:code.get_coverage(:cover_id_line, module), %{}, fn {id, count}, acc ->
+        Map.update(acc, id, count, &(&1 + count))
+      end)
+
+    {fn id, _line -> Map.get(counts, id, 0) end, &+/2}
+  end
+
+  # `counts: false`. In line mode, OTP 27 to 29 keep no probe ids:
+  # code:get_coverage(cover_id_line, Mod) raises badarg, and
+  # code:get_coverage(line, Mod) returns `{line, covered}` for each probe,
+  # without its file. A line is covered (1) in every file of the module where
+  # it has a probe when any probe on that line number ran.
+  defp counter(:line, module) do
+    covered = for {line, true} <- :code.get_coverage(:line, module), into: MapSet.new(), do: line
+    {fn _id, line -> if MapSet.member?(covered, line), do: 1, else: 0 end, &max/2}
+  end
+
+  defp counter(_not_loaded, _module), do: {fn _id, _line -> 0 end, &+/2}
 end

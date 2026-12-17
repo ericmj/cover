@@ -294,6 +294,59 @@ defmodule Mix.Tasks.CoverTest do
                "they were made from different versions of lib/sample.ex"
   end
 
+  test "reports covered or not covered with counts: false" do
+    dir = copy_project()
+    set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0], counts: false]")
+
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    assert output =~ ~r/\|\s+60\.00%\s+\|\s+Sample\s+\|/
+
+    # The `if` line runs twice.
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
+
+    assert source_lines(report, 3..11) == [
+             "     1..|      if x > 0 do",
+             "        |        :positive",
+             "        |      else",
+             "     1..|        negative(x)",
+             "        |      end",
+             "        |    end",
+             "        |  ",
+             "     1..|    defp negative(0), do: :zero",
+             "     0..|    defp negative(_), do: :negative"
+           ]
+
+    # Lines in another file are reported in that file.
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.UsesKept.txt"))
+    assert [{_own, own_lines}, {_kept, kept_lines}] = sections(report)
+    assert Enum.at(own_lines, 3) == "     0..|    def handle(_other), do: :unknown"
+    assert Enum.at(own_lines, 5) == "     1..|    def own, do: kept(1)"
+    assert Enum.at(kept_lines, 4) == "     1..|          x + 1"
+    assert Enum.at(kept_lines, 7) == "     0..|        def kept_unused do"
+
+    # A line covered in two partitions is still 1 after merging.
+    File.write!(Path.join(dir, "test/negative_tests.exs"), """
+    defmodule NegativeTest do
+      use ExUnit.Case
+      test "negative", do: assert(Sample.classify(-1) == :negative)
+    end
+    """)
+
+    for partition <- ["1", "2"] do
+      {output, status} =
+        mix(dir, ["cover", "--partitions", "2", "--exclude", "fail"], partition: partition)
+
+      assert status == 0, output
+    end
+
+    {output, status} = mix(dir, ["cover.report"])
+    assert status == 0, output
+    report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
+    assert source_lines(report, 3..3) == ["     1..|      if x > 0 do"]
+    assert source_lines(report, 11..11) == ["     1..|    defp negative(_), do: :negative"]
+  end
+
   test "doesn't count calls made while compiling" do
     dir = copy_project()
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])

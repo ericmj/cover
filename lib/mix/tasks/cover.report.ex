@@ -34,7 +34,7 @@ defmodule Mix.Tasks.Cover.Report do
       paths ->
         for path <- paths, do: Mix.shell().info("Importing cover results: #{path}")
         Mix.shell().info("")
-        Cover.Report.write(Cover.Report.merge(paths), opts)
+        Cover.Report.write(Cover.Report.merge(paths, opts), opts)
     end
   end
 end

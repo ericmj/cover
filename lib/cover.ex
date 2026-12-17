@@ -20,9 +20,9 @@ defmodule Cover do
   @doc false
   # Called by `mix test --cover` through `test_coverage: [tool: Cover]`.
   def start(compile_path, opts) do
-    if :code.get_coverage_mode() != :line_counters do
+    if :code.get_coverage_mode() not in [:line_counters, :line] do
       Mix.raise(
-        "Cover needs the VM to run in line_counters coverage mode. " <>
+        "Cover needs the VM to run in line_counters or line coverage mode. " <>
           "Run the tests with \"mix cover\" instead of \"mix test --cover\""
       )
     end

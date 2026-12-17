@@ -180,6 +180,22 @@ When the total is below `test_coverage: [summary: [threshold: n]]` (default 90),
 * a single project: in the child VM, which exits 3, and `mix cover` exits with the child's status;
 * an umbrella: in `mix cover` after merging the children's results, with the umbrella's options; a child status of 2 for failed tests becomes 3 the same way, because `mix cover` exits through `exit({:shutdown, status})` and the hook runs after it.
 
+## `counts: false`
+
+`test_coverage: [counts: false]` makes `mix cover` start the child VM with `+JPcover line` instead of `+JPcover line_counters` (design 3.4). The build in `_build/cover_test` is the same for both modes: the mode is chosen when modules are loaded, not when they're compiled. In an umbrella the umbrella's option decides, because the child apps share one VM.
+
+What the VM returns in `line` mode, checked on OTP 27.3.4.18, 28.5 and 29.2 with a module compiled with `line_coverage` and loaded under `+JPcover line`:
+
+* `code:get_coverage(cover_id_line, Mod)` raises `badarg`. In `erts/emulator/beam/erl_bif_coverage.c` it accepts only `line_counters`, and the loader (`jit/asm_load.c`) records the probe id of each `executable_line` only in `line_counters` mode.
+* `code:get_coverage(line, Mod)` returns `[{Line, true | false}]`, one entry per probe location, with the line but not the file of the location.
+* `code:reset_coverage(Mod)` works.
+
+So collection in `line` mode can't use the probe table's ids. It takes the set of line numbers with a `true` entry and gives each probe count 1 when its line number is in the set, else 0, and a line's value is the maximum over its probes, so 1 or 0. The `executable_line` forms carry the probe's own line (`Cover.Instrument` builds each marker with `line:` set to the probe's line), so the numbers match the table. The test checks this for a module with lines in its own file and in a `location: :keep` file.
+
+The file is lost, so when a module has probes on the same line number in two files (its own file and a kept macro's or a template's) and only one of them ran, both are reported as covered. Reporting neither would report a line that ran as 0; the choice follows the rule in "Line counting as built" that a line that ran is never reported as 0. The fixtures have no such collision, so no test pins it.
+
+`mix cover.report` with `counts: false` caps each merged line at 1, so a line covered in two partitions is 1, not 2.
+
 ## Partitions and merging
 
 `mix test` passes the coverage tool an `:export` name: the project's `test_coverage: [export: name]`, else `--export-coverage name`, else `MIX_TEST_PARTITION` when `--partitions` is above 1 (`mix/tasks/test.ex`). With a name, `Cover.start/2` writes `<output>/<name>.cover` instead of a report, and prints Mix's "Run ... once all exports complete" message naming `mix cover.report`. No summary or threshold runs then, as with Mix's tool. In an umbrella, the children still export to `_build/cover_test/cover_export`, and `mix cover` computes the same name from its own arguments, the environment and the umbrella's `test_coverage`, then writes the merged results of all children to the umbrella's `<output>/<name>.cover`. A partition in which no app has test files writes nothing, because `mix test` returns before calling the coverage callback ("There are no tests to run"), the same as with Mix's tool.
@@ -199,7 +215,7 @@ The digests compare sources between exports only. The text report reads the sour
 * Code a macro generates with the macro's own line (`quote bind_quoted:` assignments) is counted on the macro's line at runtime, for example `Decimal` line 244 with 15,333.
 * `__struct__/0,1` aren't instrumented, so a `defstruct` line isn't executable (design 3.2).
 * In a definition from a `location: :keep` macro, code the macro takes from the caller with `unquote` keeps the caller's line numbers but is filed under the macro's file, so its counts land on unrelated lines of the macro's file (or nowhere, past its end). When Elixir rewrites the lines of a kept definition, it drops the per-node file (`elixir_quote:linify/3` with `keep`, `lib/elixir/src/elixir_quote.erl:81` in Elixir 1.20.5), so the transform can't tell the two apart. Fixing it needs Elixir to keep the file per node.
-* `mix cover` needs `test_coverage: [tool: Cover]` and `preferred_envs: [cover: :test]` (and `"cover.report": :test` for `mix cover.report`, because Cover is a test-only dependency). `mix test --cover` with `tool: Cover` stops with a message pointing to `mix cover`, because the VM isn't in `line_counters` mode.
+* `mix cover` needs `test_coverage: [tool: Cover]` and `preferred_envs: [cover: :test]` (and `"cover.report": :test` for `mix cover.report`, because Cover is a test-only dependency). `mix test --cover` with `tool: Cover` stops with a message pointing to `mix cover`, because the VM isn't in `line_counters` or `line` mode.
 * The child inherits `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS` and `COVER_*`, so a test that starts `mix` or `elixir` in a subprocess gets them too. None of the three projects does.
 * Elixir 1.20.5's `mix test` has no `--coverage-format`; `test_coverage: [format: ...]` selects the reports (see "Report formats").
 

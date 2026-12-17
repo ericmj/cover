@@ -19,7 +19,8 @@ defmodule Mix.Tasks.Cover do
       `ERL_LIBS` pointing at a copy of it, so every module the child compiles
       goes through it
     * `+JPcover line_counters` in `ELIXIR_ERL_OPTIONS`, so the VM counts
-      `executable_line` probes natively
+      `executable_line` probes natively (`+JPcover line` with
+      `counts: false`, see below)
 
   Only `.ex` files under the project root and outside the deps and build
   directories are instrumented. The child exits with the status of
@@ -31,6 +32,18 @@ defmodule Mix.Tasks.Cover do
   `test_coverage: [summary: [threshold: n]]` (default 90), the task prints
   the coverage and the threshold and exits with status 3, also when tests
   failed. `summary: false` turns off the summary and the threshold.
+
+  ## Counts
+
+  With `test_coverage: [counts: false]`, the child VM runs in `line`
+  coverage mode instead of `line_counters`: each probe sets a byte instead
+  of incrementing a counter that every process running the line shares,
+  which slows CPU-bound code run by many processes at once. The reports
+  show 1 for a covered line and 0 for a line that didn't run. The VM
+  reports covered lines by line number only, so when a module has code
+  from several files (`location: :keep`, EEx templates) and a line number
+  ran in one of them, that line is covered in each of those files that has
+  a probe on it.
 
   ## Partitions
 
@@ -66,6 +79,10 @@ defmodule Mix.Tasks.Cover do
     check_tool!(config)
 
     root = File.cwd!()
+    opts = config[:test_coverage] || []
+    # `counts: false` stores one byte per probe instead of a shared counter,
+    # which CPU-bound code run by many processes at once contends on.
+    mode = if Keyword.get(opts, :counts, true), do: "line_counters", else: "line"
     build = Path.join(Path.dirname(Mix.Project.build_path()), "cover_test")
     libs = prepare_build(build, config)
     export = Mix.Project.umbrella?(config) && Path.join(build, "cover_export")
@@ -85,7 +102,7 @@ defmodule Mix.Tasks.Cover do
       {"ELIXIR_ERL_OPTIONS",
        join_env(
          System.get_env("ELIXIR_ERL_OPTIONS"),
-         "+JPcover line_counters -eval code:ensure_loaded(cover_transform)",
+         "+JPcover #{mode} -eval code:ensure_loaded(cover_transform)",
          " "
        )},
       {"COVER_ROOT", root},
@@ -160,7 +177,7 @@ defmodule Mix.Tasks.Cover do
         :ok
 
       paths ->
-        results = Cover.Report.merge(paths)
+        results = Cover.Report.merge(paths, opts)
 
         if name = export_name(opts, args) do
           Cover.export(results, name, opts)
