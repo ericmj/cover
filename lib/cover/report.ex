@@ -1,0 +1,146 @@
+defmodule Cover.Report do
+  @moduledoc false
+
+  @default_threshold 90
+
+  @doc """
+  Writes the reports for `results` (see `Cover.Collect.collect/1`):
+
+    * `<output>/<module>.txt` per module, in the format of Mix's
+      `--coverage-format text` (OTP cover's text analysis)
+    * `<output>/cover.etf`, the raw per-line counts as
+      `%{version: 1, modules: results}`
+    * the coverage summary table, unless `summary: false`
+
+  Each module's text file and percentage cover the lines of the module's own
+  source file.
+  """
+  def write(results, opts) do
+    output = Keyword.get(opts, :output, "cover")
+    File.mkdir_p!(output)
+
+    ignore = opts[:ignore_modules] || []
+    results = Map.reject(results, fn {module, _} -> ignored?(module, ignore) end)
+
+    File.write!(
+      Path.join(output, "cover.etf"),
+      :erlang.term_to_binary(%{version: 1, modules: results})
+    )
+
+    for {module, %{source: source, files: files}} <- results do
+      text(source, Map.fetch!(files, source), Path.join(output, "#{module}.txt"))
+    end
+
+    if summary = Keyword.get(opts, :summary, true) do
+      summary(results, summary)
+    end
+
+    Mix.shell().info("Generated text coverage results in #{inspect(output)} directory")
+    :ok
+  end
+
+  defp ignored?(module, ignores), do: Enum.any?(ignores, &ignored_any?(module, &1))
+  defp ignored_any?(module, %Regex{} = re), do: Regex.match?(re, inspect(module))
+  defp ignored_any?(module, other), do: module == other
+
+  ## Text
+
+  # Same layout as OTP cover's analyse_to_file/3 without the html option.
+  defp text(file, lines, path) do
+    {{y, mo, d}, {h, mi, s}} = :calendar.local_time()
+    pad = &String.pad_leading(Integer.to_string(&1), 2, "0")
+    timestamp = "#{y}-#{pad.(mo)}-#{pad.(d)} at #{pad.(h)}:#{pad.(mi)}:#{pad.(s)}"
+
+    header = [
+      "File generated from ",
+      file,
+      " by COVER ",
+      timestamp,
+      "\n\n",
+      String.duplicate("*", 76),
+      "\n\n"
+    ]
+
+    body =
+      case File.read(file) do
+        {:ok, source} -> source_lines(source, lines)
+        {:error, _} -> []
+      end
+
+    File.write!(path, [header | body])
+  end
+
+  defp source_lines(source, lines) do
+    source
+    |> String.split(~r/(?<=\n)/)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.with_index(1)
+    |> Enum.map(fn {text, line} ->
+      case lines do
+        %{^line => count} when count < 1_000_000 ->
+          [String.pad_leading(Integer.to_string(count), 6), "..|  ", text]
+
+        %{^line => count} when count < 10_000_000 ->
+          [Integer.to_string(count), ".|  ", text]
+
+        %{^line => count} ->
+          [Integer.to_string(count), "|  ", text]
+
+        %{} ->
+          ["        |  ", text]
+      end
+    end)
+  end
+
+  ## Summary
+
+  @doc false
+  def percentages(results) do
+    {modules, {covered, total}} =
+      Enum.map_reduce(results, {0, 0}, fn {module, result}, {all_covered, all_total} ->
+        lines = Map.fetch!(result.files, result.source)
+        total = map_size(lines)
+        covered = Enum.count(lines, fn {_line, count} -> count > 0 end)
+        {{percentage(covered, total), module}, {all_covered + covered, all_total + total}}
+      end)
+
+    {modules, percentage(covered, total)}
+  end
+
+  defp percentage(_covered, 0), do: 100.0
+  defp percentage(covered, total), do: covered / total * 100
+
+  defp summary(results, opts) do
+    threshold =
+      if is_list(opts),
+        do: Keyword.get(opts, :threshold, @default_threshold),
+        else: @default_threshold
+
+    {modules, total} = percentages(results)
+    modules = modules |> Enum.sort() |> Enum.map(fn {pct, module} -> {pct, inspect(module)} end)
+    width = modules |> Enum.map(&String.length(elem(&1, 1))) |> Enum.max(fn -> 0 end) |> max(10)
+    separator = String.duplicate("-", width)
+
+    Mix.shell().info("| Percentage | #{String.pad_trailing("Module", width)} |")
+    Mix.shell().info("|------------|-#{separator}-|")
+    Enum.each(modules, &display(&1, threshold, width))
+    Mix.shell().info("|------------|-#{separator}-|")
+    display({total, "Total"}, threshold, width)
+    Mix.shell().info("")
+  end
+
+  defp display({percentage, name}, threshold, width) do
+    color = if percentage >= threshold, do: :green, else: :red
+
+    Mix.shell().info([
+      "| ",
+      color,
+      :io_lib.format("~9.2f", [percentage / 1]),
+      "%",
+      :reset,
+      " | ",
+      String.pad_trailing(name, width),
+      " |"
+    ])
+  end
+end

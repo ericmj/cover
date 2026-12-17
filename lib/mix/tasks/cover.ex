@@ -1,0 +1,149 @@
+defmodule Mix.Tasks.Cover do
+  use Mix.Task
+
+  @shortdoc "Runs the tests with Cover's line coverage"
+
+  @moduledoc """
+  Runs `mix test --cover` with Cover's instrumentation.
+
+      mix cover [test arguments]
+
+  Arguments are passed to `mix test`. The project must use Cover as its
+  coverage tool (`test_coverage: [tool: Cover]`).
+
+  The tests run in a child OS process with:
+
+    * `MIX_BUILD_PATH` set to `_build/cover_test`, so instrumented beams never
+      mix with the ones in `_build/test`
+    * `ERL_COMPILER_OPTIONS` naming the `cover_transform` parse transform, and
+      `ERL_LIBS` pointing at a copy of it, so every module the child compiles
+      goes through it
+    * `+JPcover line_counters` in `ELIXIR_ERL_OPTIONS`, so the VM counts
+      `executable_line` probes natively
+
+  Only `.ex` files under the project root and outside the deps and build
+  directories are instrumented. The child exits with the status of
+  `mix test`, and so does this task.
+  """
+
+  # TODO: remove the child VM and separate build path once Mix lets a test_coverage tool declare compile-time instrumentation (design.md 7.2)
+
+  @impl true
+  def run(args) do
+    config = Mix.Project.config()
+
+    if get_in(config, [:test_coverage, :tool]) != Cover do
+      Mix.raise("mix cover requires test_coverage: [tool: Cover] in your project configuration")
+    end
+
+    root = File.cwd!()
+    build = Path.join(Path.dirname(Mix.Project.build_path()), "cover_test")
+    libs = prepare_build(build, config)
+
+    env = [
+      {"MIX_ENV", "test"},
+      {"MIX_BUILD_PATH", build},
+      {"ERL_COMPILER_OPTIONS", compiler_options()},
+      {"ERL_LIBS", join_env(System.get_env("ERL_LIBS"), libs, ":")},
+      # Mix prunes ERL_LIBS from the code path before compiling, so the
+      # transform is loaded when the VM starts.
+      # TODO: remove once Mix lets a test_coverage tool set the coverage mode before compiling (design.md 7.2)
+      {"ELIXIR_ERL_OPTIONS",
+       join_env(
+         System.get_env("ELIXIR_ERL_OPTIONS"),
+         "+JPcover line_counters -eval code:ensure_loaded(cover_transform)",
+         " "
+       )},
+      {"COVER_ROOT", root},
+      {"COVER_EXCLUDE", Enum.join([Mix.Project.deps_path(), build], ":")}
+    ]
+
+    port =
+      Port.open({:spawn_executable, mix_executable()}, [
+        :nouse_stdio,
+        :exit_status,
+        args: ["test", "--cover" | args],
+        env: Enum.map(env, fn {k, v} -> {String.to_charlist(k), String.to_charlist(v)} end),
+        cd: root
+      ])
+
+    receive do
+      {^port, {:exit_status, 0}} -> :ok
+      {^port, {:exit_status, status}} -> exit({:shutdown, status})
+    end
+  end
+
+  # The transform is compiled into its own library directory so that VMs
+  # without the project's code path (rebar3 compiling Erlang deps) can load it
+  # too. Instrumented beams depend on Cover's version, so the project's own
+  # apps are recompiled when Cover changes.
+  defp prepare_build(build, config) do
+    libs = Path.join(build, "cover_transform")
+    ebin = Path.join([libs, "cover_transform", "ebin"])
+    stamp = Path.join(build, ".cover_stamp")
+    source = Application.app_dir(:cover, "priv/cover_transform.erl")
+    digest = digest(source)
+
+    if File.read(stamp) != {:ok, digest} do
+      for app <- project_apps(config), do: File.rm_rf!(Path.join([build, "lib", to_string(app)]))
+      File.rm_rf!(libs)
+      File.mkdir_p!(ebin)
+      compile_transform(source, ebin)
+      File.write!(stamp, digest)
+    end
+
+    libs
+  end
+
+  @doc false
+  def compile_transform(source, ebin) do
+    options = [:report, :debug_info, outdir: String.to_charlist(ebin)]
+
+    case :compile.noenv_file(String.to_charlist(source), options) do
+      {:ok, :cover_transform} -> :ok
+      _ -> Mix.raise("Could not compile #{source}")
+    end
+  end
+
+  defp digest(source) do
+    [File.read!(source) | Enum.map([Cover.Transform, Cover.Instrument], & &1.module_info(:md5))]
+    |> :erlang.md5()
+    |> Base.encode16(case: :lower)
+  end
+
+  defp project_apps(config) do
+    case Mix.Project.apps_paths(config) do
+      nil -> [config[:app]]
+      paths -> Map.keys(paths)
+    end
+  end
+
+  defp compiler_options do
+    ours = {:parse_transform, :cover_transform}
+
+    options =
+      case System.get_env("ERL_COMPILER_OPTIONS") do
+        nil -> [ours]
+        "" -> [ours]
+        existing -> List.wrap(parse_term(existing)) ++ [ours]
+      end
+
+    # Erlang term syntax, as compile:env_compiler_options/0 parses it.
+    :io_lib.format(~c"~0p", [options]) |> IO.iodata_to_binary()
+  end
+
+  defp parse_term(string) do
+    {:ok, tokens, _} = :erl_scan.string(String.to_charlist(string <> "."))
+    {:ok, term} = :erl_parse.parse_term(tokens)
+    term
+  end
+
+  defp join_env(nil, value, _sep), do: value
+  defp join_env("", value, _sep), do: value
+  defp join_env(existing, value, sep), do: existing <> sep <> value
+
+  defp mix_executable do
+    bundled = Path.expand("../../bin/mix", :code.lib_dir(:elixir))
+    if File.regular?(bundled), do: bundled, else: System.find_executable("mix")
+  end
+end

@@ -1,0 +1,104 @@
+defmodule Cover.TestHelpers do
+  @moduledoc false
+
+  # Fixtures are compiled in the test VM with the transform. `mix cover`
+  # passes the transform through ERL_COMPILER_OPTIONS, which Elixir reads once
+  # per VM and caches in the `elixir_erl_compiler` persistent term; the tests
+  # set that cache directly. test/mix_cover_test.exs covers the environment
+  # variable path end to end.
+
+  @doc """
+  Compiles `cover_transform` from priv into `dir` and loads it.
+  """
+  def load_transform(dir) do
+    File.mkdir_p!(dir)
+
+    Mix.Tasks.Cover.compile_transform(
+      Application.app_dir(:cover, "priv/cover_transform.erl"),
+      dir
+    )
+
+    :code.purge(:cover_transform)
+
+    {:module, :cover_transform} =
+      :code.load_abs(String.to_charlist(Path.join(dir, "cover_transform")))
+
+    :ok
+  end
+
+  @doc """
+  Compiles `file` with the transform, instrumenting files under `root`.
+  Returns the compiled modules.
+  """
+  def compile_instrumented(file, root \\ nil) do
+    root = root || Path.dirname(Path.expand(file))
+
+    with_transform(root, fn ->
+      file |> Path.expand() |> Code.compile_file() |> Enum.map(&elem(&1, 0))
+    end)
+  end
+
+  def compile_string_instrumented(source, file) do
+    with_transform(Path.dirname(file), fn ->
+      source |> Code.compile_string(file) |> Enum.map(&elem(&1, 0))
+    end)
+  end
+
+  defp with_transform(root, fun) do
+    previous = {get(:cover_transform), get(:elixir_erl_compiler)}
+    debug_info = Code.get_compiler_option(:debug_info)
+    :persistent_term.put(:cover_transform, {root, []})
+    :persistent_term.put(:elixir_erl_compiler, [{:parse_transform, :cover_transform}])
+    # The transform reads the definitions from the debug info, which mix test
+    # turns off for test files.
+    Code.put_compiler_option(:debug_info, true)
+
+    try do
+      fun.()
+    after
+      {transform, compiler} = previous
+      put(:cover_transform, transform)
+      put(:elixir_erl_compiler, compiler)
+      Code.put_compiler_option(:debug_info, debug_info)
+    end
+  end
+
+  defp get(key), do: :persistent_term.get(key, :undefined)
+  defp put(key, :undefined), do: :persistent_term.erase(key)
+  defp put(key, value), do: :persistent_term.put(key, value)
+
+  @doc """
+  Per-line counts of the given loaded, instrumented modules, for lines in
+  their own source files.
+  """
+  def line_counts(modules) do
+    modules
+    |> Enum.map(&Cover.Collect.module/1)
+    |> Enum.reduce(%{}, fn %{source: source, files: files}, acc ->
+      Map.merge(acc, Map.fetch!(files, source), fn _line, a, b -> a + b end)
+    end)
+  end
+
+  @doc """
+  Parses `# cov: N ...` annotations into `%{line => [counts]}`.
+  """
+  def annotations(source) do
+    source
+    |> String.split("\n")
+    |> Enum.with_index(1)
+    |> Enum.flat_map(fn {text, line} ->
+      case Regex.run(~r/# cov: ([0-9 ]+)$/, text) do
+        [_, counts] -> [{line, counts |> String.split() |> Enum.map(&String.to_integer/1)}]
+        nil -> []
+      end
+    end)
+    |> Map.new()
+  end
+
+  def purge(modules) do
+    for module <- modules do
+      :code.purge(module)
+      :code.delete(module)
+    end
+  end
+end
