@@ -29,6 +29,7 @@ defmodule Cover.ErlangTest do
           [funs(X) || X <- [1, 2]],
           [comprehensions(L) || L <- [[], [1, 2, 3]]],
           [bools(X, Y) || X <- [true, false], Y <- [true, false]],
+          [bool_lines(X, Y) || X <- [true, false], Y <- [true, false]],
           [maybes(X) || X <- [{ok, 1}, {ok, a}, error]],
           [data(X) || X <- [1, 2]],
           caught(),
@@ -127,6 +128,15 @@ defmodule Cover.ErlangTest do
               not X,
           D = (X orelse Y) andalso true,
           {A, B, C, D}.
+
+      bool_lines(X, Y) ->
+          A = [Z || Z <- [X, Y], lists:member(Z, [true])
+              andalso Y],
+          (case X of
+               true -> Y;
+               false -> false
+           end) orelse
+              {A, Y}.
 
       maybes(X) ->
           maybe
