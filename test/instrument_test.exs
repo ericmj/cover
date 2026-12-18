@@ -614,6 +614,63 @@ defmodule Cover.InstrumentTest do
     end
   end
 
+  describe "branch arms" do
+    test "a Kernel operator's arm is on the line its body starts on, a literal body's on the operator's" do
+      {_source, _definitions, _probes, %{points: points}} =
+        instrument_all(
+          """
+          def branch(x) do
+            if x do
+              id(:do)
+            else
+              :else
+            end
+          end
+
+          def negated(x) do
+            unless x do
+              id(:do)
+            end
+          end
+
+          def both(a, b) do
+            a &&
+              id(b)
+          end
+
+          def either(a, b) do
+            a ||
+              id(b)
+          end
+
+          def strict_and(a, b) do
+            a and
+              id(b)
+          end
+
+          def strict_or(a, b) do
+            a or
+              id(b)
+          end
+          """,
+          []
+        )
+
+      arms =
+        for {_file, line, _column, construct, arms} <- points,
+            do: {line, construct, for({label, arm_line, _, _} <- arms, do: {label, arm_line})}
+
+      assert Enum.sort(arms) == [
+               {3, :if, [{"truthy", 4}, {"falsy", 3}]},
+               {11, :if, [{"truthy", 11}, {"falsy", 12}]},
+               {17, :&&, [{"right operand", 18}, {"short-circuit", 17}]},
+               {22, :||, [{"right operand", 23}, {"short-circuit", 22}]},
+               {27, :and, [{"false", 27}, {"true", 28}]},
+               {32, :or, [{"false", 33}, {"true", 32}]}
+             ]
+    end
+  end
+
   ## Helpers
 
   @id "defp id(x), do: x"

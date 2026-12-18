@@ -96,17 +96,20 @@ defmodule Cover.MixCase do
   """
   def sample_points(count) do
     # Before Elixir 1.20, an `if` on a boolean is a `case` (see AstOracle).
-    {construct, labels} =
+    # The truthy arm's body is a literal, reported on the `if` line; the
+    # falsy arm's starts on line 6.
+    {construct, arms} =
       if Version.match?(System.version(), "< 1.20.0"),
-        do: {:case, ["false", "true"]},
-        else: {:if, ["truthy", "falsy"]}
+        do: {:case, [{"false", 6}, {"true", 3}]},
+        else: {:if, [{"truthy", 3}, {"falsy", 6}]}
 
     [
       %{
         line: 3,
         column: nil,
         construct: construct,
-        arms: for(label <- labels, do: %{label: label, line: 3, column: nil, count: count})
+        arms:
+          for({label, line} <- arms, do: %{label: label, line: line, column: nil, count: count})
       },
       %{
         line: 10,

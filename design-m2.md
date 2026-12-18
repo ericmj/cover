@@ -12,7 +12,7 @@ Only control flow the user wrote is a point. A `case`, `cond`, `with`, `receive`
 
 Kernel's `if`/`unless`/`&&`/`||`/`and`/`or` arrive as `case`. Elixir 1.20 marks them with `type_check: {:case, op}` (`kernel.ex:2084`, `:4055`, `:4381`). Elixir 1.17 to 1.19 don't, so there they're recognised by shape: a first clause `x when :erlang.orelse(x =:= false, x =:= nil)` with `x` in the `Kernel` context, and a bare `x` body for `&&` (first) or `||` (second). `if` and `unless` can't be told apart by shape, so arms are labelled "truthy"/"falsy" everywhere.
 
-Arm probes report the `->` (or clause) line and column; an arm without a position reports its point's.
+Arm probes report the `->` (or clause) line and column. A clause of Kernel's `if`/`unless`/`&&`/`||`/`and`/`or` has the caller's line and no column, so its arm reports the line its body starts on, or the clause's line when the body is a literal; an arm without a position reports its point's.
 
 | Construct | Point at | Arms | Arms Elixir generates |
 |---|---|---|---|

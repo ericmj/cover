@@ -986,8 +986,8 @@ defmodule Cover.Instrument do
     {probes, arms} =
       specs
       |> Enum.map(fn {index, label} ->
-        {:->, meta, _} = Enum.at(clauses, index)
-        {probe, arm} = arm(label, position(meta), point)
+        {:->, meta, [_head, body]} = Enum.at(clauses, index)
+        {probe, arm} = arm(label, arm_position(meta, body), point)
         {{index, probe}, arm}
       end)
       |> Enum.unzip()
@@ -1016,6 +1016,14 @@ defmodule Cover.Instrument do
 
   # Labels are printed on one line.
   defp label(ast), do: ast |> Macro.to_string() |> String.replace(~r/\s*\n\s*/, " ")
+
+  # A clause the parser produced has the position of its `->`. A clause
+  # Kernel generates for `if`, `unless`, `&&`, `||`, `and` and `or` has the
+  # caller's line and no column, so its arm has the line its body starts on,
+  # or the clause's line when the body has none (a literal).
+  defp arm_position(meta, body) do
+    if written?(meta), do: position(meta), else: {start_line(body) || line(meta), nil}
+  end
 
   # An arm probe and its arm. An arm without a position reports its point's.
   defp arm(label, {nil, _column}, point), do: arm(label, point, point)
