@@ -450,9 +450,9 @@ defmodule Cover.Instrument do
   # once the subject is evaluated, which is when the operator runs. Probes in
   # the clauses on that line are then skipped, so nested `&&`/`||` on one
   # line count it once per evaluation.
-  defp branching({:case, meta, [subject, opts]}, seen) do
+  defp branching({:case, meta, [original_subject, opts]}, seen) do
     seq = next_seq()
-    {subject, seen} = expr(subject, seen)
+    {subject, seen} = expr(original_subject, seen)
 
     {subject, seen} =
       case probe(line(meta), seen) do
@@ -462,7 +462,7 @@ defmodule Cover.Instrument do
 
     original = Keyword.fetch!(opts, :do)
     {clauses, seen} = clauses(original, seen)
-    clauses = case_arms(seq, meta, original, clauses)
+    clauses = case_arms(seq, meta, original_subject, original, clauses)
     {{:case, meta, [subject, Keyword.put(opts, :do, clauses)]}, seen}
   end
 
@@ -709,42 +709,40 @@ defmodule Cover.Instrument do
   # 1.20 marks them with `type_check: {:case, op}`; before, they're
   # recognised by the shape of their clauses, or by `optimize_boolean`, which
   # only Kernel sets, when a boolean condition made them a false/true case.
-  # `!` and `!!` aren't points. Kernel's cases have no column and are points,
-  # unless a macro generated them, which Elixir marks with `generated: true`
-  # (from 1.20 on for Kernel's cases); other cases without a column come from
-  # a macro and aren't.
-  # TODO: use Elixir's marker for code a macro generated once it has one (design.md 7.6)
-  defp case_arms(seq, meta, original, clauses) do
+  # `!` and `!!` aren't points. A case with a column is written by the user
+  # and a point. Kernel's cases have no column; they're points when the user
+  # wrote what they branch on (the condition, the left operand), which then
+  # has a column somewhere, and a macro didn't generate them, which Elixir
+  # marks with `generated: true` (from 1.20 on for Kernel's cases). Other
+  # cases without a column come from a macro and aren't points.
+  defp case_arms(seq, meta, subject, original, clauses) do
+    kind = case_kind(meta, original)
+
     specs =
-      case Keyword.get(meta, :generated) != true and case_kind(meta, original) do
-        false ->
-          []
-
-        :case ->
-          if written?(meta) or Keyword.get(meta, :optimize_boolean) == true,
-            do:
-              for({clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)}),
-            else: []
-
-        :if ->
-          [{1, "truthy"}, {0, "falsy"}]
-
-        :&& ->
-          [{1, "right operand"}, {0, "short-circuit"}]
-
-        :|| ->
-          [{0, "right operand"}, {1, "short-circuit"}]
-
-        op when op in [:and, :or] ->
-          [{0, "false"}, {1, "true"}]
-
-        :none ->
-          []
+      cond do
+        Keyword.get(meta, :generated) == true -> []
+        kind == :case and written?(meta) -> case_specs(clauses)
+        # TODO: check the case's own column once Elixir copies it from the macro call (design.md 7.7)
+        not written_within?(subject) -> []
+        true -> kernel_specs(kind, meta, clauses)
       end
 
-    construct = with :none <- case_kind(meta, original), do: :case
+    construct = with :none <- kind, do: :case
     add_clause_arms(seq, position(meta), construct, clauses, specs)
   end
+
+  defp case_specs(clauses),
+    do: for({clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)})
+
+  defp kernel_specs(:case, meta, clauses) do
+    if Keyword.get(meta, :optimize_boolean) == true, do: case_specs(clauses), else: []
+  end
+
+  defp kernel_specs(:if, _meta, _clauses), do: [{1, "truthy"}, {0, "falsy"}]
+  defp kernel_specs(:&&, _meta, _clauses), do: [{1, "right operand"}, {0, "short-circuit"}]
+  defp kernel_specs(:||, _meta, _clauses), do: [{0, "right operand"}, {1, "short-circuit"}]
+  defp kernel_specs(op, _meta, _clauses) when op in [:and, :or], do: [{0, "false"}, {1, "true"}]
+  defp kernel_specs(:none, _meta, _clauses), do: []
 
   defp case_kind(meta, clauses) do
     case Keyword.get(meta, :type_check) do
@@ -1063,6 +1061,17 @@ defmodule Cover.Instrument do
   # construct without one comes from a macro.
   # TODO: use Elixir's marker for code a macro generated once it has one (design.md 7.6)
   defp written?(meta), do: Keyword.has_key?(meta, :column)
+
+  # Whether `ast` or a node inside it has a column, so the user wrote part of
+  # it. A literal (`true`, a module attribute's value) has none.
+  defp written_within?(ast) do
+    ast
+    |> Macro.prewalker()
+    |> Enum.any?(fn
+      {_, meta, _} when is_list(meta) -> written?(meta)
+      _ -> false
+    end)
+  end
 
   defp position(meta), do: {line(meta), column(meta)}
 

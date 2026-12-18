@@ -146,12 +146,7 @@ defmodule Cover.TransformTest do
 
       assert points(own) == []
       assert points(Module.concat(protocol, Integer)) == []
-
-      # Before Elixir 1.20, the `||` in the protocol's generated impl_for!/1
-      # isn't marked generated.
-      if Version.match?(System.version(), "< 1.20.0"),
-        do: assert([{1, 6, nil, :||, [_, _]}] = points(protocol)),
-        else: assert(points(protocol) == [])
+      assert points(protocol) == []
     end
 
     test "a project macro's case and multi-clause function have none" do
@@ -201,6 +196,76 @@ defmodule Cover.TransformTest do
 
       # Only the code written in the module.
       assert [{1, 6, 5, :case, [_, _]}, {1, 12, 7, :def, [_, _]}] = Enum.sort(points(own))
+    end
+  end
+
+  describe "Kernel operators" do
+    test "are points when the user wrote what they branch on" do
+      own = name("Written")
+
+      compile(
+        """
+        defmodule #{inspect(own)} do
+          @flag true
+          def positive(x), do: if(x > 0, do: :yes, else: :no)
+          def either(a, b), do: a || b
+          def both(a, b), do: a and b
+          def pair(a, b), do: if({a, b}, do: :yes)
+          def literal, do: if(true, do: :yes)
+          def flag, do: if(@flag, do: :yes)
+        end
+        """,
+        instrumented_path("#{inspect(own)}.ex")
+      )
+
+      # The kind of the comparison's and `and`'s points depends on the Elixir
+      # version (:if or :case, :and or :case).
+      assert [
+               {1, 3, nil, _, [_, _]},
+               {1, 4, nil, :||, [_, _]},
+               {1, 5, nil, _, [_, _]},
+               {1, 6, nil, :if, [_, _]}
+             ] = Enum.sort(points(own))
+    end
+
+    test "from a macro are points only when the caller wrote what they branch on" do
+      macros = name("Macros")
+      own = name("Own")
+
+      compile(
+        """
+        defmodule #{inspect(macros)} do
+          defmacro generate do
+            quote do
+              def generated, do: generated_call() or other_call()
+              defp generated_call, do: true
+              defp other_call, do: false
+            end
+          end
+
+          defmacro check(user_expr) do
+            quote do
+              if unquote(user_expr), do: :yes, else: :no
+            end
+          end
+        end
+        """,
+        instrumented_path("#{inspect(macros)}.ex")
+      )
+
+      compile(
+        """
+        defmodule #{inspect(own)} do
+          require #{inspect(macros)}
+          #{inspect(macros)}.generate()
+
+          def checked(x), do: #{inspect(macros)}.check(is_integer(x))
+        end
+        """,
+        instrumented_path("#{inspect(own)}.ex")
+      )
+
+      assert [{1, 5, nil, _, [_, _]}] = points(own)
     end
   end
 

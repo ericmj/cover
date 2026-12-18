@@ -129,16 +129,6 @@ defmodule Cover.MixCase do
   end
 
   @doc """
-  `branches`, a branch percentage of lib/sample.ex, or `before_1_20` before
-  Elixir 1.20. Before 1.20 the file also has the point of the `||` in the
-  `impl_for!/1` that `defprotocol Sample.Size` generates, because Elixir
-  marks it generated only from 1.20 on.
-  """
-  def sample_branches(branches, before_1_20) do
-    if Version.match?(System.version(), "< 1.20.0"), do: before_1_20, else: branches
-  end
-
-  @doc """
   The modules of `<dir>/cover/cover.etf`.
   """
   def etf_modules(dir) do

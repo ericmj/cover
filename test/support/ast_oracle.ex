@@ -200,9 +200,11 @@ defmodule AstOracle do
       end
 
     id =
-      if op in [:and, :or] and boolean_case?(left),
-        do: new_point(op_pos, :case, arms),
-        else: new_point(op_pos, op, arms)
+      cond do
+        not written_within?(left) -> nil
+        op in [:and, :or] and boolean_case?(left) -> new_point(op_pos, :case, arms)
+        true -> new_point(op_pos, op, arms)
+      end
 
     if meta[:line] == start_line do
       boolean_case(op, id, expr(left), hit(right))
@@ -223,7 +225,7 @@ defmodule AstOracle do
         value -> {value, false}
       end
 
-    if boolean_case?(value) do
+    if boolean_case?(value) and written_within?(value) do
       id = new_point(pos(meta), :case, [pos(meta), pos(meta)])
       {on_false, on_true} = if double?, do: {false, true}, else: {true, false}
 
@@ -498,9 +500,11 @@ defmodule AstOracle do
 
     # The `case` before Elixir 1.20 has the false arm first.
     {id, truthy_index} =
-      if boolean_case?(condition),
-        do: {new_point(pos(meta), :case, [falsy_pos, truthy_pos]), 1},
-        else: {new_point(pos(meta), :if, [truthy_pos, falsy_pos]), 0}
+      cond do
+        not written_within?(condition) -> {nil, 0}
+        boolean_case?(condition) -> {new_point(pos(meta), :case, [falsy_pos, truthy_pos]), 1}
+        true -> {new_point(pos(meta), :if, [truthy_pos, falsy_pos]), 0}
+      end
 
     falsy_index = 1 - truthy_index
 
@@ -521,6 +525,22 @@ defmodule AstOracle do
   ## Branch points
 
   defp boolean_case?(condition), do: @boolean_case and returns_boolean?(condition)
+
+  # Kernel's operators are points only when the user wrote part of what they
+  # branch on, which then keeps a column after expansion. Literals, aliases
+  # and module attributes expand to literals, which have none, and Kernel's
+  # operators to a case without one around their operands.
+  defp written_within?({:__block__, _, [literal]}), do: written_within?(literal)
+  defp written_within?({:@, _, _}), do: false
+  defp written_within?({:__aliases__, _, _}), do: false
+
+  defp written_within?({op, _, args}) when op in [:&&, :||, :and, :or, :!, :if, :unless],
+    do: written_within?(args)
+
+  defp written_within?({_, meta, _}) when is_list(meta), do: true
+  defp written_within?({left, right}), do: written_within?(left) or written_within?(right)
+  defp written_within?(list) when is_list(list), do: Enum.any?(list, &written_within?/1)
+  defp written_within?(_literal), do: false
 
   defp boolean_literal?({:__block__, _, [literal]}), do: is_boolean(literal)
   defp boolean_literal?(_ast), do: false
@@ -559,6 +579,8 @@ defmodule AstOracle do
     if length(clauses) >= 2,
       do: new_point(position, construct, Enum.map(clauses, &arrow_pos/1))
   end
+
+  defp arm_hit(nil, _index), do: nil
 
   defp arm_hit(id, index) do
     key = Macro.escape({:arm, id, index})

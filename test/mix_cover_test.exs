@@ -21,7 +21,7 @@ defmodule Mix.Tasks.CoverTest.Project do
   test "runs the tests with coverage and writes the text report", context do
     %{dir: dir, output: output, status: status} = context
     assert status == 0, output
-    assert output =~ sample_row("70.00", sample_branches("75.00", "66.67"))
+    assert output =~ sample_row("70.00", "75.00")
     assert output =~ "output: café"
 
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -310,7 +310,7 @@ defmodule Mix.Tasks.CoverTest.Project do
     index = File.read!(Path.join(dir, "cover/index.html"))
 
     assert index =~
-             ~s(<a href="Elixir.Sample.Size.List.html">Sample.Size.List</a></td><td class="percentage">70.00%</td><td class="percentage">#{sample_branches("75.00", "66.67")}%</td>)
+             ~s(<a href="Elixir.Sample.Size.List.html">Sample.Size.List</a></td><td class="percentage">70.00%</td><td class="percentage">75.00%</td>)
   end
 
   test "doesn't count calls made while compiling", %{dir: dir} = context do
@@ -358,7 +358,7 @@ defmodule Mix.Tasks.CoverTest.PathDependency do
 
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
-    assert output =~ sample_row("70.00", sample_branches("75.00", "66.67"))
+    assert output =~ sample_row("70.00", "75.00")
     refute output =~ "sub/lib/sub.ex"
   end
 end
@@ -406,7 +406,7 @@ defmodule Mix.Tasks.CoverTest.Threshold do
     set_test_coverage(dir, "[tool: Cover]")
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 3, output
-    assert output =~ sample_row("70.00", sample_branches("75.00", "66.67"))
+    assert output =~ sample_row("70.00", "75.00")
     [_, total] = Regex.run(~r/\|\s+(\d+\.\d+)%\s+\|\s+\S+\s+\|\s+Total\s+\|/, output)
 
     assert output =~ """
@@ -461,7 +461,7 @@ defmodule Mix.Tasks.CoverTest.Partitions do
     assert output =~ "Coverage test failed, threshold not met:"
     assert output =~ "Importing cover results: cover/1.cover\n"
     assert output =~ "Importing cover results: cover/2.cover\n"
-    assert output =~ sample_row("80.00", sample_branches("100.00", "83.33"))
+    assert output =~ sample_row("80.00", "100.00")
 
     # Counts are summed: partition 1 calls classify/1 once, partition 2 twice.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -580,7 +580,7 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
     assert output =~ ~r/Compiling \d+ files \(\.ex\)/
-    assert output =~ sample_row("70.00", sample_branches("75.00", "66.67"))
+    assert output =~ sample_row("70.00", "75.00")
 
     # The `if` line runs twice.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -621,25 +621,14 @@ defmodule Mix.Tasks.CoverTest.Umbrella do
     assert output =~ "==> alpha"
     assert output =~ "==> beta"
 
-    # The umbrella has no branch points the user wrote, except that before
-    # Elixir 1.20 the `||` Alpha.Shape's generated impl_for!/1 has isn't
-    # marked generated.
-    if Version.match?(System.version(), "< 1.20.0") do
-      assert output =~ """
-             |------------|----------|-------------------------|
-             |     25.00% |    0.00% | apps/alpha/lib/alpha.ex |
-             |     66.67% |        - | apps/beta/lib/beta.ex   |
-             |------------|----------|-------------------------|
-             """
-    else
-      assert output =~ """
-             | Percentage | File                    |
-             |------------|-------------------------|
-             |     25.00% | apps/alpha/lib/alpha.ex |
-             |     66.67% | apps/beta/lib/beta.ex   |
-             |------------|-------------------------|
-             """
-    end
+    # The umbrella has no branch points the user wrote.
+    assert output =~ """
+           | Percentage | File                    |
+           |------------|-------------------------|
+           |     25.00% | apps/alpha/lib/alpha.ex |
+           |     66.67% | apps/beta/lib/beta.ex   |
+           |------------|-------------------------|
+           """
 
     assert dir
            |> Path.join("cover/*.txt")
@@ -733,14 +722,9 @@ defmodule Mix.Tasks.CoverTest.UmbrellaPartitions do
     {output, status} = mix(dir, ["cover.report"])
     assert status == 0, output
 
-    # Before Elixir 1.20, Alpha.Shape has the point of a generated `||` that
-    # isn't marked generated.
-    alpha_shape =
-      if Version.match?(System.version(), "< 1.20.0"), do: "   0.00%", else: "       -"
-
     assert output =~ """
            |------------|----------|-------------------------|
-           |     25.00% | #{alpha_shape} | apps/alpha/lib/alpha.ex |
+           |     25.00% |        - | apps/alpha/lib/alpha.ex |
            |     75.00% |  100.00% | apps/beta/lib/beta.ex   |
            |------------|----------|-------------------------|
            """
