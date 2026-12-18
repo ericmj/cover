@@ -428,6 +428,32 @@ defmodule Cover.ErlangTest do
       assert line_counts([module]) == %{5 => 1, 6 => 1, 7 => 0}
     end
 
+    test "a VM without Elixir compiles Erlang modules unchanged" do
+      # As rebar3 compiling a dependency with Cover's beams on its path.
+      dir =
+        Path.expand("cover_erlang_vm_#{System.unique_integer([:positive])}", System.tmp_dir!())
+
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      file = Path.join(dir, "no_elixir.erl")
+      File.write!(file, "-module(no_elixir).\n-export([run/0]).\nrun() -> ok.\n")
+      executable = if match?({:win32, _}, :os.type()), do: "erl.exe", else: "erl"
+      erl = Path.join([to_string(:code.root_dir()), "bin", executable])
+
+      eval = """
+      {ok, no_elixir, _} = compile:noenv_file("#{file}", [binary, {parse_transform, cover_transform}]),
+      io:format("compiled"),
+      halt().
+      """
+
+      paths =
+        for module <- [:cover_transform, Cover.Transform],
+            do: module |> :code.which() |> to_string() |> Path.dirname()
+
+      args = Enum.flat_map(paths, &["-pa", &1]) ++ ["-noshell", "-eval", eval]
+      assert {"compiled", 0} = System.cmd(erl, args, stderr_to_stdout: true, cd: dir)
+    end
+
     test "modules from files outside the root or not .erl aren't instrumented" do
       dir =
         Path.expand(
