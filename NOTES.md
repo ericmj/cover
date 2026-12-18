@@ -332,7 +332,6 @@ WORK_DIR=/some/dir ROUNDS=7 bench/bench.sh > wall_times.tsv && elixir bench/summ
 WORK_DIR=/some/dir ROUNDS=7 bench/child_only.sh > child_only.tsv && elixir bench/summarize.exs child_only.tsv
 (cd /some/main/checkout && WORK_DIR=/base/dir bench/setup.sh)
 BASE_WORK_DIR=/base/dir WORK_DIR=/some/dir ROUNDS=7 bench/versions.sh > m2_wall_times.tsv
-OTP_BIN=/otp/with/fix/bin BASE_WORK_DIR=/base/dir WORK_DIR=/some/dir FIXED_WORK_DIR=/copy/of/some/dir bench/fixed_otp.sh > m2_fixed_otp.tsv
 BASE_COVER_PATH=/some/main/checkout BASE_WORK_DIR=/base/dir WORK_DIR=/some/dir bench/jason.sh > m2_jason.csv
 
 cd /some/dir/decimal
