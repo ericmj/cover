@@ -370,8 +370,12 @@ defmodule Cover.CollectTest do
       )
 
       # The arms share the line with its line probe, so they're counted by
-      # own counters, which don't exist before start/3: the first run's arm
-      # is dropped.
+      # own counters. The transform created them; without them, as when the
+      # module was compiled by another VM, the first run's arm is dropped
+      # until start/3 creates them.
+      for {{Cover, ^counted, _} = key, _} <- :persistent_term.get(),
+          do: :persistent_term.erase(key)
+
       file = instrumented_path("#{inspect(counted)}.ex")
       counted.run(true)
       assert Cover.Collect.start(dir, Path.join(dir, "consolidated"), false) == :ok
