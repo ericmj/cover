@@ -116,7 +116,7 @@ defmodule Cover.Erlang do
   defp munge_body(exprs, vars), do: munge_body(exprs, vars, [], [])
 
   defp munge_body([expr | exprs], vars0, acc, last_bump_lines) do
-    line = :erl_anno.line(elem(expr, 1))
+    line = :erl_anno.line(expanded_anno(expr))
 
     if line in vars0.lines do
       {expr, vars1} = munge_expr(expr, vars0)
@@ -458,7 +458,7 @@ defmodule Cover.Erlang do
 
     munge_qs1(
       qualifiers,
-      elem(expr, 1),
+      expanded_anno(expr),
       {generator, anno, pattern, munged},
       vars0,
       vars1,
@@ -477,7 +477,8 @@ defmodule Cover.Erlang do
     guard_test = :erl_lint.is_guard_test(filter)
     {munged, vars1} = munge_expr(filter, %{vars0 | guard_test: guard_test})
     vars1 = %{vars1 | guard_test: vars0.guard_test}
-    munge_qs1(qualifiers, elem(filter, 1), munged, vars0, vars1, acc)
+    anno = if guard_test, do: elem(filter, 1), else: expanded_anno(filter)
+    munge_qs1(qualifiers, anno, munged, vars0, vars1, acc)
   end
 
   defp munge_qs([], vars, acc), do: {Enum.reverse(acc), vars}
@@ -562,6 +563,8 @@ defmodule Cover.Erlang do
     {{:case, case_anno, left, clauses}, vars1}
   end
 
+  # The annotation of an expression outside guards once `andalso` and
+  # `orelse` are expanded, which is where sys_coverage reads its line.
   defp expanded_anno({:op, _anno, op, left, _right}) when op in [:andalso, :orelse],
     do: expanded_anno(left)
 
