@@ -691,11 +691,30 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
   end
 
   defp assert_compile_time_counts(dir) do
-    # Sample.UsesMacros expands double/1 twice and triple/1 once.
-    assert source_lines(report(dir, Sample.Macros), 2..3) == [
-             "        |    defmacro double(x) do",
-             "     2..|      quote do: unquote(x) * 2"
-           ]
+    # Sample.UsesMacros expands double/1 twice and triple/1 once. Before
+    # Elixir 1.20, a `quote` expands to a tuple without a line, which is
+    # counted on its clause's line, and 1.19 also gives the call inside it
+    # the `quote`'s line.
+    assert source_lines(report(dir, Sample.Macros), 2..3) ==
+             (cond do
+                Version.match?(System.version(), ">= 1.20.0") ->
+                  [
+                    "        |    defmacro double(x) do",
+                    "     2..|      quote do: unquote(x) * 2"
+                  ]
+
+                Version.match?(System.version(), ">= 1.19.0") ->
+                  [
+                    "     2..|    defmacro double(x) do",
+                    "     2..|      quote do: unquote(x) * 2"
+                  ]
+
+                true ->
+                  [
+                    "     2..|    defmacro double(x) do",
+                    "        |      quote do: unquote(x) * 2"
+                  ]
+              end)
 
     # The expansion of triple/1 in its own module and the private macro run
     # from the module's in-memory definitions, never the instrumented beam.

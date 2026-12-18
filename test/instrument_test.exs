@@ -439,12 +439,12 @@ defmodule Cover.InstrumentTest do
       # branch point for their clauses.
       body = """
       defmacro m(:double, x) do
-        quote do: unquote(x) * 2 # probe
+        Macro.to_string(x) # probe
       end
 
       defmacro m(:triple, x) do
         y = x # probe
-        quote do: unquote(y) * 3 # probe
+        Macro.to_string(y) # probe
       end
 
       defmacrop p(x) do

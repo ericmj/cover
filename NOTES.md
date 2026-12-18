@@ -299,6 +299,7 @@ Most of the growth is the probe table: in decimal the `Attr` chunk goes from 13,
 
 * A macro expanded in the module that defines it isn't counted, with `--compile-time` too: Elixir expands it, and runs the local functions it calls, from the module's in-memory definitions (`elixir_dispatch.erl:78` and `:183`, `elixir_def:local_for`), never the instrumented beam. A public macro used in its own module and in others counts only the expansions in other modules; its lines show 0 when only its own module uses it. `defmacrop` gets no probes for that reason (design 7.4).
 * With `--compile-time`, every run compiles every file of the project's own apps again. Compiling only changed files would need the counts of each compiled file kept apart, and a function that runs at compile time (a helper a macro calls, a function a module body calls) counts with the VM's counters, which are global per module, while the parallel compiler compiles files concurrently, so its counts can't be split by file.
+* With `--compile-time` before Elixir 1.20, a macro whose body is only a `quote` is counted on its `defmacro` line: `quote` expands to a tuple without a line, and a statement without a line is counted on its clause's line. On 1.17 and 1.18 the `quote` line isn't executable; on 1.19 the call to `:elixir_quote.shallow_validate_ast/1` inside the tuple has the `quote`'s line, so both lines count. From 1.20 the expansion is a call to `:elixir_quote.validate_quote/1` with the `quote`'s line, and only that line counts.
 
 ## Workarounds and the Elixir changes they wait for
 
