@@ -133,8 +133,9 @@ in its own module and in others counts only the expansions in other
 modules. `defmacrop` can only be expanded in its own module and gets no
 probes.
 
-In a partitioned run each partition compiles the project, so
-`mix cover.report` adds up the compile-time counts of every partition.
+In a partitioned run every partition compiles the project, and only
+partition 1 keeps the counts from compiling, so `mix cover.report` counts
+them once.
 
 ## Configuration
 

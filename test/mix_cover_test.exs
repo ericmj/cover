@@ -674,6 +674,22 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
     assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == []
   end
 
+  test "counts the calls made while compiling once in a partitioned run" do
+    dir = copy_project()
+    # A second test file, so that partition 2 runs tests and exports.
+    add_negative_test(dir)
+
+    for partition <- ["1", "2"] do
+      args = ["cover", "--compile-time", "--partitions", "2", "--exclude", "fail"]
+      {output, status} = mix(dir, args, partition: partition)
+      assert status == 0, output
+    end
+
+    {output, status} = mix(dir, ["cover.report"])
+    assert status == 0, output
+    assert_compile_time_counts(dir)
+  end
+
   defp assert_compile_time_counts(dir) do
     # Sample.UsesMacros expands double/1 twice and triple/1 once.
     assert source_lines(report(dir, Sample.Macros), 2..3) == [

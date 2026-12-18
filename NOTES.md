@@ -214,10 +214,10 @@ The digests compare sources between exports only. The text report reads the sour
 
 ## Compile-time coverage (M3)
 
-`mix cover --compile-time` (design 6, M3, and decisions 4, 5 and 7) removes the flag from the arguments it passes to `mix test` and sets `COVER_COMPILE_TIME=true` for the child. With it:
+`mix cover --compile-time` (design 6, M3, and decisions 4, 5 and 7) removes the flag from the arguments it passes to `mix test` and sets `COVER_COMPILE_TIME=true` for the child, and `COVER_COMPILE_COUNTS=true` unless the run is a partition other than 1. With it:
 
 * `Cover.Instrument` gives `defmacro` definitions probes like functions, including a `:def` branch point for a macro with several clauses. `defmacrop` never gets probes.
-* `Cover.start/2` doesn't reset the native counters or zero the own counters, so the counts include everything that ran since the child VM started: module bodies, module attributes, macros and the functions they call.
+* `Cover.start/2` doesn't reset the native counters or zero the own counters when `COVER_COMPILE_COUNTS` is set, so the counts include everything that ran since the child VM started: module bodies, module attributes, macros and the functions they call. Every partition compiles the project and counts the same calls while compiling, so only partition 1 keeps them, and `mix cover.report` counts them once.
 * The transform creates each module's own counters when it builds the probe table, before the module is loaded, so branch arms counted by own counters include calls made while compiling; without the flag, `Cover.start/2` zeroes them. If the counters were created only by `Cover.start/2`, `__cover_hit__` would drop the hits made while compiling, and every arm of a macro's `if` would report 0 while its lines were covered.
 * `mix cover` removes the build directories of the project's own apps on every run, so Mix compiles every file again. The parallel compiler makes a file wait until a module it needs at compile time is compiled and loaded, and the module it loads is the instrumented one, so a full compile counts the same calls each time. The flag is one of the build stamp's inputs, so a run without it after one with it compiles the apps again without probes in macros.
 
@@ -299,7 +299,6 @@ Most of the growth is the probe table: in decimal the `Attr` chunk goes from 13,
 
 * A macro expanded in the module that defines it isn't counted, with `--compile-time` too: Elixir expands it, and runs the local functions it calls, from the module's in-memory definitions (`elixir_dispatch.erl:78` and `:183`, `elixir_def:local_for`), never the instrumented beam. A public macro used in its own module and in others counts only the expansions in other modules; its lines show 0 when only its own module uses it. `defmacrop` gets no probes for that reason (design 7.4).
 * With `--compile-time`, every run compiles every file of the project's own apps again. Replacing that needs per-file compile-time counts in Mix's manifest (design 7.5).
-* With `--compile-time` in a partitioned run, each partition compiles the project and exports its compile-time counts, so `mix cover.report` adds them up once per partition: with two partitions, `Sample.Macros.double/1`'s body line counts 4 and `Sample.Helper.double/1`'s line 2. Whether a line is covered isn't affected.
 
 ## Workarounds and the Elixir changes they wait for
 

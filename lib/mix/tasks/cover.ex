@@ -77,8 +77,9 @@ defmodule Mix.Tasks.Cover do
   other modules. `defmacrop` can only be expanded in its own module and
   gets no probes.
 
-  In a partitioned run, each partition compiles the project, so
-  `mix cover.report` adds up the compile-time counts of every partition.
+  In a partitioned run, every partition compiles the project, and only
+  partition 1 keeps the counts from compiling, so `mix cover.report` counts
+  them once.
 
   ## Partitions
 
@@ -142,7 +143,8 @@ defmodule Mix.Tasks.Cover do
       {"COVER_ROOT", root},
       {"COVER_EXCLUDE", Enum.join(excludes(build, config), path_separator())},
       {"COVER_EXPORT", export},
-      {"COVER_COMPILE_TIME", to_string(compile_time?)}
+      {"COVER_COMPILE_TIME", to_string(compile_time?)},
+      {"COVER_COMPILE_COUNTS", to_string(compile_time? and partition(args) in [false, nil, "1"])}
       | flag_env
     ]
 
@@ -222,12 +224,16 @@ defmodule Mix.Tasks.Cover do
   # (mix/tasks/test.ex): the project's `test_coverage: [export: name]`, else
   # `--export-coverage`, else the partition in a partitioned run.
   defp export_name(opts, args) do
-    {parsed, _args, _invalid} =
-      OptionParser.parse(args, switches: [partitions: :integer, export_coverage: :string])
+    {parsed, _args, _invalid} = OptionParser.parse(args, switches: [export_coverage: :string])
+    Keyword.get(opts, :export, parsed[:export_coverage] || partition(args))
+  end
 
+  # MIX_TEST_PARTITION in a run with `--partitions` above 1, as `mix test`
+  # reads it.
+  defp partition(args) do
+    {parsed, _args, _invalid} = OptionParser.parse(args, switches: [partitions: :integer])
     partitions = parsed[:partitions]
-    partition = is_integer(partitions) and partitions > 1 and System.get_env("MIX_TEST_PARTITION")
-    Keyword.get(opts, :export, parsed[:export_coverage] || partition)
+    is_integer(partitions) and partitions > 1 and System.get_env("MIX_TEST_PARTITION")
   end
 
   # The transform is compiled into its own library directory, which the
