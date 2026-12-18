@@ -1066,7 +1066,6 @@ defmodule Cover.Instrument do
 
   # Nodes from the parser have a column and nodes from `quote` don't, so a
   # construct without one comes from a macro.
-  # TODO: use Elixir's marker for code a macro generated once it has one (design.md 7.6)
   defp written?(meta), do: Keyword.has_key?(meta, :column)
 
   # Whether `ast` or a node inside it has a column, so the user wrote part of
