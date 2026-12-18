@@ -229,7 +229,7 @@ Built as design-m2.md sections 1 to 3 and 3.5 say, with the reports of section 4
 
 Verification, all on Elixir 1.20.5 with OTP 29.2:
 
-* Golden: `test/fixtures/golden/branches.ex` has a function per row of design-m2.md section 1 with `# br:` annotations. In every fixture Cover's points match the AST oracle's in construct, arm counts and arm lines (columns where Cover has one); the 3 differences are arms of multi-line `if`/`||` whose body is a literal, reported on the construct's line, listed in the `.known.exs` files.
+* Golden: `test/fixtures/golden/branches.ex` has a function per row of design-m2.md section 1 with `# br:` annotations. In every fixture Cover's points match the AST oracle's in construct, arm counts and arm lines (columns where Cover has one); the 3 remaining differences are branch points of multi-line `if`/`||` with 4 arms whose body is a literal, reported on the construct's line, listed in the `.known.exs` files.
 * Generative: 8,300 programs (seed 1 × 300, seeds 2 to 9 × 1,000) with `cond`, `with` (bare-variable steps, `else`), `and`/`or`, multi-clause `fn`, `try`/`catch` and `receive ... after 0`, in three builds each: default, every branch probe forced own, and `counts: false`. No difference in values, line counts or arm counts (in `counts: false`, against the oracle's counts capped at 1).
 * `test/counters_test.exs`: a one-line `if` and two `case` clauses on one line give separate arm counts with counters of the module's own.
 
