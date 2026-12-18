@@ -21,22 +21,9 @@ defmodule Cover.Report.Lcov do
   def write(modules, output) do
     root = File.cwd!()
 
-    files =
-      Enum.reduce(modules, %{}, fn {_module, %{files: files}}, acc ->
-        Map.merge(acc, files, fn _file, a, b -> Map.merge(a, b, fn _line, x, y -> x + y end) end)
-      end)
-
-    points =
-      for {module, result} <- Enum.sort(modules),
-          {file, points} <- result.branches,
-          point <- points do
-        {file, {module, point}}
-      end
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-
     records =
-      for {file, lines} <- Enum.sort(files) do
-        branches = branch_records(Map.get(points, file, []), lines)
+      for {file, %{lines: lines, points: points}} <- Enum.sort(Cover.Report.by_file(modules)) do
+        branches = branch_records(points, lines)
         lines = Enum.sort(lines)
         hit = Enum.count(lines, fn {_line, count} -> count > 0 end)
 

@@ -407,6 +407,34 @@ defmodule Cover.Report do
   ## Summary
 
   @doc false
+  # The lines and branch points of `modules`, grouped by source file, as
+  # `%{file => %{modules: modules, lines: %{line => count}, points: points}}`.
+  # `modules` are the modules with the file among their files, sorted. A
+  # line's count is the sum of its counts in every module with a probe on
+  # it. `points` are `{module, point}` of every module with points in the
+  # file, by module and then in table order.
+  def by_file(modules) do
+    entries =
+      for {module, result} <- Enum.sort(modules),
+          file <- Enum.uniq(Map.keys(result.files) ++ Map.keys(result.branches)) do
+        {file, {module, Map.get(result.files, file, %{}), Map.get(result.branches, file, [])}}
+      end
+
+    entries
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {file, entries} ->
+      lines =
+        Enum.reduce(entries, %{}, fn {_module, lines, _points}, acc ->
+          Map.merge(acc, lines, fn _line, a, b -> a + b end)
+        end)
+
+      points = for {module, _lines, points} <- entries, point <- points, do: {module, point}
+      modules = Enum.map(entries, &elem(&1, 0))
+      {file, %{modules: modules, lines: lines, points: points}}
+    end)
+  end
+
+  @doc false
   def percentages(results) do
     {modules, {covered, total}} =
       Enum.map_reduce(results, {0, 0}, fn {module, result}, {all_covered, all_total} ->
