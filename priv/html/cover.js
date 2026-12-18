@@ -173,7 +173,7 @@
       var boxes = document.querySelectorAll(".br input");
       expand.hidden = false;
       expand.addEventListener("click", function () {
-        var open = Array.prototype.some.call(boxes, function (box) { return !box.checked; });
+        var open = expand.textContent === "Expand branches";
         boxes.forEach(function (box) { box.checked = open; });
         expand.textContent = open ? "Collapse branches" : "Expand branches";
       });
