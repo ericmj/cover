@@ -5,7 +5,8 @@
     var target = event.target;
     return (
       event.ctrlKey || event.metaKey || event.altKey ||
-      target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)
+      target.isContentEditable || /^(TEXTAREA|SELECT)$/.test(target.tagName) ||
+      (target.tagName === "INPUT" && target.type !== "checkbox")
     );
   }
 
