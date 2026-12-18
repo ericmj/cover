@@ -23,7 +23,9 @@ defmodule Cover.Instrument do
   # probe in an earlier branch may have counted (a pipeline stage inside an
   # `&&` operand, on the line of the next `&&`), the earlier probe is removed,
   # so the line isn't counted twice in one evaluation. Literal bodies carry no
-  # metadata, so their probe goes on the enclosing clause's line.
+  # metadata, so a `->` clause's literal body is counted on the line its body
+  # starts on in the source (see "Source" below), and other literal bodies
+  # on the enclosing clause's line.
   # TODO: put literal branches on their own line once Elixir records positions for keywords and operands (design.md 7.3)
   #
   # Branch probes (design-m2.md 1) are calls to `:cover_probe.branch(id)` or
@@ -320,7 +322,7 @@ defmodule Cover.Instrument do
   defp clauses(clauses, seen) when is_list(clauses) do
     {clauses, branches} =
       Enum.map_reduce(clauses, [], fn {:->, meta, [head, body]}, branches ->
-        {body, body_seen} = body(body, line(meta), branch(seen))
+        {body, body_seen} = body(body, body_line(meta, head), branch(seen))
         {{:->, meta, [head, body]}, [body_seen | branches]}
       end)
 
@@ -492,12 +494,14 @@ defmodule Cover.Instrument do
     {instrumented, {_chain, branches}} =
       Enum.map_reduce(clauses, {branch(seen), []}, fn
         {:->, clause_meta, [[condition], body]}, {chain, branches} ->
+          fallback = body_line(clause_meta, [condition])
+
           {condition, chain} =
             if literal?(condition),
               do: {condition, chain},
               else: step(condition, start_line(condition) || line(clause_meta), chain)
 
-          {body, body_seen} = body(body, line(clause_meta), branch(chain))
+          {body, body_seen} = body(body, fallback, branch(chain))
           {{:->, clause_meta, [[condition], body]}, {chain, [chain, body_seen | branches]}}
       end)
 
@@ -515,7 +519,7 @@ defmodule Cover.Instrument do
 
         {:after, [{:->, after_meta, [[timeout], body]}]}, branches ->
           {timeout, timeout_seen} = expr(timeout, seen)
-          {body, body_seen} = body(body, line(after_meta), branch(timeout_seen))
+          {body, body_seen} = body(body, body_line(after_meta, [timeout]), branch(timeout_seen))
           {{:after, [{:->, after_meta, [[timeout], body]}]}, [body_seen | branches]}
 
         other, branches ->
@@ -1150,6 +1154,16 @@ defmodule Cover.Instrument do
       end)
     else
       _ -> %{}
+    end
+  end
+
+  # The line a statement without a line (a literal) in the body of the
+  # `->` clause with `meta` and `head` is counted on: the line the written
+  # body starts on, or the clause's line.
+  defp body_line(meta, head) do
+    case source_clause(meta, head) do
+      {_source_head, source_body} -> start_line(source_body) || line(meta)
+      nil -> line(meta)
     end
   end
 

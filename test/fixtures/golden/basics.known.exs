@@ -1,6 +1,6 @@
 # Lines of basics.ex where Cover differs from the annotations. Literals carry
 # no position in the expanded AST, so a literal-only body is counted on the
-# line of its clause (`->`, `def`, or the `if`/`||` that generated it).
+# line of its clause (`def`, or the `if`/`||` that generated it).
 # A Kernel construct's arm whose body is a literal (`{:branch, line}`) is
 # reported on the construct's line, where the oracle has the literal.
 # TODO: remove once Elixir records positions for keywords and operands (design.md 7.3)

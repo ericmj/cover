@@ -57,8 +57,9 @@ defmodule Cover.InstrumentTest do
       assert body(definitions, {:f, 2}) == "hit() fun.(hit(id(m)))"
     end
 
-    test "a literal body is counted on its clause's line" do
-      # Literals carry no line, so the clause's line is used (design.md 7.3).
+    test "a literal body is counted on its clause's line, or a -> clause's on its own line" do
+      # Literals carry no line. A `->` clause's body starts on a line in the
+      # source; a `def` body uses the clause's line (design.md 7.3).
       assert_probes("""
       def f(:a), do: :ok # probe
 
@@ -68,6 +69,21 @@ defmodule Cover.InstrumentTest do
         :positive
       end
 
+      def g(x) do
+        case x do # probe
+          1 ->
+            :one # probe
+          2 -> {:two, 2} # probe
+        end
+      end
+      """)
+    end
+
+    test "a -> clause's literal body is counted on its clause's line when its file can't be read" do
+      # `@file` files the clause under a file that doesn't exist, with the
+      # lines of the module's own file.
+      assert_probes("""
+      @file #{inspect(unit_path("missing.ex"))}
       def g(x) do
         case x do # probe
           1 -> # probe

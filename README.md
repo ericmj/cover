@@ -363,8 +363,9 @@ condition the caller passed in, are also points before Elixir 1.20. An
   Macros get no probes and code that runs at compile time isn't counted
   unless you pass `--compile-time`. With it, a macro expanded in its own
   module isn't counted, and `defmacrop` gets no probes.
-* A clause whose body is a literal (`-> :ok`, `else: :default`) is counted
-  on the clause's line.
+* A literal `if` or `unless` body (`else: :default`), a literal operand
+  of `&&` or `||` and a literal `def` body are counted on the line of the
+  `if`, the operator or the `def`.
 * Erlang modules, modules compiled without debug info and modules whose
   source file isn't instrumented are missing from the reports. Cover prints
   a warning that lists them and why.

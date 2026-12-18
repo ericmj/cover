@@ -26,7 +26,7 @@ defp deps, do: [{:cover, path: "...", only: :test, runtime: false}]
 
 | Criterion | Result |
 |---|---|
-| Golden fixtures pass | Yes. `basics.ex` (the fixture ported from `verification/golden`), `constructs.ex` and `operators.ex`. The oracle agrees with every annotation, and Cover agrees with every annotated line except a strict list of literal-only bodies (4 + 10 + 2 lines, `*.known.exs`), which design 3.2 says are counted on the `if`/`->`/`def` line. |
+| Golden fixtures pass | Yes. `basics.ex` (the fixture ported from `verification/golden`), `constructs.ex` and `operators.ex`. The oracle agrees with every annotation, and Cover agrees with every annotated line except a strict list of literal-only bodies (4 + 2 lines, `basics.known.exs` and `operators.known.exs`), which design 3.2 says are counted on the `if`/`||`/`def` line. |
 | Generative test: same values and exceptions, counts match the oracle | Yes. 6,300 programs (seed 1 × 300, seeds 2 to 7 × 1,000), 15 inputs each: no semantic difference, no count difference. The test runs 300 programs (seed 1) in `mix test`. |
 | decimal, hex_solver, ecto give the same test results under `mix cover` as plain `mix test` | Yes, apart from two failures that also happen without Cover (below). |
 | Per-line comparison with `:cover`, differences listed with causes | Every difference is classified, none unexplained. Below. |
@@ -270,7 +270,7 @@ Most of the growth is the probe table: in decimal the `Attr` chunk goes from 13,
 
 ## What doesn't work, or isn't done
 
-* Literal-only bodies (`else :default`, `-> :ok`, a literal `def` body after a multi-line guard) are counted on the line of their clause, as design 3.2 says. The known-difference lists in `test/fixtures/golden/*.known.exs` pin these lines (`TODO` for design 7.3).
+* Literal-only bodies of `if`/`unless`/`&&`/`||` and `def` (`else :default`, a literal `def` body after a multi-line guard) are counted on the line of their clause, as design 3.2 says. A `->` clause's literal body is counted on its own line, which Cover reads from the source file. The known-difference lists in `test/fixtures/golden/*.known.exs` pin these lines (`TODO` for design 7.3).
 * Modules compiled without debug info aren't instrumented: Elixir passes `{debug_info, {elixir_erl, none}}` to the transform, so there are no definitions to read. (`mix test` compiles test files without debug info, which the tests had to turn back on for fixtures.) Such modules, Erlang modules and modules from files the transform excluded are missing from the report and the totals; when results are generated, Cover prints a warning listing every module in the compile path without a probe table and why, except modules whose source file is in a dependency (the mocks `Mox.defmock/2` defines). Collection looks only at beams in the compile path, taking a protocol's beam from the consolidation path when it was consolidated (as Mix does), so consolidated protocols from Elixir and deps aren't listed.
 * Code a macro generates with the macro's own line (`quote bind_quoted:` assignments) is counted on the macro's line at runtime, for example `Decimal` line 244 with 15,333.
 * `__struct__/0,1` aren't instrumented, so a `defstruct` line isn't executable (design 3.2).
@@ -307,7 +307,7 @@ Each is marked in the code with a `TODO` naming the design section 7 item:
 
 * 7.1 (supported instrumentation hook): the parse transform (`priv/cover_transform.erl`), the second-call check, re-translation through `debug_info(erlang_v1, ...)` (`lib/cover/transform.ex`), the build preparation for `ERL_LIBS` and rebar3 (`lib/mix/tasks/cover.ex`), and the tests overriding Elixir's cached `ERL_COMPILER_OPTIONS` (`test/support/helpers.ex`).
 * 7.2 (Mix support for instrumenting test tools): the child VM, the separate build path and passing `+JPcover line_counters` to the child's VM (`lib/mix/tasks/cover.ex`).
-* 7.3 (positions for keywords and operands): literal bodies counted on their clause's line (`lib/cover/instrument.ex`).
+* 7.3 (positions for keywords and operands): literal bodies of `if`/`unless`/`&&`/`||` and `def` counted on their clause's line (`lib/cover/instrument.ex`).
 * 7.4 (instrumenting definitions before local evaluation): `defmacrop` without probes (`lib/cover/instrument.ex`).
 * 7.7 (columns from the macro call): the column check on what a Kernel `if`/`unless`/`&&`/`||`/`and`/`or` branches on (`lib/cover/instrument.ex`).
 
