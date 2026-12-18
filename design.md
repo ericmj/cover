@@ -164,7 +164,7 @@ Reuses the proofs of concept in README 6 and `verification/`:
 
 ## 7. Elixir changes (TODOs)
 
-The package works on current Elixir through the parse transform. Each item below is a change to propose to Elixir that lets the package drop a workaround. The code marks each workaround with a `TODO` naming the item.
+The package works on current Elixir through the parse transform. Each item below is a change to propose to Elixir that lets the package drop a workaround. The code marks each workaround with a `TODO` naming the item. Items marked dropped stay listed with the reason they were dropped; Cover keeps their workarounds, without a `TODO`.
 
 1. **Supported instrumentation hook.** A compile option naming a module that receives each module's expanded definitions before `elixir_erl` translates them, and returns them with probes. Removes: the parse transform and its dependency on the internal `elixir_v1` map, the `ERL_COMPILER_OPTIONS` cache (`elixir_erl_compiler.erl:50`), re-translating through `debug_info(erlang_v1, ...)` (3.3), and the guard against the transform running twice per module. The parse transform route also ends in Elixir v2.0 (`elixir_erl_compiler.erl:62`).
 2. **Mix support for instrumenting test tools.** Let a `test_coverage` tool declare compile-time instrumentation, include it in Mix's compile cache key or build path, and set the coverage mode before compiling. Removes the `mix cover` wrapper, the child VM and the separate build directory (3.1), so `mix test --cover` drives the tool.
