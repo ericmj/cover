@@ -21,7 +21,7 @@ defmodule Mix.Tasks.CoverTest.Project do
   test "runs the tests with coverage and writes the text report", context do
     %{dir: dir, output: output, status: status} = context
     assert status == 0, output
-    assert output =~ ~r/\|\s+70\.00%\s+\|\s+75\.00%\s+\|\s+lib\/sample\.ex\s+\|/
+    assert output =~ sample_row("70.00", sample_branches("75.00", "66.67"))
     assert output =~ "output: café"
 
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -310,7 +310,7 @@ defmodule Mix.Tasks.CoverTest.Project do
     index = File.read!(Path.join(dir, "cover/index.html"))
 
     assert index =~
-             ~s(<a href="Elixir.Sample.Size.List.html">Sample.Size.List</a></td><td class="percentage">70.00%</td><td class="percentage">75.00%</td>)
+             ~s(<a href="Elixir.Sample.Size.List.html">Sample.Size.List</a></td><td class="percentage">70.00%</td><td class="percentage">#{sample_branches("75.00", "66.67")}%</td>)
   end
 
   test "doesn't count calls made while compiling", %{dir: dir} = context do
@@ -358,7 +358,7 @@ defmodule Mix.Tasks.CoverTest.PathDependency do
 
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
-    assert output =~ ~r/\|\s+70\.00%\s+\|\s+75\.00%\s+\|\s+lib\/sample\.ex\s+\|/
+    assert output =~ sample_row("70.00", sample_branches("75.00", "66.67"))
     refute output =~ "Sub"
   end
 end
@@ -374,7 +374,7 @@ defmodule Mix.Tasks.CoverTest.Threshold do
     set_test_coverage(dir, "[tool: Cover]")
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 3, output
-    assert output =~ ~r/\|\s+70\.00%\s+\|\s+75\.00%\s+\|\s+lib\/sample\.ex\s+\|/
+    assert output =~ sample_row("70.00", sample_branches("75.00", "66.67"))
     [_, total] = Regex.run(~r/\|\s+(\d+\.\d+)%\s+\|\s+\S+\s+\|\s+Total\s+\|/, output)
 
     assert output =~ """
@@ -429,7 +429,7 @@ defmodule Mix.Tasks.CoverTest.Partitions do
     assert output =~ "Coverage test failed, threshold not met:"
     assert output =~ "Importing cover results: cover/1.cover\n"
     assert output =~ "Importing cover results: cover/2.cover\n"
-    assert output =~ ~r/\|\s+80\.00%\s+\|\s+100\.00%\s+\|\s+lib\/sample\.ex\s+\|/
+    assert output =~ sample_row("80.00", sample_branches("100.00", "83.33"))
 
     # Counts are summed: partition 1 calls classify/1 once, partition 2 twice.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -497,7 +497,7 @@ defmodule Mix.Tasks.CoverTest.BranchThreshold do
 
     {output, status} = mix(dir, ["cover.report"])
     assert status == 3, output
-    assert output =~ ~r/\|\s+100\.00%\s+\|\s+50\.00%\s+\|\s+lib\/sample\.ex\s+\|/
+    assert output =~ sample_row("100.00", "50.00")
 
     assert output =~ """
            Coverage test failed, threshold not met:
@@ -548,7 +548,7 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
     assert output =~ ~r/Compiling \d+ files \(\.ex\)/
-    assert output =~ ~r/\|\s+70\.00%\s+\|\s+75\.00%\s+\|\s+lib\/sample\.ex\s+\|/
+    assert output =~ sample_row("70.00", sample_branches("75.00", "66.67"))
 
     # The `if` line runs twice.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
