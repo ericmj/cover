@@ -42,14 +42,11 @@ defmodule Cover.Transform do
   @doc """
   Whether a module's branch probe can be counted by the VM: only in
   `line_counters` mode, and only when no earlier probe of the module has the
-  same line number. The internal compile option
-  `@compile {:cover_branch_counters, :own}` makes every branch probe of the
-  module use its own counter.
+  same line number.
   """
-  def native_branches(compile_opts) do
+  def native_branches do
     cond do
       :code.get_coverage_mode() != :line_counters -> :none
-      {:cover_branch_counters, :own} in compile_opts -> :none
       true -> :unique_lines
     end
   end
@@ -61,7 +58,7 @@ defmodule Cover.Transform do
     include? = fn tuple, file -> tuple not in unreachable and :cover_transform.included(file) end
     {definitions, probes, branches} = Cover.Instrument.definitions(definitions, file, include?)
 
-    native = native_branches(Map.get(map, :compile_opts, []))
+    native = native_branches()
     {table, markers} = table(file, probes, branches, native)
 
     functions =

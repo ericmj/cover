@@ -114,7 +114,7 @@ Version 1 tables are rejected. `Cover.Collect` returns each module as `%{source,
 
 **AST oracle.** It counts arms in the unexpanded source, where `literal_encoder` gives every node a position: a counter in each clause body, `if`/`unless` always given an `else`, `&&`/`||`/`and`/`or` rewritten to a `case`, and `with` steps given matched and not-matched counters through a renamed copy of the pattern (fine in test code). Points are matched by `{line, construct, ordinal on the line}`; columns are compared only where Cover has one.
 
-**Generative test.** The generator adds `cond` (with and without `true`), `with` (with and without `else`, bare-variable steps), `and`/`or`, multi-clause `fn`, `try` with `rescue`/`catch`, and `receive ... after 0` after sends to `self()`. Each program must give identical values and exceptions, line counts equal to the oracle's (the existing check) and arm counts equal to the oracle's, also when every branch probe is forced own (internal transform option) and in `counts: false`, where arms must equal `min(oracle, 1)`.
+**Generative test.** The generator adds `cond` (with and without `true`), `with` (with and without `else`, bare-variable steps), `and`/`or`, multi-clause `fn`, `try` with `rescue`/`catch`, and `receive ... after 0` after sends to `self()`. Each program must give identical values and exceptions, line counts equal to the oracle's (the existing check) and arm counts equal to the oracle's, also in `counts: false`, where arms must equal `min(oracle, 1)`.
 
 **Counter unit test.** A module with a one-line `if` and two `case` clauses on one line, loaded in `line_counters`, must give separate arm counts.
 

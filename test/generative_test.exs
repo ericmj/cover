@@ -9,10 +9,8 @@ defmodule Cover.GenerativeTest do
   #   * semantics: the plain and instrumented builds return the same values
   #     and raise the same exceptions on every input
   #   * branches: Cover's points in f/2 match the oracle's (by line and order
-  #     on the line) with the same construct and arm counts, also with every
-  #     branch probe on a counter of the module's own (the internal
-  #     `@compile {:cover_branch_counters, :own}`) and with `counts: false`
-  #     (line coverage mode), where each arm is min(oracle, 1)
+  #     on the line) with the same construct and arm counts, also with
+  #     `counts: false` (line coverage mode), where each arm is min(oracle, 1)
   #   * counts: on every line of f/2, Cover's count (the times the line was
   #     entered) equals the largest count of the line's oracle regions, and a
   #     line without regions has no probe. The largest count is the line's
@@ -199,13 +197,8 @@ defmodule Cover.GenerativeTest do
     defp var, do: Macro.var(Enum.random(@vars), nil)
     defp leaf, do: Enum.random([var(), var(), 1, :a, nil, quote(do: id(unquote(var())))])
 
-    # The `@compile` of the forced-own build goes last, so f/2's lines are
-    # the same in every build.
-    def source(name, body, variant \\ :default) do
+    def source(name, body) do
       body = Macro.to_string(body)
-
-      own =
-        if variant == :own, do: "\n  @compile {:cover_branch_counters, :own}", else: ""
 
       """
       defmodule #{name} do
@@ -216,7 +209,7 @@ defmodule Cover.GenerativeTest do
         defp id(v), do: v
         defp check(v) when is_integer(v), do: v
         defp toss(:a), do: throw(:a)
-        defp toss(v), do: v#{own}
+        defp toss(v), do: v
       end
       """
     end
@@ -229,7 +222,7 @@ defmodule Cover.GenerativeTest do
       table = AstOracle.new_table()
 
       for {body, i} <- bodies, rem(i - 1, @chunks) == chunk do
-        check_program(i, body, table, [:default, :own])
+        check_program(i, body, table, [:default])
       end
     end)
   end
@@ -310,7 +303,7 @@ defmodule Cover.GenerativeTest do
 
   defp check_variant(i, body, variant, expected, {regions, points, hits}) do
     instrumented = :"Elixir.GenC#{i}#{variant}"
-    source = Gen.source(inspect(instrumented), body, variant)
+    source = Gen.source(inspect(instrumented), body)
 
     [^instrumented] =
       compile_quiet(fn -> compile_string_instrumented(source, "gen_#{i}_#{variant}.ex") end)
