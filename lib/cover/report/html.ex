@@ -5,8 +5,9 @@ defmodule Cover.Report.HTML do
   Writes a static HTML report for `modules` (the `modules` of
   `Cover.Collect.collect/2`) to `output`:
 
-    * `index.html`, each module's percentage and the total, as in the
-      summary, linking to the module's page, and the branch percentages when
+    * `index.html`, a row per source file with lines with the percentage
+      the summary shows and links to the pages of the file's modules (the
+      modules with lines in it), the total, and the branch percentages when
       a module has branch points
     * `<module>.html` per module, with the module's own source file and then
       each other file the module has lines in, sorted, as in the text
@@ -20,17 +21,16 @@ defmodule Cover.Report.HTML do
   """
   def write(modules, output) do
     root = File.cwd!()
-    {percentages, total} = Cover.Report.percentages(modules)
-    percentages = Map.new(percentages, fn {percentage, module} -> {module, percentage} end)
-    {branch_percentages, branch_total} = Cover.Report.branch_percentages(modules)
+    percentages = Cover.Report.percentages(modules)
+    branch_percentages = Cover.Report.branch_percentages(modules)
 
     for {module, result} <- modules do
       page = module_page(module, result, percentages[module], branch_percentages[module], root)
       File.write!(Path.join(output, "#{module}.html"), page)
     end
 
-    branches = Cover.Report.branches?(modules) && {branch_percentages, branch_total}
-    File.write!(Path.join(output, "index.html"), index(modules, percentages, total, branches))
+    index = index(Cover.Report.file_percentages(modules), Cover.Report.branches?(modules), root)
+    File.write!(Path.join(output, "index.html"), index)
   end
 
   defp module_page(module, %{source: source, files: files} = result, percentage, branch, root) do
@@ -55,7 +55,7 @@ defmodule Cover.Report.HTML do
       end
 
     page(name, [
-      ~s(<p><a href="index.html">All modules</a></p>\n),
+      ~s(<p><a href="index.html">All files</a></p>\n),
       ["<h1>", escape(name), "</h1>\n"],
       ["<p>", percentage(percentage), " of the lines in ", source_name, " covered</p>\n"],
       branch,
@@ -63,43 +63,52 @@ defmodule Cover.Report.HTML do
     ])
   end
 
-  # `branches` is false without branch points, else the branch percentages
-  # and total of Cover.Report.branch_percentages/1.
-  defp index(modules, percentages, total, branches) do
-    {branch_percentages, branch_total} = branches || {%{}, nil}
-
+  # `files` is Cover.Report.file_percentages/1. Without branch points,
+  # `branches?` is false and the index has no branch column.
+  defp index({files, total, branch_total}, branches?, root) do
     rows =
-      modules
-      |> Map.keys()
-      |> Enum.sort_by(&inspect/1)
-      |> Enum.map(fn module ->
-        href = URI.encode("#{module}.html", &URI.char_unreserved?/1)
+      for {file, modules, percentage, branches} <- files do
+        links =
+          modules
+          |> Enum.sort_by(&inspect/1)
+          |> Enum.map(fn module ->
+            href = URI.encode("#{module}.html", &URI.char_unreserved?/1)
+            [~s(<a href="), href, ~s(">), escape(inspect(module)), "</a>"]
+          end)
+          |> Enum.intersperse(", ")
 
         [
-          [~s(<tr><td><a href="), href, ~s(">), escape(inspect(module)), "</a></td>"],
-          [~s(<td class="percentage">), percentage(percentages[module]), "</td>"],
-          branch_column(branches, branch_percentages[module]),
+          ["<tr><td>", escape(Path.relative_to(file, root)), "</td>"],
+          [~s(<td class="modules">), links, "</td>"],
+          [~s(<td class="percentage">), percentage(percentage), "</td>"],
+          branch_column(branches?, branches),
           "</tr>\n"
         ]
-      end)
+      end
+
+    header = [
+      ~s(<thead><tr><th>File</th><th>Modules</th><th class="percentage">Coverage</th>),
+      branch_header(branches?),
+      "</tr></thead>\n"
+    ]
 
     page("Coverage", [
       "<h1>Coverage</h1>\n",
       ~s(<table class="index">\n),
-      ["<thead><tr><th>Module</th><th>Coverage</th>", branch_header(branches), "</tr></thead>\n"],
+      header,
       ["<tbody>\n", rows, "</tbody>\n"],
-      [~s(<tfoot><tr><td>Total</td><td class="percentage">), percentage(total), "</td>"],
-      [branch_column(branches, branch_total), "</tr></tfoot>\n</table>\n"]
+      [~s(<tfoot><tr><td>Total</td><td></td><td class="percentage">), percentage(total), "</td>"],
+      [branch_column(branches?, branch_total), "</tr></tfoot>\n</table>\n"]
     ])
   end
 
   defp branch_header(false), do: []
-  defp branch_header(_branches), do: "<th>Branches</th>"
+  defp branch_header(true), do: ~s(<th class="percentage">Branches</th>)
 
   defp branch_column(false, _percentage), do: []
-  defp branch_column(_branches, nil), do: ~s(<td class="percentage">-</td>)
+  defp branch_column(true, nil), do: ~s(<td class="percentage">-</td>)
 
-  defp branch_column(_branches, percentage) do
+  defp branch_column(true, percentage) do
     [~s(<td class="percentage">), percentage(percentage), "</td>"]
   end
 
@@ -228,7 +237,7 @@ defmodule Cover.Report.HTML do
       table { border-collapse: collapse; }
       div.scroll { overflow-x: auto; }
       table.index th, table.index td { padding: 0.25rem 1rem 0.25rem 0; text-align: left; border-bottom: 1px solid var(--rule); }
-      table.index td.percentage, table.index th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+      table.index .percentage { text-align: right; font-variant-numeric: tabular-nums; }
       table.index tfoot td { font-weight: 600; border-bottom: none; }
       table.source { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.4; }
       table.source td { padding: 0 0.5rem; white-space: pre; vertical-align: top; }

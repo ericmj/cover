@@ -602,25 +602,36 @@ defmodule Cover.ReportTest do
   end
 
   describe "HTML" do
-    test "writes an index with each module's percentage and the total", %{dir: dir} do
+    test "writes an index with each file's percentage, modules and the total", %{dir: dir} do
       write_sources(dir)
       Cover.Report.HTML.write(modules(dir), dir)
       index = File.read!(Path.join(dir, "index.html"))
 
       rows =
         Regex.scan(
-          ~r{<tr><td><a href="([^"]+)">([^<]+)</a></td><td class="percentage">([^<]+)</td></tr>},
+          ~r{<tr><td>([^<]+)</td><td class="modules">(.*?)</td><td class="percentage">([^<]+)</td></tr>},
           index,
           capture: :all_but_first
         )
 
+      # Line 3 of lib/kept.ex counts once for Own and Uses. lib/uses.ex has
+      # no lines and no row.
       assert rows == [
-               ["Elixir.Own.html", "Own", "50.00%"],
-               ["Elixir.Own.Other.html", "Own.Other", "100.00%"],
-               ["Elixir.Uses.html", "Uses", "100.00%"]
+               [
+                 Path.join(dir, "lib/kept.ex"),
+                 ~s(<a href="Elixir.Own.html">Own</a>, <a href="Elixir.Uses.html">Uses</a>),
+                 "50.00%"
+               ],
+               [
+                 Path.join(dir, "lib/own.ex"),
+                 ~s(<a href="Elixir.Own.html">Own</a>, <a href="Elixir.Own.Other.html">Own.Other</a>),
+                 "66.67%"
+               ]
              ]
 
-      assert index =~ ~s(<tfoot><tr><td>Total</td><td class="percentage">66.67%</td></tr></tfoot>)
+      assert index =~
+               ~s(<tfoot><tr><td>Total</td><td></td><td class="percentage">60.00%</td></tr></tfoot>)
+
       refute index =~ "<script"
       refute index =~ ~r/(src|href)="https?:/
     end
@@ -688,24 +699,28 @@ defmodule Cover.ReportTest do
       put_in(modules(dir)[Own][:branches], %{own => points})
     end
 
-    test "writes each module's branch percentage to the index", %{dir: dir} do
+    test "writes each file's branch percentage to the index", %{dir: dir} do
       write_sources(dir)
       Cover.Report.HTML.write(branch_modules(dir), dir)
       index = File.read!(Path.join(dir, "index.html"))
 
-      assert index =~ "<thead><tr><th>Module</th><th>Coverage</th><th>Branches</th></tr></thead>"
+      assert index =~
+               ~s(<thead><tr><th>File</th><th>Modules</th><th class="percentage">Coverage</th><th class="percentage">Branches</th></tr></thead>)
 
       rows =
         Regex.scan(
-          ~r{<tr><td><a href="[^"]+">([^<]+)</a></td><td class="percentage">[^<]+</td><td class="percentage">([^<]+)</td></tr>},
+          ~r{<tr><td>([^<]+)</td><td class="modules">.*?</td><td class="percentage">[^<]+</td><td class="percentage">([^<]+)</td></tr>},
           index,
           capture: :all_but_first
         )
 
-      assert rows == [["Own", "40.00%"], ["Own.Other", "-"], ["Uses", "-"]]
+      assert rows == [
+               [Path.join(dir, "lib/kept.ex"), "-"],
+               [Path.join(dir, "lib/own.ex"), "40.00%"]
+             ]
 
       assert index =~
-               ~s(<td>Total</td><td class="percentage">66.67%</td><td class="percentage">40.00%</td></tr>)
+               ~s(<td>Total</td><td></td><td class="percentage">60.00%</td><td class="percentage">40.00%</td></tr>)
     end
 
     test "writes the branches of each line with points", %{dir: dir} do

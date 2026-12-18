@@ -506,16 +506,13 @@ defmodule Cover.Report do
   end
 
   @doc false
+  # Each module's percentage over the lines in its own source file, for its
+  # HTML page.
   def percentages(results) do
-    {modules, {covered, total}} =
-      Enum.map_reduce(results, {0, 0}, fn {module, result}, {all_covered, all_total} ->
-        lines = Map.fetch!(result.files, result.source)
-        total = map_size(lines)
-        covered = Enum.count(lines, fn {_line, count} -> count > 0 end)
-        {{percentage(covered, total), module}, {all_covered + covered, all_total + total}}
-      end)
-
-    {modules, percentage(covered, total)}
+    Map.new(results, fn {module, result} ->
+      {covered, total} = line_counts(Map.fetch!(result.files, result.source))
+      {module, percentage(covered, total)}
+    end)
   end
 
   defp percentage(_covered, 0), do: 100.0
@@ -523,19 +520,13 @@ defmodule Cover.Report do
 
   @doc false
   # Each module's branch percentage over the points in its own source file,
-  # as percentages/1 does for lines, and the total. A module without points
-  # there has nil, and the total is nil when no module has any.
+  # as percentages/1 does for lines, nil for a module without points there.
   def branch_percentages(results) do
-    {modules, {covered, total}} =
-      Enum.map_reduce(results, {0, 0}, fn {module, result}, {all_covered, all_total} ->
-        points = Map.get(result.branches, result.source, [])
-        counts = for point <- points, arm <- point.arms, do: arm.count
-        total = length(counts)
-        covered = Enum.count(counts, &(&1 > 0))
-        {{module, branch_percentage(covered, total)}, {all_covered + covered, all_total + total}}
-      end)
-
-    {Map.new(modules), branch_percentage(covered, total)}
+    Map.new(results, fn {module, result} ->
+      points = for point <- Map.get(result.branches, result.source, []), do: {module, point}
+      {covered, total} = arm_counts(points)
+      {module, branch_percentage(covered, total)}
+    end)
   end
 
   defp branch_percentage(_covered, 0), do: nil

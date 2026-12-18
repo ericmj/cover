@@ -191,7 +191,7 @@ defmodule Mix.Tasks.CoverTest.Project do
     index = File.read!(Path.join(dir, "cover/index.html"))
 
     assert index =~
-             ~s(<a href="Elixir.Sample.html">Sample</a></td><td class="percentage">60.00%)
+             ~s(<tr><td>lib/sample.ex</td><td class="modules"><a href="Elixir.Sample.html">Sample</a>, )
 
     page = File.read!(Path.join(dir, "cover/Elixir.Sample.html"))
     assert page =~ "<h2>lib/sample.ex</h2>"
@@ -310,7 +310,7 @@ defmodule Mix.Tasks.CoverTest.Project do
     index = File.read!(Path.join(dir, "cover/index.html"))
 
     assert index =~
-             ~s(<a href="Elixir.Sample.html">Sample</a></td><td class="percentage">60.00%</td><td class="percentage">75.00%</td>)
+             ~s(<a href="Elixir.Sample.Size.List.html">Sample.Size.List</a></td><td class="percentage">70.00%</td><td class="percentage">75.00%</td>)
   end
 
   test "doesn't count calls made while compiling", %{dir: dir} = context do
