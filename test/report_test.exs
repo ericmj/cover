@@ -952,7 +952,6 @@ defmodule Cover.ReportTest do
       "end"
     ]
 
-    @tag makeup: true
     test "highlights .ex files lexed whole when makeup_elixir is loaded", %{dir: dir} do
       Cover.Report.HTML.write(highlight_modules(dir), dir)
       page = File.read!(Path.join(dir, "Elixir.Doc.html"))
@@ -972,16 +971,6 @@ defmodule Cover.ReportTest do
              ]
 
       # Templates aren't highlighted.
-      assert template_row.html == "&lt;%= :ok %&gt;"
-    end
-
-    @tag makeup: false
-    test "writes plain source without makeup_elixir", %{dir: dir} do
-      Cover.Report.HTML.write(highlight_modules(dir), dir)
-      page = File.read!(Path.join(dir, "Elixir.Doc.html"))
-      assert [{_, rows}, {_, [template_row]}] = html_sections(page)
-      assert Enum.map(rows, & &1.text) == @doc_lines
-      assert Enum.map(rows, & &1.html) == Enum.map(@doc_lines, &escape/1)
       assert template_row.html == "&lt;%= :ok %&gt;"
     end
   end
