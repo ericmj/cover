@@ -97,7 +97,7 @@ defmodule Mix.Tasks.Cover do
     mode = if Keyword.get(opts, :counts, true), do: "line_counters", else: "line"
     build = Path.join(Mix.Project.build_path(), "cover")
     libs = prepare_build(build, config, [mode])
-    export = Mix.Project.umbrella?(config) && Path.join(build, "cover_export")
+    export = if Mix.Project.umbrella?(config), do: Path.join(build, "cover_export")
 
     if export do
       File.rm_rf!(export)
@@ -120,17 +120,16 @@ defmodule Mix.Tasks.Cover do
       | flag_env
     ]
 
-    port =
-      Port.open({:spawn_executable, executable}, [
-        :nouse_stdio,
-        :exit_status,
-        :binary,
-        args: flag_args ++ mix_args ++ ["test", "--cover" | args],
-        env: Enum.map(env, fn {k, v} -> {String.to_charlist(k), env_value(v)} end),
+    # On Windows the child's stdout is a pipe to the port even with
+    # `use_stdio: false`, so its output arrives as data and is written to
+    # standard output.
+    {_, status} =
+      System.cmd(executable, flag_args ++ mix_args ++ ["test", "--cover" | args],
+        use_stdio: false,
+        into: IO.stream(),
+        env: env,
         cd: root
-      ])
-
-    status = wait(port)
+      )
 
     if export do
       write_umbrella_report(export, config, args)
@@ -140,23 +139,6 @@ defmodule Mix.Tasks.Cover do
       exit({:shutdown, status})
     end
   end
-
-  # On Windows the child's stdout is a pipe to the port even with
-  # `:nouse_stdio`, so its output arrives as data, written as
-  # `Mix.Shell.IO.cmd/2` writes a command's output.
-  defp wait(port) do
-    receive do
-      {^port, {:data, data}} ->
-        IO.write(data)
-        wait(port)
-
-      {^port, {:exit_status, status}} ->
-        status
-    end
-  end
-
-  defp env_value(false), do: false
-  defp env_value(value), do: String.to_charlist(value)
 
   # In an umbrella, `mix test --cover` runs each child's tests with the
   # child's `test_coverage` configuration.
@@ -344,7 +326,7 @@ defmodule Mix.Tasks.Cover do
 
       {:win32, _} ->
         aflags = join_env(System.get_env("ERL_AFLAGS"), options, " ")
-        {flags, [{"ELIXIR_ERL_OPTIONS", false}, {"ERL_AFLAGS", aflags}]}
+        {flags, [{"ELIXIR_ERL_OPTIONS", nil}, {"ERL_AFLAGS", aflags}]}
     end
   end
 
