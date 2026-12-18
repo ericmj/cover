@@ -12,7 +12,7 @@ defmodule Cover.Transform do
   @compile {:no_warn_undefined, :cover_transform}
 
   @attribute :cover_probes
-  @version 2
+  @version 3
   @hit :__cover_hit__
 
   @doc """
@@ -22,9 +22,10 @@ defmodule Cover.Transform do
 
     * `files` is a tuple of source paths, the module's own file first
     * element `id` of the tuple `probes` is `{:line, file_index, line}` for a
-      line probe, `{:branch, :native}` for a branch probe counted by the VM
-      and `{:branch, k}` for one counted by index `k` of the module's own
-      counters. Line probes come first.
+      line probe counted by the VM, `{:line, file_index, line, k}` for one
+      counted by index `k` of the module's own counters, `{:branch, :native}`
+      for a branch probe counted by the VM and `{:branch, k}` for one counted
+      by the module's own counters. Line probes come first.
     * `points` is a list of `{file_index, line, column, construct, arms}`,
       where each arm is `{label, line, column, source}` and `source` is
       `{:probe, id}` or `{:derived, reach_id, [id]}`
@@ -164,17 +165,31 @@ defmodule Cover.Transform do
     index = files |> Enum.with_index(1) |> Map.new()
     offset = length(probes)
 
-    line_entries = for {_id, file, line} <- probes, do: {:line, Map.fetch!(index, file), line}
+    # A line probe whose line number an earlier probe of the module has in
+    # another file (caller code in a `location: :keep` definition) is
+    # counted by the module's own counters, as the VM may give both one
+    # counter.
+    {line_entries, {line_markers, files_by_line, own_count}} =
+      Enum.map_reduce(probes, {%{}, %{}, 0}, fn {id, file, line}, {markers, lines, own} ->
+        where = "#{file}:#{line}"
+        file_index = Map.fetch!(index, file)
 
-    line_markers =
-      for {id, file, line} <- probes,
-          into: %{},
-          do: {{:hit, id}, {{:native, id}, "#{file}:#{line}"}}
+        case lines do
+          %{^line => other} when other != file ->
+            markers = Map.put(markers, {:hit, id}, {{:own, own + 1}, where})
+            {{:line, file_index, line, own + 1}, {markers, lines, own + 1}}
 
-    taken = MapSet.new(probes, fn {_id, _file, line} -> line end)
+          _ ->
+            markers = Map.put(markers, {:hit, id}, {{:native, id}, where})
+            {{:line, file_index, line}, {markers, Map.put_new(lines, line, file), own}}
+        end
+      end)
+
+    taken = files_by_line |> Map.keys() |> MapSet.new()
 
     {branch_entries, {branch_markers, _taken, own_count}} =
-      Enum.map_reduce(branch_probes, {%{}, taken, 0}, fn {id, line}, {markers, taken, own} ->
+      Enum.map_reduce(branch_probes, {%{}, taken, own_count}, fn {id, line},
+                                                                 {markers, taken, own} ->
         where = "#{file}:#{line}"
 
         if native == :unique_lines and line not in taken do

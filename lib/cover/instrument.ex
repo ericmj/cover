@@ -287,9 +287,12 @@ defmodule Cover.Instrument do
     {statements, {_line, seen}} =
       Enum.flat_map_reduce(statements, {fallback, seen}, fn statement, {previous, seen} ->
         line = max_line(start_line(statement), floor) || previous
-        {probe, seen} = probe(line, seen)
-        {statement, seen} = expr(statement, seen)
-        {List.wrap(probe) ++ [statement], {line, seen}}
+
+        in_file(statement, fn ->
+          {probe, seen} = probe(line, seen)
+          {statement, seen} = node_expr(statement, seen)
+          {List.wrap(probe) ++ [statement], {line, seen}}
+        end)
       end)
 
     case statements do
@@ -301,8 +304,8 @@ defmodule Cover.Instrument do
   # Clauses are branches: see branch/1 and merge/2.
   defp clauses(clauses, seen) when is_list(clauses) do
     {clauses, branches} =
-      Enum.map_reduce(clauses, [], fn {:->, meta, [head, body]}, branches ->
-        {body, body_seen} = body(body, line(meta), branch(seen))
+      Enum.map_reduce(clauses, [], fn {:->, meta, [head, body]} = clause, branches ->
+        {body, body_seen} = in_file(clause, fn -> body(body, line(meta), branch(seen)) end)
         {{:->, meta, [head, body]}, [body_seen | branches]}
       end)
 
@@ -329,11 +332,13 @@ defmodule Cover.Instrument do
   # they ran on some paths only (in a branch). expr/2 returns the
   # instrumented expression and `seen` after it.
 
-  defp expr({:__block__, meta, statements} = block, seen) when is_list(statements) do
+  defp expr(ast, seen), do: in_file(ast, fn -> node_expr(ast, seen) end)
+
+  defp node_expr({:__block__, meta, statements} = block, seen) when is_list(statements) do
     body(block, line(meta), seen)
   end
 
-  defp expr({:=, meta, [left, right]}, seen) do
+  defp node_expr({:=, meta, [left, right]}, seen) do
     {right, seen} = expr(right, seen)
     {{:=, meta, [left, right]}, seen}
   end
@@ -341,7 +346,7 @@ defmodule Cover.Instrument do
   # A branching construct that starts on a line no probe counted yet (as an
   # argument, for example) gets a probe before it runs, so its line counts
   # the times it was evaluated and not the times one of its clauses ran.
-  defp expr({form, _meta, args} = ast, seen)
+  defp node_expr({form, _meta, args} = ast, seen)
        when form in [:case, :cond, :receive, :try, :with, :for, :fn] and is_list(args) do
     case probe(start_line(ast), seen) do
       {nil, seen} ->
@@ -354,10 +359,11 @@ defmodule Cover.Instrument do
   end
 
   # Captures, pins and environment variables evaluate no user code.
-  defp expr({form, _meta, _args} = ast, seen) when form in [:&, :^, :__CALLER__, :__STACKTRACE__],
-    do: {ast, seen}
+  defp node_expr({form, _meta, _args} = ast, seen)
+       when form in [:&, :^, :__CALLER__, :__STACKTRACE__],
+       do: {ast, seen}
 
-  defp expr({:%{}, meta, args}, seen) do
+  defp node_expr({:%{}, meta, args}, seen) do
     {args, seen} =
       Enum.map_reduce(args, seen, fn
         {:|, update_meta, [map, pairs]}, seen ->
@@ -374,17 +380,17 @@ defmodule Cover.Instrument do
     {{:%{}, meta, args}, seen}
   end
 
-  defp expr({:%, meta, [struct, map]}, seen) do
+  defp node_expr({:%, meta, [struct, map]}, seen) do
     {map, seen} = expr(map, seen)
     {{:%, meta, [struct, map]}, seen}
   end
 
-  defp expr({:{}, meta, args}, seen) when is_list(args) do
+  defp node_expr({:{}, meta, args}, seen) when is_list(args) do
     {args, seen} = Enum.map_reduce(args, seen, &expr/2)
     {{:{}, meta, args}, seen}
   end
 
-  defp expr({:<<>>, meta, args}, seen) when is_list(args) do
+  defp node_expr({:<<>>, meta, args}, seen) when is_list(args) do
     {args, seen} =
       Enum.map_reduce(args, seen, fn
         {:"::", segment_meta, [value, type]}, seen ->
@@ -399,11 +405,11 @@ defmodule Cover.Instrument do
   end
 
   # Variables.
-  defp expr({name, _meta, context} = ast, seen) when is_atom(name) and is_atom(context),
+  defp node_expr({name, _meta, context} = ast, seen) when is_atom(name) and is_atom(context),
     do: {ast, seen}
 
   # Remote calls, including map field access (`map.field`).
-  defp expr({{:., dot_meta, [left, right]}, meta, args}, seen)
+  defp node_expr({{:., dot_meta, [left, right]}, meta, args}, seen)
        when is_atom(right) and is_list(args) do
     {left, seen} = if is_atom(left), do: {left, seen}, else: expr(left, seen)
     {args, seen} = Enum.map_reduce(args, seen, &expr/2)
@@ -411,25 +417,26 @@ defmodule Cover.Instrument do
   end
 
   # Anonymous function calls.
-  defp expr({{:., dot_meta, [fun]}, meta, args}, seen) when is_list(args) do
+  defp node_expr({{:., dot_meta, [fun]}, meta, args}, seen) when is_list(args) do
     {fun, seen} = expr(fun, seen)
     {args, seen} = Enum.map_reduce(args, seen, &expr/2)
     call({{:., dot_meta, [fun]}, meta, args}, seen)
   end
 
   # Local calls and `super`.
-  defp expr({name, meta, args}, seen) when is_atom(name) and is_list(meta) and is_list(args) do
+  defp node_expr({name, meta, args}, seen)
+       when is_atom(name) and is_list(meta) and is_list(args) do
     {args, seen} = Enum.map_reduce(args, seen, &expr/2)
     call({name, meta, args}, seen)
   end
 
-  defp expr({left, right}, seen) do
+  defp node_expr({left, right}, seen) do
     {left, seen} = expr(left, seen)
     {right, seen} = expr(right, seen)
     {{left, right}, seen}
   end
 
-  defp expr(list, seen) when is_list(list) do
+  defp node_expr(list, seen) when is_list(list) do
     Enum.map_reduce(list, seen, fn
       {:|, meta, [head, tail]}, seen ->
         {head, seen} = expr(head, seen)
@@ -441,7 +448,7 @@ defmodule Cover.Instrument do
     end)
   end
 
-  defp expr(other, seen), do: {other, seen}
+  defp node_expr(other, seen), do: {other, seen}
 
   ## Branching constructs
 
@@ -1074,6 +1081,29 @@ defmodule Cover.Instrument do
   end
 
   defp position(meta), do: {line(meta), column(meta)}
+
+  # Runs `fun` with the file of `ast` as the file of its probes and points.
+  # In a definition from a `location: :keep` macro, Elixir sets :file on
+  # code from another file than the definition's (the code the caller gave
+  # the macro) and on the code macros generate for it.
+  defp in_file({_, meta, _}, fun) when is_list(meta) do
+    case Keyword.get(meta, :file) do
+      file when is_binary(file) ->
+        previous = Process.get({__MODULE__, :file})
+        Process.put({__MODULE__, :file}, Path.expand(file))
+
+        try do
+          fun.()
+        after
+          Process.put({__MODULE__, :file}, previous)
+        end
+
+      _ ->
+        fun.()
+    end
+  end
+
+  defp in_file(_ast, fun), do: fun.()
 
   defp line(meta) do
     case Keyword.get(meta, :line) do
