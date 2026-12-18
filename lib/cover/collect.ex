@@ -70,7 +70,7 @@ defmodule Cover.Collect do
           {:ok, table} <- [table(module, beam)] do
         # A module without native probes (only macros, for example) is loaded
         # without coverage, and code:reset_coverage/1 rejects it.
-        if :erlang.module_loaded(module) and native?(table) do
+        if :erlang.module_loaded(module) and :code.get_coverage_mode(module) != :none do
           :code.reset_coverage(module)
         end
 
@@ -81,10 +81,6 @@ defmodule Cover.Collect do
     # After the own counters exist, so `@on_load` functions are counted.
     _ = :code.ensure_modules_loaded(modules)
     :ok
-  end
-
-  defp native?(%{probes: probes}) do
-    Enum.any?(Tuple.to_list(probes), &(elem(&1, 0) == :line or &1 == {:branch, :native}))
   end
 
   @doc """
@@ -181,8 +177,7 @@ defmodule Cover.Collect do
   end
 
   defp results(module, table) do
-    loaded? = :erlang.module_loaded(module) and native?(table)
-    coverage = coverage(loaded? and :code.get_coverage_mode(module), module)
+    coverage = coverage(:erlang.module_loaded(module) and :code.get_coverage_mode(module), module)
     table_results(table, coverage, own_counts(module, table))
   end
 
