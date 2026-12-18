@@ -15,7 +15,7 @@ Later goals, designed for now but built after line coverage:
 6. Coverage of code that runs at compile time: macros, `MACRO-*` helpers and module bodies (README 7).
 7. Counts that survive mocking libraries replacing modules (README 9.8). Dropped: of 94 projects run with Cover, only excoveralls mocks its own modules (with Mock), and keeping the counts needs either the mocking libraries to call Cover before they replace a module, or counting every probe with Cover's own counters, a `:counters` call where the VM now counts natively, at a runtime cost to every project.
 
-Non-goals: coverage of Erlang modules in the project (OTP `cover` handles those), coverage across distributed nodes, and an interpreter-only (non-JIT) fast path.
+Non-goals: coverage across distributed nodes, and an interpreter-only (non-JIT) fast path.
 
 ## 2. What the user does
 
@@ -58,6 +58,8 @@ Proposal: `mix cover` starts `mix test` in a child OS process with
 - `ELIXIR_ERL_OPTIONS="+JPcover line_counters"` so instrumented modules load with native counters.
 
 The cost is one extra VM start per run. The first run also compiles deps into the new build directory once. Not yet prototyped; M0 has to confirm that `MIX_BUILD_PATH` keeps deps and the project consistent.
+
+The project's Erlang modules don't go through the transform. As OTP's `cover` does, Cover reads the abstract code in each compiled Erlang beam's debug info, which the compiler saves after the module's own parse transforms ran, adds probes and compiles it again over the beam. `Cover.start/2` does it before the tests (NOTES.md, "Erlang modules").
 
 In parallel, propose a supported hook to Elixir: a compile option that names a module receiving the expanded definitions before translation. That removes the parse transform (which Elixir plans to drop in v2.0, `elixir_erl_compiler.erl:62`), the env variable and the child process. The package keeps the parse transform path for older Elixir versions.
 

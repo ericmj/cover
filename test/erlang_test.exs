@@ -6,7 +6,7 @@ defmodule Cover.ErlangTest do
   @compile {:no_warn_undefined, :leex}
 
   # Erlang modules are compiled in the test VM from files under
-  # instrumented_root/0, through the transform.
+  # instrumented_root/0 and instrumented from their beams.
 
   describe "line probes" do
     test "count the lines OTP's line_coverage counts" do
@@ -199,6 +199,32 @@ defmodule Cover.ErlangTest do
     end
   end
 
+  describe "parse transforms" do
+    test "run before the probes are placed, and the lines match line_coverage" do
+      source = ~S"""
+      -module(?MODULE_NAME).
+      -export([run/0]).
+      -include_lib("stdlib/include/ms_transform.hrl").
+
+      run() ->
+          ets:fun2ms(fun
+              ({X, Y}) when X > Y ->
+                  X;
+              ({X, _}) ->
+                  {X}
+          end).
+      """
+
+      {ours, otp} = compile_both("ms", source)
+      spec = [{{:"$1", :"$2"}, [{:>, :"$1", :"$2"}], [:"$1"]}, {{:"$1", :_}, [], [{{:"$1"}}]}]
+      assert ours.run() == spec
+      assert otp.run() == spec
+
+      assert line_counts([ours]) == otp_line_counts(otp)
+      assert line_counts([ours]) == %{6 => 1}
+    end
+  end
+
   describe "branch points" do
     test "each construct and its arms" do
       source = ~S"""
@@ -380,9 +406,10 @@ defmodule Cover.ErlangTest do
 
       Mix.ensure_application!(:parsetools)
       {:ok, _} = :leex.file(String.to_charlist(xrl), scannerfile: String.to_charlist(erl))
-      options = [:binary, :return_errors, {:parse_transform, :cover_transform}]
-      {:ok, ^module, binary} = :compile.noenv_file(String.to_charlist(erl), options)
-      {:module, ^module} = :code.load_binary(module, String.to_charlist(erl), binary)
+      options = [:return_errors, :debug_info, outdir: String.to_charlist(dir)]
+      {:ok, ^module} = :compile.noenv_file(String.to_charlist(erl), options)
+      :ok = Cover.Transform.erlang_beams(dir)
+      {:module, ^module} = :code.load_abs(String.to_charlist(Path.join(dir, "#{module}")))
 
       assert {:ok, [{:int, 1, 12}], _} = module.string(~c"12 ")
 
@@ -438,32 +465,6 @@ defmodule Cover.ErlangTest do
       assert line_counts([module]) == %{5 => 1, 6 => 1, 7 => 0}
     end
 
-    test "a VM without Elixir compiles Erlang modules unchanged" do
-      # As rebar3 compiling a dependency with Cover's beams on its path.
-      dir =
-        Path.expand("cover_erlang_vm_#{System.unique_integer([:positive])}", System.tmp_dir!())
-
-      File.mkdir_p!(dir)
-      on_exit(fn -> File.rm_rf!(dir) end)
-      file = Path.join(dir, "no_elixir.erl")
-      File.write!(file, "-module(no_elixir).\n-export([run/0]).\nrun() -> ok.\n")
-      executable = if match?({:win32, _}, :os.type()), do: "erl.exe", else: "erl"
-      erl = Path.join([to_string(:code.root_dir()), "bin", executable])
-
-      eval = """
-      {ok, no_elixir, _} = compile:noenv_file("#{file}", [binary, {parse_transform, cover_transform}]),
-      io:format("compiled"),
-      halt().
-      """
-
-      paths =
-        for module <- [:cover_transform, Cover.Transform],
-            do: module |> :code.which() |> to_string() |> Path.dirname()
-
-      args = Enum.flat_map(paths, &["-pa", &1]) ++ ["-noshell", "-eval", eval]
-      assert {"compiled", 0} = System.cmd(erl, args, stderr_to_stdout: true, cd: dir)
-    end
-
     test "modules from files outside the root or not .erl aren't instrumented" do
       dir =
         Path.expand(
@@ -476,11 +477,11 @@ defmodule Cover.ErlangTest do
       module = :"cover_erlang_outside_#{System.unique_integer([:positive])}"
       file = Path.join(dir, "#{module}.erl")
       File.write!(file, "-module(#{module}).\n-export([run/0]).\nrun() -> ok.\n")
-      options = [:binary, {:parse_transform, :cover_transform}]
-      {:ok, ^module, binary} = :compile.noenv_file(String.to_charlist(file), options)
-      refute has_table?(binary)
+      options = [:debug_info, outdir: String.to_charlist(dir)]
+      {:ok, ^module} = :compile.noenv_file(String.to_charlist(file), options)
+      assert unchanged?(dir, module)
 
-      # Forms recompiled from an Elixir module's debug info, as meck does.
+      # Forms whose first file is an Elixir file under the root.
       {:ok, forms} = :epp.parse_file(String.to_charlist(file), [])
 
       forms =
@@ -492,10 +493,78 @@ defmodule Cover.ErlangTest do
             form
         end)
 
-      {:ok, ^module, binary} =
-        :compile.noenv_forms(forms, [:binary, {:parse_transform, :cover_transform}])
+      dir = instrumented_path("cover_erlang_elixir_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      {:ok, ^module, binary} = :compile.noenv_forms(forms, [:binary, :debug_info])
+      File.write!(Path.join(dir, "#{module}.beam"), binary)
+      assert unchanged?(dir, module)
+    end
+  end
 
-      refute has_table?(binary)
+  describe "beams" do
+    test "a beam without debug info or with a probe table is left as it is" do
+      source = ~S"""
+      -module(?MODULE_NAME).
+      -export([run/0]).
+
+      run() ->
+          ok.
+      """
+
+      {module, file} = compile_erl("instrumented", source)
+      assert unchanged?(Path.dirname(file), module)
+
+      module = :"cover_erlang_no_debug_info_#{System.unique_integer([:positive])}"
+      dir = instrumented_path(Atom.to_string(module))
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      file = Path.join(dir, "#{module}.erl")
+      File.write!(file, String.replace(source, "?MODULE_NAME", Atom.to_string(module)))
+      {:ok, ^module} = :compile.noenv_file(String.to_charlist(file), outdir: ~c"#{dir}")
+      assert unchanged?(dir, module)
+      refute has_table?(String.to_charlist(Path.join(dir, "#{module}.beam")))
+    end
+
+    test "keeps the beam's modification time, source and debug info" do
+      source = ~S"""
+      -module(?MODULE_NAME).
+      -export([run/0]).
+
+      run() ->
+          ok.
+      """
+
+      module = :"cover_erlang_beam_#{System.unique_integer([:positive])}"
+      dir = instrumented_path(Atom.to_string(module))
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      file = Path.join(dir, "#{module}.erl")
+      beam = Path.join(dir, "#{module}.beam")
+      File.write!(file, String.replace(source, "?MODULE_NAME", Atom.to_string(module)))
+
+      {:ok, ^module} =
+        :compile.noenv_file(String.to_charlist(file), [:debug_info, outdir: ~c"#{dir}"])
+
+      File.touch!(beam, 1_000_000_000)
+      {:ok, {^module, [debug_info: debug_info]}} = :beam_lib.chunks(~c"#{beam}", [:debug_info])
+
+      # A loaded module is loaded again from the new beam.
+      {:module, ^module} = :code.load_abs(String.to_charlist(Path.rootname(beam)))
+      refute Keyword.has_key?(module.module_info(:attributes), Cover.Transform.attribute())
+      :ok = Cover.Transform.erlang_beams(dir)
+      assert Keyword.has_key?(module.module_info(:attributes), Cover.Transform.attribute())
+
+      assert has_table?(String.to_charlist(beam))
+      assert File.stat!(beam, time: :posix).mtime == 1_000_000_000
+
+      assert {:ok, {^module, [debug_info: ^debug_info]}} =
+               :beam_lib.chunks(~c"#{beam}", [:debug_info])
+
+      assert {:ok, {^module, [compile_info: info]}} =
+               :beam_lib.chunks(~c"#{beam}", [:compile_info])
+
+      assert Path.expand(List.to_string(info[:source])) == file
     end
   end
 
@@ -525,9 +594,17 @@ defmodule Cover.ErlangTest do
     end
   end
 
-  defp has_table?(binary) do
-    {:ok, {_, [attributes: attributes]}} = :beam_lib.chunks(binary, [:attributes])
+  defp has_table?(beam) do
+    {:ok, {_, [attributes: attributes]}} = :beam_lib.chunks(beam, [:attributes])
     Keyword.has_key?(attributes, Cover.Transform.attribute())
+  end
+
+  # Whether erlang_beams/1 leaves the beam of `module` in `dir` as it is.
+  defp unchanged?(dir, module) do
+    beam = Path.join(dir, "#{module}.beam")
+    before = File.read!(beam)
+    :ok = Cover.Transform.erlang_beams(dir)
+    File.read!(beam) == before
   end
 
   # Per-line counts of a module compiled with line_coverage.
@@ -537,7 +614,7 @@ defmodule Cover.ErlangTest do
   end
 
   # Writes `source` with ?MODULE_NAME replaced by a unique module name under
-  # instrumented_root/0, compiles it with the transform and loads it.
+  # instrumented_root/0, compiles it, instruments its beam and loads it.
   defp compile_erl(prefix, source, files \\ %{}, options \\ []) do
     module = :"cover_erlang_#{prefix}_#{System.unique_integer([:positive])}"
     dir = instrumented_path(Atom.to_string(module))
@@ -551,17 +628,10 @@ defmodule Cover.ErlangTest do
     file = Path.join(dir, "#{module}.erl")
     File.write!(file, String.replace(source, "?MODULE_NAME", Atom.to_string(module)))
 
-    options = [
-      :binary,
-      :return_errors,
-      :return_warnings,
-      :debug_info,
-      {:parse_transform, :cover_transform} | options
-    ]
-
-    # The probes add no warnings.
-    assert {:ok, ^module, binary, []} = :compile.noenv_file(String.to_charlist(file), options)
-    {:module, ^module} = :code.load_binary(module, String.to_charlist(file), binary)
+    options = [:return_errors, :debug_info, {:outdir, String.to_charlist(dir)} | options]
+    {:ok, ^module} = :compile.noenv_file(String.to_charlist(file), options)
+    :ok = Cover.Transform.erlang_beams(dir)
+    {:module, ^module} = :code.load_abs(String.to_charlist(Path.join(dir, "#{module}")))
     Cover.Collect.reset_own(module)
     {module, file}
   end

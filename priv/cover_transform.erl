@@ -6,10 +6,8 @@
 %%
 %% Elixir passes every module it compiles through the parse transforms in
 %% ERL_COMPILER_OPTIONS, with the expanded Elixir definitions in the
-%% `debug_info` option, and so does compile:file/2 for the Erlang modules Mix
-%% compiles. This module decides whether an Elixir module is instrumented and
-%% hands the work to 'Elixir.Cover.Transform', which also decides it for
-%% Erlang modules. It is written in Erlang and
+%% `debug_info` option. This module decides whether a module is instrumented
+%% and hands the work to 'Elixir.Cover.Transform'. It is written in Erlang and
 %% has no Elixir dependency so it can be loaded by every VM that inherits
 %% ERL_COMPILER_OPTIONS, including rebar3 processes that compile Erlang deps.
 %%
@@ -31,14 +29,7 @@ parse_transform(Forms, Opts) ->
                 false -> 'Elixir.Cover.Transform':transform(Forms, Map, Specs)
             end;
         _ ->
-            %% Erlang modules are handed over only in a VM that runs Elixir
-            %% and has Cover. rebar3 compiling an Erlang dependency runs
-            %% without Elixir, also when Mix puts Cover's beams on its path.
-            case erlang:module_loaded(elixir) andalso
-                     code:ensure_loaded('Elixir.Cover.Transform') of
-                {module, _} -> 'Elixir.Cover.Transform':erlang(Forms);
-                _ -> Forms
-            end
+            Forms
     end.
 
 instrumented(Forms) ->

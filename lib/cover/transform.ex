@@ -5,7 +5,8 @@ defmodule Cover.Transform do
   # forms and its expanded Elixir definitions. Probes are placed on the Elixir
   # definitions, which are translated to Erlang again, and the probe markers
   # become `executable_line` forms that the JIT counts, or calls to the
-  # module's own counters (design-m2.md 3).
+  # module's own counters (design-m2.md 3). Erlang modules are instrumented
+  # after they're compiled, from their beams (erlang_beams/1).
   #
   # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 
@@ -84,22 +85,79 @@ defmodule Cover.Transform do
   end
 
   @doc """
-  Instruments the forms of an Erlang module whose source file (its first
-  `-file` attribute) is an instrumented `.erl` file, and returns the other
-  forms unchanged.
+  Instruments the Erlang modules whose beams are in `compile_path`, as OTP's
+  `cover` does: the abstract code in a beam's debug info, saved after every
+  parse transform ran, gets probes and is compiled again with the options
+  saved with it, and the new beam replaces the old one, keeping its
+  modification time, which Mix compares with the source's. A module that is
+  loaded is loaded again from the new beam.
+
+  A beam is instrumented when its source file (its first `-file` attribute)
+  is an instrumented `.erl` file, it has no probe table yet and it was
+  compiled with debug info. The new beam keeps the debug info of the old
+  one.
   """
-  def erlang(forms) do
-    with [{:attribute, _, :file, {file, _}} | _] <-
+  def erlang_beams(compile_path) do
+    case File.ls(compile_path) do
+      {:ok, files} ->
+        for file <- files, Path.extname(file) == ".beam" do
+          erlang_beam(Path.join(compile_path, file))
+        end
+
+        :ok
+
+      {:error, _} ->
+        :ok
+    end
+  end
+
+  # The source in compile_info, absent from deterministic builds, skips
+  # Elixir modules without decoding their debug info.
+  defp erlang_beam(beam) do
+    path = String.to_charlist(beam)
+
+    with {:ok, {module, [compile_info: info, attributes: attributes]}} <-
+           :beam_lib.chunks(path, [:compile_info, :attributes]),
+         true <- erl_source?(info[:source]),
+         false <- Keyword.has_key?(attributes, @attribute),
+         {:ok, {^module, [debug_info: {:debug_info_v1, :erl_abstract_code, metadata}]}} <-
+           :beam_lib.chunks(path, [:debug_info]),
+         {[_ | _] = forms, saved} <- metadata,
+         [{:attribute, _, :file, {file, _}} | _] <-
            Enum.filter(forms, &match?({:attribute, _, :file, _}, &1)),
          file = Path.expand(List.to_string(file)),
          ".erl" <- Path.extname(file),
-         false <- Enum.any?(forms, &match?({:attribute, _, @attribute, _}, &1)),
          true <- :cover_transform.included(file) do
-      instrument_erlang(forms, file)
-    else
-      _ -> forms
+      forms = instrument_erlang(forms, file)
+
+      # The compile_info source, which compile:forms/2 would otherwise set
+      # to the current directory, and the saved options without the ones
+      # that print, as erl_abstract_code compiles them.
+      options =
+        [:binary, :return_errors, {:debug_info, {:erl_abstract_code, metadata}}] ++
+          for({:source, _} = source <- info, do: source) ++
+          Enum.reject(saved, &(&1 in [:report, :report_errors, :report_warnings]))
+
+      case :compile.noenv_forms(forms, options) do
+        {:ok, ^module, binary} ->
+          %File.Stat{mtime: mtime} = File.stat!(beam, time: :posix)
+          File.write!(beam, binary)
+          File.touch!(beam, mtime)
+
+          if :erlang.module_loaded(module) do
+            :code.purge(module)
+            {:module, ^module} = :code.load_binary(module, path, binary)
+          end
+
+        {:error, errors, _warnings} ->
+          raise "Cover: could not compile the instrumented #{inspect(module)}: " <>
+                  inspect(errors)
+      end
     end
   end
+
+  defp erl_source?(nil), do: true
+  defp erl_source?(source), do: Path.extname(List.to_string(source)) == ".erl"
 
   defp instrument_erlang(forms, file) do
     [module] = for {:attribute, _, :module, module} <- forms, do: module

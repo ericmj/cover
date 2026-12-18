@@ -167,6 +167,17 @@ defmodule Mix.Tasks.CoverTest.Project do
            ]
   end
 
+  test "instruments an Erlang module after its parse transforms", %{dir: dir} = context do
+    assert context.status == 0, context.output
+
+    # ms_transform turned the fun given to ets:fun2ms/1 into a match
+    # specification, a literal on line 6.
+    %{source: source, files: files, branches: branches} = etf_modules(dir)[:sample_ms]
+    assert source =~ ~r"^(\w:)?/.*/src/sample_ms.erl$"
+    assert files == %{source => %{6 => 1}}
+    assert branches == %{source => []}
+  end
+
   test "reports lines in other files after the module's own source", %{dir: dir} = context do
     assert context.status == 0, context.output
 
@@ -852,9 +863,12 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
     # variable.
     assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == [[0, 1]]
 
-    # Sample.Constants calls Sample.Helper.double/1 to compute a module
-    # attribute.
+    # Sample.Constants calls Sample.Helper.double/1 and the Erlang
+    # :sample_erl.one/0 to compute module attributes. Erlang modules are
+    # instrumented when the tests are about to run, so the second call isn't
+    # counted.
     assert source_lines(report(dir, Sample.Helper), 3..3) == ["     1..|      x * 2"]
+    assert source_lines(report(dir, :sample_erl), 5..5) == ["     0..|  one() -> 1."]
   end
 
   defp report(dir, module), do: File.read!(Path.join(dir, "cover/#{module}.txt"))
