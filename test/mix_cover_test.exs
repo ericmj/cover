@@ -45,9 +45,16 @@ defmodule Mix.Tasks.CoverTest.Project do
              "     0..|    def unused do"
            ]
 
-    # Instrumented beams live in their own build path.
-    assert File.exists?(Path.join(dir, "_build/test/cover/lib/sample/ebin/Elixir.Sample.beam"))
-    refute File.exists?(Path.join(dir, "_build/test/lib/sample"))
+    # Instrumented beams live in their own build path, or with the
+    # :instrument compiler option in the test build path, which Mix
+    # recompiles when the option changes.
+    if Cover.TestHelpers.instrument_option?() do
+      assert File.exists?(Path.join(dir, "_build/test/lib/sample/ebin/Elixir.Sample.beam"))
+      refute File.exists?(Path.join(dir, "_build/test/cover"))
+    else
+      assert File.exists?(Path.join(dir, "_build/test/cover/lib/sample/ebin/Elixir.Sample.beam"))
+      refute File.exists?(Path.join(dir, "_build/test/lib/sample"))
+    end
   end
 
   test "reports consolidated protocols and their implementations", %{dir: dir} = context do
@@ -99,13 +106,20 @@ defmodule Mix.Tasks.CoverTest.Project do
     %{output: output, status: status} = context
     assert status == 0, output
 
-    assert output =~ """
-           these modules aren't instrumented and are missing from the coverage results:
+    # The :instrument compiler option gets the definitions whatever the
+    # debug info setting, the parse transform only from the debug info.
+    if Cover.TestHelpers.instrument_option?() do
+      refute output =~ "aren't instrumented"
+      assert File.exists?(Path.join(dir, "cover/Elixir.Sample.NoDebugInfo.txt"))
+    else
+      assert output =~ """
+             these modules aren't instrumented and are missing from the coverage results:
 
-             * Sample.NoDebugInfo (compiled without debug info)
-           """
+               * Sample.NoDebugInfo (compiled without debug info)
+             """
 
-    refute File.exists?(Path.join(dir, "cover/Elixir.Sample.NoDebugInfo.txt"))
+      refute File.exists?(Path.join(dir, "cover/Elixir.Sample.NoDebugInfo.txt"))
+    end
 
     # Consolidated protocols from Elixir and deps aren't the project's.
     refute output =~ "Enumerable"
@@ -932,8 +946,12 @@ defmodule Mix.Tasks.CoverTest.Umbrella do
              "     0..|    def area(shape)"
            ]
 
-    # Every module of the apps is instrumented, in the cover build path.
-    assert File.exists?(Path.join(dir, "_build/test/cover/lib/beta/ebin/Elixir.Beta.beam"))
+    # Every module of the apps is instrumented, in the cover build path
+    # without the :instrument compiler option.
+    build =
+      if Cover.TestHelpers.instrument_option?(), do: "_build/test", else: "_build/test/cover"
+
+    assert File.exists?(Path.join([dir, build, "lib/beta/ebin/Elixir.Beta.beam"]))
     refute output =~ "aren't instrumented"
   end
 end

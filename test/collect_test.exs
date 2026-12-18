@@ -255,14 +255,24 @@ defmodule Cover.CollectTest do
       purge([no_debug_info, excluded])
 
       results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path, [])
-      assert results.modules == %{}
 
-      assert results.not_instrumented ==
-               Enum.sort([
-                 {no_debug_info, :no_debug_info},
-                 {excluded, :excluded},
-                 {erlang, :no_debug_info}
-               ])
+      # The :instrument compiler option gets the definitions whatever the
+      # debug info setting, the parse transform only from the debug info.
+      if instrument_option?() do
+        assert Map.keys(results.modules) == [no_debug_info]
+
+        assert results.not_instrumented ==
+                 Enum.sort([{excluded, :excluded}, {erlang, :no_debug_info}])
+      else
+        assert results.modules == %{}
+
+        assert results.not_instrumented ==
+                 Enum.sort([
+                   {no_debug_info, :no_debug_info},
+                   {excluded, :excluded},
+                   {erlang, :no_debug_info}
+                 ])
+      end
     end
 
     test "doesn't list the modules a dependency defines", paths do

@@ -12,7 +12,13 @@ defmodule Mix.Tasks.Cover do
   project must use Cover as its coverage tool
   (`test_coverage: [tool: Cover]`).
 
-  The tests run in a child OS process with:
+  On Elixir versions with the `:instrument` compiler option, `mix test`
+  compiles the project with Cover's instrumentation and sets the coverage
+  mode itself, and this task runs `mix test --cover` in its own VM. Mix
+  recompiles the project's own apps when switching between `mix test` and
+  `mix test --cover`.
+
+  On older versions, the tests run in a child OS process with:
 
     * `MIX_BUILD_PATH` set to `_build/test/cover`, so instrumented beams never
       mix with the ones in `_build/test/lib`
@@ -120,12 +126,39 @@ defmodule Mix.Tasks.Cover do
     config = Mix.Project.config()
     check_tool!(config)
 
+    if :instrument in Code.available_compiler_options() do
+      run_tests(config, args)
+    else
+      run_child(config, args)
+    end
+  end
+
+  defp run_tests(config, args) do
+    export =
+      if Mix.Project.umbrella?(config) do
+        Path.join(Mix.Project.build_path(), "cover_export")
+      end
+
+    # Each child exports its results relative to the umbrella's root, as
+    # in the child VM.
+    if export do
+      File.rm_rf!(export)
+      System.put_env("COVER_ROOT", File.cwd!())
+      System.put_env("COVER_EXPORT", export)
+    end
+
+    Mix.Task.run("test", ["--cover" | args])
+
+    if export do
+      write_umbrella_report(export, config, args)
+    end
+  end
+
+  defp run_child(config, args) do
     root = File.cwd!()
     opts = config[:test_coverage] || []
     {compile_time?, args} = {"--compile-time" in args, List.delete(args, "--compile-time")}
-    # `counts: false` stores one byte per probe instead of a shared counter,
-    # which CPU-bound code run by many processes at once contends on.
-    mode = if Keyword.get(opts, :counts, true), do: "line_counters", else: "line"
+    mode = opts |> Cover.coverage_mode() |> Atom.to_string()
     build = Path.join(Mix.Project.build_path(), "cover")
     libs = prepare_build(build, config, [mode, to_string(compile_time?)], compile_time?)
     export = if Mix.Project.umbrella?(config), do: Path.join(build, "cover_export")

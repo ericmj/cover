@@ -1,12 +1,18 @@
 defmodule Cover.Transform do
   @moduledoc false
 
-  # Called by the `cover_transform` parse transform with a module's Erlang
-  # forms and its expanded Elixir definitions. Probes are placed on the Elixir
-  # definitions, which are translated to Erlang again, and the probe markers
-  # become `executable_line` forms that the JIT counts, or calls to the
-  # module's own counters. Erlang modules are instrumented
-  # after they're compiled, from their beams (erlang_beams/1).
+  # Places probes on a module's expanded Elixir definitions. The probe
+  # markers become `executable_line` forms that the JIT counts, or calls to
+  # the module's own counters. Erlang modules are instrumented after they're
+  # compiled, from their beams (erlang_beams/1).
+  #
+  # On Elixir versions with the `:instrument` compiler option, Elixir calls
+  # instrument/2 with the definitions before it translates them, and the
+  # markers become `__executable_line__` nodes, which Elixir translates to
+  # `executable_line`. On older versions the `cover_transform` parse
+  # transform calls transform/3 with the module's Erlang forms; the
+  # instrumented definitions are translated to Erlang again and the markers
+  # are replaced in the Erlang forms.
 
   @compile {:no_warn_undefined, :cover_transform}
 
@@ -50,6 +56,103 @@ defmodule Cover.Transform do
     end
   end
 
+  @doc """
+  The `:instrument` compiler hook. `config` is `%{root: root, excludes: dirs}`
+  plus inputs that only decide when instrumented modules are stale (see
+  `Cover.instrument/1`).
+  """
+  def instrument(%{module: module, file: file, definitions: definitions} = map, config) do
+    if included?(file, config) do
+      unreachable = Map.get(map, :unreachable, [])
+      include? = fn tuple, file -> tuple not in unreachable and included?(file, config) end
+
+      {definitions, probes, branches} =
+        Cover.Instrument.definitions(definitions, file, include?, false)
+
+      {table, markers} = table(file, probes, branches, native_branches())
+
+      definitions =
+        Enum.map(definitions, fn {tuple, kind, meta, clauses} ->
+          clauses =
+            Enum.map(clauses, fn {clause_meta, args, guards, body} ->
+              {clause_meta, args, guards, Macro.postwalk(body, &replace_marker(&1, markers))}
+            end)
+
+          {tuple, kind, meta, clauses}
+        end)
+
+      %{
+        map
+        | definitions: definitions ++ hit_definition(module, table),
+          attributes: [{@attribute, table} | map.attributes]
+      }
+    else
+      map
+    end
+  end
+
+  @doc """
+  Whether `file` is instrumented: it is under `root`, outside every directory
+  in `excludes`, and isn't an .exs script.
+  """
+  def included?(file, %{root: root, excludes: excludes}) do
+    under?(file, root) and not Enum.any?(excludes, &under?(file, &1)) and
+      Path.extname(file) != ".exs"
+  end
+
+  defp under?(file, dir), do: String.starts_with?(file, dir <> "/")
+
+  # A marker becomes `__executable_line__` for a native probe or a call to
+  # the module's '__cover_hit__'/1 for an own one. A marker with an
+  # expression becomes `(var = expr; counter; var)`, with a variable whose
+  # version no variable Elixir expands has.
+  defp replace_marker({{:., _, [:cover_probe, kind]}, meta, [id | rest]}, markers)
+       when kind in [:hit, :branch] do
+    counter =
+      case Map.fetch!(markers, {kind, id}) do
+        {{:native, index}, _where} -> {:__executable_line__, meta, [index]}
+        {{:own, k}, _where} -> {@hit, meta, [k]}
+      end
+
+    case rest do
+      [] ->
+        counter
+
+      [expr] ->
+        var = {:"cover_#{kind}_#{id}", [version: {Cover, kind, id}], Cover}
+        {:__block__, [], [{:=, [], [var, expr]}, counter, var]}
+    end
+  end
+
+  defp replace_marker(ast, _markers), do: ast
+
+  # hit_definition/2 returns, as AST, this definition of the function that
+  # own counters' markers call, written out here as code to be readable:
+  #
+  #     defp '__cover_hit__'(i) do
+  #       case :persistent_term.get({Cover, module, hash}, :undefined) do
+  #         :undefined -> :ok
+  #         ref -> :counters.add(ref, i, 1)
+  #       end
+  #     end
+  #
+  # add_hit_function/3 adds the same function to Erlang forms.
+  defp hit_definition(_module, {_, _, _, _, 0, _}), do: []
+
+  defp hit_definition(module, {_, _, _, _, _own_count, hash}) do
+    meta = [generated: true]
+    i = {:i, [version: 0], Cover}
+    ref = {:ref, [version: 1], Cover}
+    key = {:{}, meta, [Cover, module, hash]}
+    get = {{:., meta, [:persistent_term, :get]}, meta, [key, :undefined]}
+    add = {{:., meta, [:counters, :add]}, meta, [ref, i, 1]}
+    clauses = [{:->, meta, [[:undefined], :ok]}, {:->, meta, [[ref], add]}]
+    body = {:case, meta, [get, [do: clauses]]}
+    [{{@hit, 1}, :defp, meta, [{meta, [i], [], body}]}]
+  end
+
+  # Called by the `cover_transform` parse transform, on Elixir versions
+  # without the `:instrument` compiler option.
   def transform(forms, %{module: module, file: file, definitions: definitions} = map, specs) do
     # Elixir drops unreachable private functions from the forms, so they get
     # no probes and their lines are not executable.
@@ -96,18 +199,29 @@ defmodule Cover.Transform do
   one.
   """
   def erlang_beams(compile_path) do
+    included = included()
+
     for file <- File.ls!(compile_path), Path.extname(file) == ".beam" do
-      erlang_beam(Path.join(compile_path, file))
+      erlang_beam(Path.join(compile_path, file), included)
     end
 
     :ok
+  end
+
+  # Whether a file is instrumented, from the `:instrument` compiler option
+  # when Cover set it, else from the transform's configuration.
+  defp included do
+    case Code.compiler_options() do
+      %{instrument: {__MODULE__, config}} -> &included?(&1, config)
+      %{} -> &:cover_transform.included/1
+    end
   end
 
   # The source in compile_info skips Elixir modules without decoding their
   # debug info. A deterministic build has no source, and its `-file`
   # attribute names the file without its directory, so its modules aren't
   # instrumented.
-  defp erlang_beam(beam) do
+  defp erlang_beam(beam, included) do
     path = String.to_charlist(beam)
 
     with {:ok, {module, [compile_info: info, attributes: attributes]}} <-
@@ -121,8 +235,8 @@ defmodule Cover.Transform do
            Enum.filter(forms, &match?({:attribute, _, :file, _}, &1)),
          file = Path.expand(List.to_string(file)),
          ".erl" <- Path.extname(file),
-         true <- :cover_transform.included(file) do
-      forms = instrument_erlang(forms, file)
+         true <- included.(file) do
+      forms = instrument_erlang(forms, file, included)
 
       # The compile_info source, which compile:forms/2 would otherwise set
       # to the current directory, and the saved options, which never
@@ -152,9 +266,9 @@ defmodule Cover.Transform do
   defp erl_source?(nil), do: false
   defp erl_source?(source), do: Path.extname(List.to_string(source)) == ".erl"
 
-  defp instrument_erlang(forms, file) do
+  defp instrument_erlang(forms, file, included) do
     [module] = for {:attribute, _, :module, module} <- forms, do: module
-    {forms, probes, branches} = Cover.Erlang.forms(forms, &:cover_transform.included/1)
+    {forms, probes, branches} = Cover.Erlang.forms(forms, included)
     {table, markers} = table(file, probes, branches, native_branches())
 
     {_version, _files, _probes, _points, own_count, hash} = table

@@ -17,9 +17,78 @@ defmodule Cover do
         [{:cover, "~> 0.1", only: :test, runtime: false}]
       end
 
-  `mix test --cover` can't drive Cover, because the modules have to be
-  compiled with instrumentation before the VM loads them. See `Mix.Tasks.Cover`.
+  On Elixir versions where Mix lets a coverage tool instrument modules as
+  they compile (the `:instrument` compiler option), `mix test --cover` drives
+  Cover too. On older versions it can't, because the modules have to be
+  compiled with instrumentation before the VM loads them. See
+  `Mix.Tasks.Cover`.
   """
+
+  @doc false
+  # Called by `mix test --cover` before compiling, on Elixir versions with the
+  # `:instrument` compiler option. Mix puts the option in the compile cache
+  # key, so the project recompiles when Cover, the coverage mode or the
+  # instrumented directories change.
+  def instrument(opts) do
+    # Mix prunes the code paths of apps a project doesn't list in
+    # `applications:` before compiling, so Cover's modules are loaded first.
+    _ = Application.load(:cover)
+    :ok = :code.ensure_modules_loaded(Application.spec(:cover, :modules))
+
+    mode = coverage_mode(opts)
+    root = instrumented_root()
+
+    config = %{
+      root: root,
+      excludes: excludes(Mix.Project.build_path(), root),
+      mode: mode,
+      digest: Enum.map([Cover.Transform, Cover.Instrument, Cover.Erlang], & &1.module_info(:md5))
+    }
+
+    # The project's Erlang modules are instrumented once Mix compiled them,
+    # before it compiles the Elixir files, so the calls Elixir code makes to
+    # them while it compiles run instrumented code.
+    Mix.Task.Compiler.after_compiler(:erlang, fn
+      {:error, _diagnostics} = result ->
+        result
+
+      result ->
+        Cover.Transform.erlang_beams(Mix.Project.compile_path())
+        result
+    end)
+
+    [instrument: {Cover.Transform, config}, coverage_mode: mode]
+  end
+
+  @doc false
+  # `counts: false` stores one byte per probe instead of a shared counter,
+  # which CPU-bound code run by many processes at once contends on.
+  def coverage_mode(opts) do
+    if Keyword.get(opts, :counts, true), do: :line_counters, else: :line
+  end
+
+  # The umbrella's root in an umbrella child, so every child instruments the
+  # same files.
+  defp instrumented_root do
+    case Mix.Project.parent_umbrella_project_file() do
+      nil -> File.cwd!()
+      file -> Path.dirname(file)
+    end
+  end
+
+  @doc false
+  # The directories under `root` whose files aren't instrumented: the build
+  # path, the deps path and the directories of dependencies outside them.
+  # Umbrella children are the project's own apps.
+  def excludes(build, root) do
+    deps =
+      for %{app: app, opts: opts} <- Mix.Dep.cached(),
+          not Keyword.get(opts, :in_umbrella, false),
+          into: %{},
+          do: {app, opts[:dest]}
+
+    [Mix.Project.deps_path(), build | dependency_dirs(deps, root)]
+  end
 
   @doc false
   # Called by `mix test --cover` through `test_coverage: [tool: Cover]`.
