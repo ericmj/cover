@@ -206,11 +206,10 @@ defmodule Cover.Report do
   end
 
   # Exports compiled separately can list the arms of a point, and the
-  # points of a line, in different orders: the clauses of a function
-  # generated from a map with more than 32 atom keys follow the order the
-  # compiler created the atoms in, which changes between compiles. Points
-  # and arms are matched by position and label instead of by index;
-  # check_branches!/1 makes sure every one has a match.
+  # points of a line, in different orders: clauses generated from a map with
+  # atom keys follow the order the compiler created the atoms in, which
+  # changes between compiles. Points and arms are matched by position and
+  # label; check_branches!/1 makes sure every one has a match.
   defp merge_branches(a, b) do
     Map.merge(a, b, fn _file, a_points, b_points ->
       {points, _rest} =
@@ -264,8 +263,8 @@ defmodule Cover.Report do
               Mix.raise(
                 "Can't merge the coverage exports #{other} and #{path}: they list different " <>
                   "branch points of #{inspect(module)} in #{Path.relative_to_cwd(file)}, " <>
-                  "so they were made by different versions of Elixir or Cover, or with and " <>
-                  "without --compile-time"
+                  "for example because they were made by different versions of Elixir or " <>
+                  "Cover, or with and without --compile-time"
               )
 
             %{} ->

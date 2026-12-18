@@ -391,8 +391,8 @@ defmodule Cover.ReportTest do
 
       message =
         "Can't merge the coverage exports #{a} and #{b}: they list different branch points " <>
-          "of Own in #{dir}/lib/own.ex, so they were made by different versions of Elixir " <>
-          "or Cover, or with and without --compile-time"
+          "of Own in #{dir}/lib/own.ex, for example because they were made by different " <>
+          "versions of Elixir or Cover, or with and without --compile-time"
 
       assert_raise Mix.Error, message, fn -> Cover.Report.merge([a, b], []) end
 
