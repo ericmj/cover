@@ -136,7 +136,9 @@ definitions in memory, not from the instrumented module, so that expansion
 and the local functions it calls aren't counted. A public macro used both
 in its own module and in others counts only the expansions in other
 modules. `defmacrop` can only be expanded in its own module and gets no
-probes.
+probes. `Record.defrecord/2` defines public macros on its own line, so a
+record used only in the module that defines it adds a line that is
+executable and stays at 0.
 
 In a partitioned run every partition compiles the project, and only
 partition 1 keeps the counts from compiling, so `mix cover.report` counts
