@@ -693,8 +693,8 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
   defp assert_compile_time_counts(dir) do
     # Sample.UsesMacros expands double/1 twice and triple/1 once. Before
     # Elixir 1.20, a `quote` expands to a tuple without a line, which is
-    # counted on its clause's line, and 1.19 also gives the call inside it
-    # the `quote`'s line.
+    # counted on its clause's line, and 1.18 and 1.19 also give the call
+    # inside it the `quote`'s line.
     assert source_lines(report(dir, Sample.Macros), 2..3) ==
              (cond do
                 Version.match?(System.version(), ">= 1.20.0") ->
@@ -703,7 +703,7 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
                     "     2..|      quote do: unquote(x) * 2"
                   ]
 
-                Version.match?(System.version(), ">= 1.19.0") ->
+                Version.match?(System.version(), ">= 1.18.0") ->
                   [
                     "     2..|    defmacro double(x) do",
                     "     2..|      quote do: unquote(x) * 2"
