@@ -34,8 +34,9 @@ defmodule Cover do
     consolidation_path = Mix.Project.consolidation_path()
     dependency_dirs = dependency_dirs(Mix.Project.deps_paths(), File.cwd!())
 
-    # The Erlang modules are instrumented from their beams before they're
-    # loaded. Beams that have a probe table are skipped.
+    # `mix cover.erlang` instruments the Erlang modules once Mix compiled
+    # them, except an umbrella child's, whose project Mix compiles without
+    # the hook. Beams that have a probe table are skipped.
     Cover.Transform.erlang_beams(compile_path)
 
     # Counts from compiling (macros, module attributes, module bodies) depend
