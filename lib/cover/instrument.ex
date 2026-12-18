@@ -568,29 +568,34 @@ defmodule Cover.Instrument do
     {{:with, meta, steps ++ [opts]}, merge(seen, branches)}
   end
 
+  # A step runs only for the values the steps before it let through, so each
+  # step counts as a branch of the ones before it.
   defp branching({:for, meta, args}, seen) do
     {steps, [opts]} = Enum.split(args, -1)
 
-    {steps, steps_seen} =
-      Enum.map_reduce(steps, branch(seen), fn
-        {:<-, step_meta, [left, right]}, seen ->
+    {steps, {_next, [steps_seen | _] = step_seens}} =
+      Enum.map_reduce(steps, {branch(seen), []}, fn
+        {:<-, step_meta, [left, right]}, {seen, step_seens} ->
           line = min_line(line(step_meta), start_line(left))
           {right, seen} = step(right, line, seen)
-          {{:<-, step_meta, [left, right]}, seen}
+          {{:<-, step_meta, [left, right]}, {branch(seen), [seen | step_seens]}}
 
-        {:<<>>, bin_meta, [{:<-, step_meta, [left, right]}]}, seen ->
+        {:<<>>, bin_meta, [{:<-, step_meta, [left, right]}]}, {seen, step_seens} ->
           line = min_line(line(step_meta), start_line(left))
           {right, seen} = step(right, line, seen)
-          {{:<<>>, bin_meta, [{:<-, step_meta, [left, right]}]}, seen}
 
-        filter, seen ->
-          step(filter, start_line(filter), seen)
+          {{:<<>>, bin_meta, [{:<-, step_meta, [left, right]}]},
+           {branch(seen), [seen | step_seens]}}
+
+        filter, {seen, step_seens} ->
+          {filter, seen} = step(filter, start_line(filter), seen)
+          {filter, {branch(seen), [seen | step_seens]}}
       end)
 
     reduce? = Keyword.has_key?(opts, :reduce)
 
     {opts, branches} =
-      Enum.map_reduce(opts, [steps_seen], fn
+      Enum.map_reduce(opts, step_seens, fn
         {:do, clauses}, branches when reduce? ->
           {clauses, clauses_seen} = clauses(clauses, steps_seen)
           {{:do, clauses}, [clauses_seen | branches]}

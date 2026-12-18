@@ -389,6 +389,19 @@ defmodule Cover.InstrumentTest do
       """)
     end
 
+    test "a for step after the first doesn't remove an earlier branch's probe on its line" do
+      # The filter runs only for the elements the second generator yields,
+      # so the probe of the `||` operand on its line is kept.
+      assert_probes("""
+      def f(xs) do
+        for x <- xs, y <- id(x) || # probe
+            id([]), id(y) do # probes: 2
+          y # probe
+        end
+      end
+      """)
+    end
+
     test "a with without clauses" do
       assert_probes("""
       def f(x) do
