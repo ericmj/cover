@@ -192,10 +192,17 @@ defmodule Mix.Tasks.CoverTest.Project do
     index = File.read!(Path.join(dir, "cover/index.html"))
 
     assert index =~
-             ~s(<tr><td>lib/sample.ex</td><td class="modules"><a href="Elixir.Sample.html">Sample</a>, )
+             ~s(<td class="file"><a href="Elixir.Sample.html"><span class="dir">lib/</span>sample.ex</a>) <>
+               ~s(<span class="mods"><a href="Elixir.Sample.html">Sample</a>, )
+
+    assert File.exists?(Path.join(dir, "cover/cover.css"))
+    assert File.exists?(Path.join(dir, "cover/cover.js"))
 
     page = File.read!(Path.join(dir, "cover/Elixir.Sample.html"))
-    assert page =~ "<h2>lib/sample.ex</h2>"
+    assert page =~ ~s(<h2><span><span class="dir">lib/</span>sample.ex</span>)
+
+    assert page =~
+             ~s(<td><a href="#L1">1</a></td><td></td><td class="br"></td><td>defmodule Sample do</td>)
   end
 
   test "collects branch counts", %{dir: dir} = context do
@@ -297,21 +304,28 @@ defmodule Mix.Tasks.CoverTest.Project do
     assert String.ends_with?(report, "\n\nBranches in #{source}\n#{text}")
 
     page = File.read!(Path.join(dir, "cover/Elixir.Sample.html"))
-    assert page =~ "<p>75.00% of the branches in lib/sample.ex covered</p>"
+    assert page =~ ~s(<span class="label">Branches</span><span class="value">75.00%</span>)
 
     assert page =~
-             ~s(<tr class="covered"><td class="line">3</td><td class="count">2</td><td class="branches">2/2</td>)
+             ~s(<tr id="L3" class="hit"><td><a href="#L3">3</a></td><td>2</td><td class="br">) <>
+               ~s(<input type="checkbox" id="b3" aria-label="Branches of line 3"><label for="b3" class="hit">2/2</label></td>)
 
     assert page =~
-             ~s(<tr class="partial"><td class="line">10</td><td class="count">1</td><td class="branches">1/2</td>)
+             ~s(<tr id="L10" class="part"><td><a href="#L10">10</a></td><td>1</td><td class="br">) <>
+               ~s(<input type="checkbox" id="b10" aria-label="Branches of line 10"><label for="b10" class="part">1/2</label></td>)
 
     assert page =~
-             "<li>def at 10:8\n<ul>\n<li>(0) at 10:8: 1</li>\n<li>(_) at 11:8: 0</li>"
+             ~s(<div class="pt"><div><code>def</code><a href="#L10">10:8</a></div>\n<ul>\n) <>
+               ~s[<li><code>(0)</code><a href="#L10">10:8</a><span>1</span></li>\n] <>
+               ~s[<li class="miss"><code>(_)</code><a href="#L11">11:8</a><span>0</span></li>]
 
     index = File.read!(Path.join(dir, "cover/index.html"))
 
     assert index =~
-             ~s(<a href="Elixir.Sample.Size.List.html">Sample.Size.List</a></td><td class="percentage">70.00%</td><td class="percentage">75.00%</td>)
+             ~s(<a href="Elixir.Sample.Size.List.html">Sample.Size.List</a></span></td>) <>
+               ~s(<td class="pct q2"><span class="meter"><i style="width:70.00%"></i></span><span class="v">70.00%</span>) <>
+               ~s(<span class="n">7/10</span></td>) <>
+               ~s(<td class="pct q3"><span class="meter"><i style="width:75.00%"></i></span><span class="v">75.00%</span>)
   end
 
   test "doesn't count calls made while compiling", %{dir: dir} = context do

@@ -243,12 +243,20 @@ Branches in /home/me/sample/lib/sample.ex
 
 ### HTML
 
-`cover/index.html` lists the source files with their percentages and links
-to `cover/<module>.html`, a page per module with its source files and each
-line's count. A line with branch points shows the arms taken out of all
-arms on the line (`3/4`), is marked partial when it ran and an arm didn't,
-and lists each point and arm with its position and count. The pages are
-static HTML without JavaScript.
+`cover/index.html` lists the source files with their line and branch
+percentages and covered counts, and links to `cover/<module>.html`, a page
+per module with its source files and each line's count. Covered, uncovered
+and partly covered lines are marked in the gutter. A line with branch
+points shows the arms taken out of all arms on the line (`3/4`), is marked
+partial when it ran and an arm didn't, and lists each point and arm with
+its position and count when the `3/4` is clicked. Each line has an anchor,
+such as `Elixir.MyApp.Accounts.html#L42`.
+
+The pages share `cover/cover.css` and `cover/cover.js`, load nothing from
+the network and work opened from disk. They read without JavaScript. With
+it, the index sorts by file, line or branch percentage and filters by file
+or module name (`/` focuses the filter), and module pages jump to the next
+and previous uncovered line with `n` and `p`.
 
 ### lcov
 

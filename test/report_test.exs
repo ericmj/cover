@@ -81,7 +81,9 @@ defmodule Cover.ReportTest do
                "Elixir.Own.txt",
                "Elixir.Uses.html",
                "Elixir.Uses.txt",
+               "cover.css",
                "cover.etf",
+               "cover.js",
                "index.html",
                "lcov.info",
                "lib"
@@ -98,7 +100,7 @@ defmodule Cover.ReportTest do
     test "writes a single format", %{dir: dir} do
       assert write(dir, format: :html) ==
                ["Elixir.Own.Other.html", "Elixir.Own.html", "Elixir.Uses.html"] ++
-                 ["cover.etf", "index.html", "lib"]
+                 ["cover.css", "cover.etf", "cover.js", "index.html", "lib"]
     end
 
     test "raises on an unknown format before writing anything", %{dir: dir} do
@@ -671,38 +673,60 @@ defmodule Cover.ReportTest do
   end
 
   describe "HTML" do
-    test "writes an index with each file's percentage, modules and the total", %{dir: dir} do
+    test "writes an index with each file's percentage, lines, modules and the totals", %{dir: dir} do
       write_sources(dir)
       Cover.Report.HTML.write(modules(dir), dir)
       index = File.read!(Path.join(dir, "index.html"))
 
-      rows =
-        Regex.scan(
-          ~r{<tr><td>([^<]+)</td><td class="modules">(.*?)</td><td class="percentage">([^<]+)</td></tr>},
-          index,
-          capture: :all_but_first
-        )
-
       # Line 3 of lib/kept.ex counts once for Own and Uses. lib/uses.ex has
-      # no lines and no row.
-      assert rows == [
-               [
-                 Path.join(dir, "lib/kept.ex"),
-                 ~s(<a href="Elixir.Own.html">Own</a>, <a href="Elixir.Uses.html">Uses</a>),
-                 "50.00%"
-               ],
-               [
-                 Path.join(dir, "lib/own.ex"),
-                 ~s(<a href="Elixir.Own.html">Own</a>, <a href="Elixir.Own.Other.html">Own.Other</a>),
-                 "66.67%"
-               ]
+      # no lines and no row. lib/own.ex links to the page of Own, the first
+      # module with it as its source; no module has lib/kept.ex as its
+      # source.
+      assert index_rows(index) == [
+               %{
+                 file: Path.join(dir, "lib/kept.ex"),
+                 href: nil,
+                 modules: [["Elixir.Own.html", "Own"], ["Elixir.Uses.html", "Uses"]],
+                 cells: [["50.00%", "1/2"]]
+               },
+               %{
+                 file: Path.join(dir, "lib/own.ex"),
+                 href: "Elixir.Own.html",
+                 modules: [["Elixir.Own.html", "Own"], ["Elixir.Own.Other.html", "Own.Other"]],
+                 cells: [["66.67%", "2/3"]]
+               }
              ]
 
-      assert index =~
-               ~s(<tfoot><tr><td>Total</td><td></td><td class="percentage">60.00%</td></tr></tfoot>)
+      assert index =~ ~s(<tr data-file="#{dir}/lib/own.ex" data-lines="66.67"><td class="file">)
+      assert index_cells(index, "tfoot") == [["60.00%", "3/5"]]
+      assert index =~ ~s(<span class="value">60.00%</span>)
+      assert index =~ "3 of 5 lines covered"
+      refute index =~ "Branches"
+    end
 
-      refute index =~ "<script"
-      refute index =~ ~r/(src|href)="https?:/
+    test "writes the shared stylesheet and script that the pages link", %{dir: dir} do
+      write_sources(dir)
+      Cover.Report.HTML.write(modules(dir), dir)
+
+      for asset <- ["cover.css", "cover.js"] do
+        assert File.read!(Path.join(dir, asset)) ==
+                 File.read!(Application.app_dir(:cover, ["priv/html/", asset]))
+      end
+
+      for page <- ["index.html", "Elixir.Own.html"] do
+        html = File.read!(Path.join(dir, page))
+        assert html =~ ~s(<link rel="stylesheet" href="cover.css">)
+        assert html =~ ~s(<script src="cover.js" defer></script>)
+        refute html =~ ~r/(src|href)="(https?:)?\/\//
+      end
+
+      # The stylesheet loads nothing but data: URLs.
+      css = File.read!(Path.join(dir, "cover.css"))
+      refute css =~ "@import"
+
+      assert Regex.scan(~r/url\(\s*"?(\w+):/, css, capture: :all_but_first) |> Enum.uniq() == [
+               ["data"]
+             ]
     end
 
     test "writes a page per module with its files, counts and escaped source", %{dir: dir} do
@@ -711,43 +735,77 @@ defmodule Cover.ReportTest do
       Cover.Report.HTML.write(modules, dir)
       page = File.read!(Path.join(dir, "Elixir.Own.html"))
 
-      assert page =~ "<p>50.00% of the lines in #{dir}/lib/own.ex covered</p>"
+      assert page =~
+               ~s(<nav class="crumbs" aria-label="Breadcrumb"><a href="index.html">Coverage</a>)
+
+      assert page =~ ~s(<h1>Own</h1>\n<p class="path">#{dir}/lib/own.ex</p>)
+      assert page =~ ~s(<span class="value">50.00%</span>)
+      assert page =~ "1 of 2 lines covered"
+      refute page =~ ~s(<span class="label">Branches</span>)
+
+      # The other files are listed in the summary and linked to their
+      # sections.
+      assert page =~
+               ~s(<details class="others"><summary>Also has lines in 1 other file</summary>\n) <>
+                 ~s(<ul><li><a href="#f1">#{dir}/lib/kept.ex</a></li></ul></details>)
+
+      assert page =~ ~s(<section class="file-section" id="f1">)
 
       # The module's own file first, then the other files, each line with
-      # its count and class.
+      # its anchor, count and class.
       own = Path.expand(Path.join(dir, "lib/own.ex"))
       kept = Path.expand(Path.join(dir, "lib/kept.ex"))
       assert [{own_name, own_rows}, {kept_name, kept_rows}] = html_sections(page)
-      assert own_name == Path.join(dir, "lib/own.ex")
-      assert kept_name == Path.join(dir, "lib/kept.ex")
+      assert own_name == Path.join(dir, "lib/own.ex") <> "1 of 2 lines covered"
+      assert kept_name == Path.join(dir, "lib/kept.ex") <> "1 of 2 lines covered"
 
-      for {file, rows} <- [{own, own_rows}, {kept, kept_rows}] do
+      for {file, prefix, rows} <- [{own, "", own_rows}, {kept, "f1-", kept_rows}] do
         lines = modules[Own].files[file]
         source = file |> File.read!() |> String.split("\n") |> Enum.drop(-1)
         assert Enum.map(rows, & &1.line) == Enum.to_list(1..length(source))
         assert Enum.map(rows, & &1.text) == source
 
         for %{line: line} = row <- rows do
+          assert row.id == "#{prefix}L#{line}"
+          assert row.href == row.id
+
           case lines do
-            %{^line => 0} -> assert {row.class, row.count} == {"uncovered", "0"}
-            %{^line => n} -> assert {row.class, row.count} == {"covered", "#{n}"}
+            %{^line => 0} -> assert {row.class, row.count} == {"miss", "0"}
+            %{^line => n} -> assert {row.class, row.count} == {"hit", "#{n}"}
             %{} -> assert {row.class, row.count} == {nil, ""}
           end
         end
       end
 
       # Source text is escaped.
-      assert page =~ ~s(x &lt;&gt; &quot;&lt;b&gt;&amp;&lt;/b&gt;&quot;)
+      assert page =~ ~s(&quot;&lt;b&gt;&amp;&lt;/b&gt;&quot;)
       assert page =~ "# &#39;not&#39; executable"
       assert page =~ "# &lt;script&gt;alert(1)&lt;/script&gt;"
       refute page =~ "<b>"
-      refute page =~ "<script"
+      refute page =~ "<script>"
 
       # A file with no lines and a module with lines only in other files.
       assert [{"" <> _, uses_rows}, {_, [_, _, %{line: 3, count: "4"} | _]}] =
                html_sections(File.read!(Path.join(dir, "Elixir.Uses.html")))
 
       assert Enum.all?(uses_rows, &(&1.class == nil))
+    end
+
+    test "shortens counts from 10,000 on", %{dir: dir} do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      lines = %{1 => 9_999, 2 => 12_345, 3 => 123_456, 4 => 1_234_567, 5 => 723_858_200}
+      modules = %{Own => %{source: own, files: %{own => lines}, branches: %{own => []}}}
+      Cover.Report.HTML.write(modules, dir)
+      [{_, rows}] = html_sections(File.read!(Path.join(dir, "Elixir.Own.html")))
+
+      assert rows |> Enum.take(5) |> Enum.map(&{&1.count, &1.title}) == [
+               {"9999", nil},
+               {"12.3k", "12345"},
+               {"123k", "123456"},
+               {"1.2M", "1234567"},
+               {"723M", "723858200"}
+             ]
     end
 
     # Own has 4 of the 8 arms in its own file taken, Own.Other and Uses have
@@ -774,45 +832,48 @@ defmodule Cover.ReportTest do
       index = File.read!(Path.join(dir, "index.html"))
 
       assert index =~
-               ~s(<thead><tr><th>File</th><th>Modules</th><th class="percentage">Coverage</th><th class="percentage">Branches</th></tr></thead>)
+               ~s(<thead><tr><th data-sort="file" aria-sort="ascending">File</th><th data-sort="lines">Lines</th><th data-sort="branches">Branches</th></tr></thead>)
 
-      rows =
-        Regex.scan(
-          ~r{<tr><td>([^<]+)</td><td class="modules">.*?</td><td class="percentage">[^<]+</td><td class="percentage">([^<]+)</td></tr>},
-          index,
-          capture: :all_but_first
-        )
-
-      assert rows == [
-               [Path.join(dir, "lib/kept.ex"), "-"],
-               [Path.join(dir, "lib/own.ex"), "40.00%"]
+      assert Enum.map(index_rows(index), &{&1.file, &1.cells}) == [
+               {Path.join(dir, "lib/kept.ex"), [["50.00%", "1/2"], ["-", nil]]},
+               {Path.join(dir, "lib/own.ex"), [["66.67%", "2/3"], ["40.00%", "4/10"]]}
              ]
 
+      assert index =~ ~s(<tr data-file="#{dir}/lib/kept.ex" data-lines="50.00">)
+
       assert index =~
-               ~s(<td>Total</td><td></td><td class="percentage">60.00%</td><td class="percentage">40.00%</td></tr>)
+               ~s(<tr data-file="#{dir}/lib/own.ex" data-lines="66.67" data-branches="40.00">)
+
+      assert index_cells(index, "tfoot") == [["60.00%", "3/5"], ["40.00%", "4/10"]]
+      assert index =~ "4 of 10 arms covered"
     end
 
     test "writes the branches of each line with points", %{dir: dir} do
       write_sources(dir)
       Cover.Report.HTML.write(branch_modules(dir), dir)
       page = File.read!(Path.join(dir, "Elixir.Own.html"))
-      assert page =~ "<p>40.00% of the branches in #{dir}/lib/own.ex covered</p>"
-
-      rows =
-        Regex.scan(
-          ~r{<tr(?: class="(\w+)")?><td class="line">(\d+)</td><td class="count">(\d*)</td><td class="branches">([\d/]*)</td>},
-          page,
-          capture: :all_but_first
-        )
+      assert page =~ ~s(<span class="label">Branches</span><span class="value">40.00%</span>)
+      assert page =~ "4 of 10 arms covered"
+      assert page =~ ~s(<button type="button" id="expand" hidden>Expand branches</button>)
 
       # The lines of lib/own.ex, then those of lib/kept.ex, which has no
       # points. A line with an untaken arm is partial when it ran, or when
       # it has no probe and another of its arms was taken.
+      rows =
+        Regex.scan(
+          ~r{<tr id="[\w-]+"(?: class="(\w+)")?><td><a href="#[\w-]+">(\d+)</a></td><td>(\d*)</td><td class="br">(.*?)</td>},
+          page,
+          capture: :all_but_first
+        )
+        |> Enum.map(fn [class, line, count, branches] ->
+          [class, line, count, Regex.replace(~r/<[^>]*>/, branches, "")]
+        end)
+
       assert Enum.take(rows, 9) == [
                ["", "1", "", ""],
-               ["partial", "2", "3", "3/4"],
-               ["partial", "3", "", "1/2"],
-               ["uncovered", "4", "0", "0/2"],
+               ["part", "2", "3", "3/4"],
+               ["part", "3", "", "1/2"],
+               ["miss", "4", "0", "0/2"],
                ["", "5", "", "0/2"],
                ["", "6", "", ""],
                ["", "7", "", ""],
@@ -820,33 +881,43 @@ defmodule Cover.ReportTest do
                ["", "9", "", ""]
              ]
 
-      assert ["covered", "3", "1", ""] in Enum.drop(rows, 9)
+      assert ["hit", "3", "1", ""] in Enum.drop(rows, 9)
 
-      # Each point and arm under the line, sorted by column.
+      # The arms in the gutter label a checkbox that shows the row under
+      # the line, with each point and arm, sorted by column, linking to
+      # their lines.
       assert page =~ """
-             &lt;/b&gt;&quot;</td></tr>
-             <tr class="details"><td></td><td></td><td></td><td><details><summary>Branches</summary>
-             <ul>
-             <li>case at 2:3
-             <ul>
-             <li>&lt;b&gt;&amp; at 2:3: 1</li>
-             <li>a1 at 2:4: 0</li>
-             </ul></li>
-             <li>if at 2:9
-             <ul>
-             <li>a0 at 2:9: 1</li>
-             <li>a1 at 2:10: 1</li>
-             </ul></li>
-             </ul></details></td></tr>
-             <tr class="partial"><td class="line">3</td>\
+             <tr id="L2" class="part"><td><a href="#L2">2</a></td><td>3</td>\
+             <td class="br"><input type="checkbox" id="b2" aria-label="Branches of line 2">\
+             <label for="b2" class="part">3/4</label></td>\
              """
 
-      assert page =~ "<li>case at 3\n<ul>\n<li>a0 at 3: 0</li>"
+      assert page =~ ~r{<tr id="L2" [^\n]*</td></tr>\n<tr class="bd">}
+
+      assert page =~ """
+             <tr class="bd"><td colspan="3"></td><td><div class="pts">
+             <div class="pt"><div><code>case</code><a href="#L2">2:3</a></div>
+             <ul>
+             <li><code>&lt;b&gt;&amp;</code><a href="#L2">2:3</a><span>1</span></li>
+             <li class="miss"><code>a1</code><a href="#L2">2:4</a><span>0</span></li>
+             </ul></div>
+             <div class="pt"><div><code>if</code><a href="#L2">2:9</a></div>
+             <ul>
+             <li><code>a0</code><a href="#L2">2:9</a><span>1</span></li>
+             <li><code>a1</code><a href="#L2">2:10</a><span>1</span></li>
+             </ul></div>
+             </div></td></tr>
+             <tr id="L3" class="part">\
+             """
+
+      assert page =~ ~s(<label for="b4" class="miss">0/2</label>)
+      assert page =~ ~s(<div class="pt"><div><code>case</code><a href="#L3">3</a></div>)
 
       # A module without points has no branch column.
       other = File.read!(Path.join(dir, "Elixir.Own.Other.html"))
-      refute other =~ ~s(class="branches")
-      refute other =~ "of the branches"
+      refute other =~ ~s(class="br")
+      refute other =~ ~s(id="expand")
+      refute other =~ ~s(<span class="label">Branches</span>)
       assert [{_, [_ | _]}] = html_sections(other)
     end
   end
@@ -891,7 +962,49 @@ defmodule Cover.ReportTest do
     """)
   end
 
-  # The file sections of an HTML module page as {file, rows}.
+  # The rows of the index as maps with the file, the page it links to,
+  # its modules as [href, name] and its cells as [percentage, lines].
+  defp index_rows(index) do
+    for [row] <- Regex.scan(~r{<tr data-file=.*?</tr>}, index) do
+      [file, modules] =
+        Regex.run(~r{<td class="file">(.*?)<span class="mods">(.*?)</span></td>}, row,
+          capture: :all_but_first
+        )
+
+      href =
+        case Regex.run(~r{^<a href="([^"]+)">}, file, capture: :all_but_first) do
+          [href] -> href
+          nil -> nil
+        end
+
+      %{
+        file: text(file),
+        href: href,
+        modules: Regex.scan(~r{<a href="([^"]+)">([^<]+)</a>}, modules, capture: :all_but_first),
+        cells: cells(row)
+      }
+    end
+  end
+
+  # The cells of the index's `<tfoot>`.
+  defp index_cells(index, "tfoot") do
+    [footer] = Regex.run(~r{<tfoot>.*?</tfoot>}, index)
+    cells(footer)
+  end
+
+  defp cells(row) do
+    for [percentage | lines] <-
+          Regex.scan(
+            ~r{<td class="pct[^"]*">.*?<span class="v">([^<]+)</span>(?:<span class="n">([^<]+)</span>)?</td>},
+            row,
+            capture: :all_but_first
+          ) do
+      [percentage, List.first(lines)]
+    end
+  end
+
+  # The file sections of an HTML module page as {file, rows}, the file
+  # being the text of the section's heading.
   defp html_sections(page) do
     [_ | sections] = String.split(page, "<h2>")
 
@@ -899,23 +1012,29 @@ defmodule Cover.ReportTest do
       [name, rest] = String.split(section, "</h2>", parts: 2)
 
       rows =
-        for [class, line, count, text] <-
+        for [id, class, href, line, title, count, html] <-
               Regex.scan(
-                ~r{<tr(?: class="(\w+)")?><td class="line">(\d+)</td><td class="count">(\d*)</td><td class="code">(.*)</td></tr>},
+                ~r{<tr id="([\w-]+)"(?: class="(\w+)")?><td><a href="#([\w-]+)">(\d+)</a></td><td(?: title="(\d+)")?>([^<]*)</td>(?:<td class="br">.*?</td>)?<td>(.*)</td></tr>},
                 rest,
                 capture: :all_but_first
               ) do
           %{
+            id: id,
+            href: href,
             class: if(class == "", do: nil, else: class),
             line: String.to_integer(line),
+            title: if(title == "", do: nil, else: title),
             count: count,
-            text: unescape(text)
+            text: text(html),
+            html: html
           }
         end
 
-      {unescape(name), rows}
+      {text(name), rows}
     end
   end
+
+  defp text(html), do: unescape(Regex.replace(~r/<[^>]*>/, html, ""))
 
   defp unescape(html) do
     html
