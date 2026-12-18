@@ -544,11 +544,17 @@ defmodule Cover.Report do
     {rows, percentage(covered, total), branch_percentage(arms_covered, arms)}
   end
 
-  defp line_counts(lines) do
+  @doc """
+  The covered and total line counts of a file's `lines` (from `by_file/1`).
+  """
+  def line_counts(lines) do
     {Enum.count(lines, fn {_line, count} -> count > 0 end), map_size(lines)}
   end
 
-  defp arm_counts(points) do
+  @doc """
+  The taken and total arm counts of a file's `points` (from `by_file/1`).
+  """
+  def arm_counts(points) do
     counts = for {_module, point} <- points, arm <- point.arms, do: arm.count
     {Enum.count(counts, &(&1 > 0)), length(counts)}
   end

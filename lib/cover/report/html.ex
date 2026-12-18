@@ -85,17 +85,21 @@ defmodule Cover.Report.HTML do
           if(branch, do: [~s( data-branches="), number(branch), ?"], else: []),
           [~s(><td class="file">), file_link(name, pages[file])],
           [~s( <span class="mods">), links, "</span></td>"],
-          percentage_cell(percentage, line_counts(lines)),
-          if(branches?, do: percentage_cell(branch, arm_counts(points)), else: []),
+          percentage_cell(percentage, Cover.Report.line_counts(lines)),
+          if(branches?, do: percentage_cell(branch, Cover.Report.arm_counts(points)), else: []),
           "</tr>\n"
         ]
       end
 
     lines =
-      Enum.reduce(by_file, {0, 0}, fn {_, file}, acc -> add(acc, line_counts(file.lines)) end)
+      Enum.reduce(by_file, {0, 0}, fn {_, file}, acc ->
+        add(acc, Cover.Report.line_counts(file.lines))
+      end)
 
     arms =
-      Enum.reduce(by_file, {0, 0}, fn {_, file}, acc -> add(acc, arm_counts(file.points)) end)
+      Enum.reduce(by_file, {0, 0}, fn {_, file}, acc ->
+        add(acc, Cover.Report.arm_counts(file.points))
+      end)
 
     stats = [
       stat("Lines", total, lines, "lines"),
@@ -153,14 +157,6 @@ defmodule Cover.Report.HTML do
     ]
   end
 
-  defp line_counts(lines),
-    do: {Enum.count(lines, fn {_, count} -> count > 0 end), map_size(lines)}
-
-  defp arm_counts(points) do
-    counts = for {_module, point} <- points, arm <- point.arms, do: arm.count
-    {Enum.count(counts, &(&1 > 0)), length(counts)}
-  end
-
   defp add({a, b}, {c, d}), do: {a + c, b + d}
 
   ## Module pages
@@ -181,7 +177,7 @@ defmodule Cover.Report.HTML do
     arms = for point <- Map.get(branches, source, []), arm <- point.arms, do: arm.count
 
     stats = [
-      stat("Lines", percentage, line_counts(files[source]), "lines"),
+      stat("Lines", percentage, Cover.Report.line_counts(files[source]), "lines"),
       if(branch,
         do: stat("Branches", branch, {Enum.count(arms, &(&1 > 0)), length(arms)}, "arms"),
         else: []
@@ -261,7 +257,7 @@ defmodule Cover.Report.HTML do
           ~s(<p class="missing">The source file can't be read.</p>)
       end
 
-    {covered, total} = line_counts(lines)
+    {covered, total} = Cover.Report.line_counts(lines)
 
     [
       [~s(<section class="file-section"), id, ">\n<h2><span>", path(name), "</span>"],
