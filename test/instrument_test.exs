@@ -703,8 +703,8 @@ defmodule Cover.InstrumentTest do
                {11, :if, [{"truthy", 11}, {"falsy", 12}]},
                {17, :&&, [{"right operand", 18}, {"short-circuit", 17}]},
                {22, :||, [{"right operand", 23}, {"short-circuit", 22}]},
-               {27, :and, [{"false", 27}, {"true", 28}]},
-               {32, :or, [{"false", 33}, {"true", 32}]}
+               {27, :and, [{"right operand", 28}, {"short-circuit", 27}]},
+               {32, :or, [{"right operand", 33}, {"short-circuit", 32}]}
              ]
     end
 

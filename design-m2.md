@@ -23,7 +23,7 @@ An arm of a `->` clause is labelled with its head as written: when `Cover.Instru
 | `fn` (≥2 clauses) | `fn` | each clause | no-match: hidden |
 | `if`/`unless` | case line, no column | truthy, falsy clause | `if` without `else` gets a `nil` falsy body (`kernel.ex:4049`): shown (decision 1) |
 | `&&`/`\|\|` | operator line, no column | right operand, short-circuit (the pass-through body `x` becomes `hit; x`) | none |
-| `and`/`or` | operator line, no column | `false` and `true` clauses | `badbool` clause (`kernel.ex:2073`): hidden |
+| `and`/`or` | operator line, no column | right operand, short-circuit | `badbool` clause (`kernel.ex:2073`): hidden |
 | `!`, `!!` | not a point | | |
 | `cond` | `cond` | each clause body | `erlang:error(cond_clause)` when the last condition isn't a truthy atom (`elixir_erl_pass.erl:138`): shown as "no clause matched" (decision 1), derived from a reach probe on the last condition |
 | `with`, each `<-` step | `<-` | matched: arm probe before the next step or the `do` body; not matched: derived from a reach probe on the right side | without `else`, the clause returning the value (`elixir_erl_pass.erl:418`): shown |

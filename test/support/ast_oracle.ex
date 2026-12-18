@@ -192,29 +192,30 @@ defmodule AstOracle do
     op_pos = pos(meta)
     right_pos = start(right)
 
-    arms =
-      case op do
-        op when op in [:&&, :||] -> [right_pos, op_pos]
-        :and -> [op_pos, right_pos]
-        :or -> [right_pos, op_pos]
-      end
+    # A boolean left operand before Elixir 1.20 makes `and`/`or` a `case`
+    # point with its `false` and `true` arms in clause order. Otherwise the
+    # right operand's arm comes first.
+    case? = op in [:and, :or] and boolean_case?(left)
+    order = if op == :and and not case?, do: {1, 0}, else: {0, 1}
+
+    arms = if op == :and and case?, do: [op_pos, right_pos], else: [right_pos, op_pos]
 
     id =
       cond do
         not written_within?(left) -> nil
-        op in [:and, :or] and boolean_case?(left) -> new_point(op_pos, :case, arms)
+        case? -> new_point(op_pos, :case, arms)
         true -> new_point(op_pos, op, arms)
       end
 
     if meta[:line] == start_line do
-      boolean_case(op, id, expr(left), hit(right))
+      boolean_case(op, id, expr(left), hit(right), order)
     else
       # The operator is on a later line than its left operand: it runs, on its
       # own line, once the left operand is evaluated.
       var = Macro.unique_var(:left, __MODULE__)
       {:__block__, _, [bump, _]} = hit_at({meta[:line], meta[:column]}, nil)
       left = {:__block__, [], [{:=, [], [var, expr(left)]}, bump, var]}
-      boolean_case(op, id, left, hit(right))
+      boolean_case(op, id, left, hit(right), order)
     end
   end
 
@@ -604,7 +605,7 @@ defmodule AstOracle do
 
   # The case Kernel generates for each operator, with an arm counter in the
   # clauses Cover reports.
-  defp boolean_case(:&&, id, left, right) do
+  defp boolean_case(:&&, id, left, right, _order) do
     x = Macro.unique_var(:x, __MODULE__)
 
     quote do
@@ -620,7 +621,7 @@ defmodule AstOracle do
     end
   end
 
-  defp boolean_case(:||, id, left, right) do
+  defp boolean_case(:||, id, left, right, _order) do
     x = Macro.unique_var(:x, __MODULE__)
 
     quote do
@@ -636,18 +637,19 @@ defmodule AstOracle do
     end
   end
 
-  defp boolean_case(op, id, left, right) when op in [:and, :or] do
+  # `order` is the arm indices of the `false` and `true` clauses.
+  defp boolean_case(op, id, left, right, {false_arm, true_arm}) when op in [:and, :or] do
     other = Macro.unique_var(:other, __MODULE__)
     {on_false, on_true} = if op == :and, do: {false, right}, else: {right, true}
 
     quote do
       case unquote(left) do
         false ->
-          unquote(arm_hit(id, 0))
+          unquote(arm_hit(id, false_arm))
           unquote(on_false)
 
         true ->
-          unquote(arm_hit(id, 1))
+          unquote(arm_hit(id, true_arm))
           unquote(on_true)
 
         unquote(other) ->

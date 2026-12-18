@@ -41,8 +41,7 @@ defmodule Cover.Instrument do
   #   * `:def`: each clause of a function with two or more instrumented clauses
   #   * `:fn`: each clause of an anonymous function with two or more clauses
   #   * `:if` (`if` and `unless`): "truthy", "falsy"
-  #   * `:&&`, `:||`: "right operand", "short-circuit"
-  #   * `:and`, `:or`: the `false` and `true` clauses
+  #   * `:&&`, `:||`, `:and`, `:or`: "right operand", "short-circuit"
   #   * `:cond`: each clause, and "no clause matched" (derived from a reach
   #     probe on the last condition) unless the last condition is a truthy atom
   #   * `:<-` (a `with` step whose left side isn't a variable): "matched",
@@ -763,7 +762,8 @@ defmodule Cover.Instrument do
   defp kernel_specs(:if, _meta, _clauses), do: [{1, "truthy"}, {0, "falsy"}]
   defp kernel_specs(:&&, _meta, _clauses), do: [{1, "right operand"}, {0, "short-circuit"}]
   defp kernel_specs(:||, _meta, _clauses), do: [{0, "right operand"}, {1, "short-circuit"}]
-  defp kernel_specs(op, _meta, _clauses) when op in [:and, :or], do: [{0, "false"}, {1, "true"}]
+  defp kernel_specs(:and, _meta, _clauses), do: [{1, "right operand"}, {0, "short-circuit"}]
+  defp kernel_specs(:or, _meta, _clauses), do: [{0, "right operand"}, {1, "short-circuit"}]
   defp kernel_specs(:none, _meta, _clauses), do: []
 
   defp case_kind(meta, clauses) do

@@ -303,8 +303,7 @@ The points and their arms:
 * a function with two or more clauses: each clause
 * `fn` with two or more clauses: each clause
 * `if`, `unless`: truthy, falsy
-* `&&`, `||`: right operand, short-circuit
-* `and`, `or`: `false`, `true`
+* `&&`, `||`, `and`, `or`: right operand, short-circuit
 * `cond`: each clause, and "no clause matched" unless the last condition
   is a truthy atom such as `true`
 * each `<-` step of a `with` whose left side isn't a variable: matched, not
