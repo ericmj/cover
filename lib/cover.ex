@@ -1,7 +1,7 @@
 defmodule Cover do
   @moduledoc """
-  Line coverage for Elixir, placed from the expanded Elixir AST and counted
-  by the VM's native line counters.
+  Line and branch coverage for Elixir, placed on the expanded Elixir code and
+  counted by the VM's native line counters.
 
   Add Cover as the test coverage tool and run the suite with `mix cover`:
 
@@ -11,6 +11,10 @@ defmodule Cover do
 
       def cli do
         [preferred_envs: [cover: :test, "cover.report": :test]]
+      end
+
+      defp deps do
+        [{:cover, "~> 0.1", only: :test, runtime: false}]
       end
 
   `mix test --cover` can't drive Cover, because the modules have to be

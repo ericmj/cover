@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.Cover do
   use Mix.Task
 
-  @shortdoc "Runs the tests with Cover's line coverage"
+  @shortdoc "Runs the tests with Cover's line and branch coverage"
 
   @moduledoc """
   Runs `mix test --cover` with Cover's instrumentation.
@@ -22,9 +22,10 @@ defmodule Mix.Tasks.Cover do
       `executable_line` probes natively (`+JPcover line` with
       `counts: false`, see below)
 
-  Only `.ex` files under the project root and outside the build directory
-  and the directories of dependencies are instrumented. The child exits
-  with the status of `mix test`, and so does this task.
+  A module is instrumented when its source file is under the project root,
+  outside the build directory and the directories of dependencies, and
+  isn't an `.exs` file. The child exits with the status of `mix test`, and
+  so does this task.
 
   ## Threshold
 
@@ -78,7 +79,8 @@ defmodule Mix.Tasks.Cover do
   `test_coverage: [tool: Cover]`. Each child's results cover its own modules
   as its own tests ran them, as with `mix test --cover`. When all tests have
   run, this task writes one report for all children, with the umbrella's
-  `test_coverage` options (`:output`, `:summary`, `:ignore_modules`), as
+  `test_coverage` options (`:format`, `:output`, `:summary`,
+  `:ignore_modules`, `:counts`), as
   `mix test.coverage` does. In a partition, it exports the results of all
   children to the umbrella's output directory instead, for
   `mix cover.report` at the umbrella root.

@@ -1,14 +1,32 @@
 # Cover
 
-Line coverage for Elixir, placed from the expanded Elixir AST and counted by
-the VM's native line counters. M0 prototype of
-`coverage-research/design.md`; results and limitations are in
-[NOTES.md](NOTES.md).
+Line and branch coverage for Elixir test suites.
+
+Cover places its probes on the expanded Elixir code of each module, from a
+parse transform, and the VM counts them with its native line counters
+(`+JPcover line_counters`, Erlang/OTP 27 and later). A line's count is the
+number of times execution entered it. A branch point is a decision in code
+you wrote, such as a `case` or an `if`, and each of its arms has its own
+count. Cover writes text, HTML and lcov reports, and prints a summary with
+one row per source file.
+
+`mix cover` runs `mix test --cover` in a child VM that compiles the project
+with the transform into `_build/test/cover`, so the instrumented modules
+never mix with the ones in `_build/test/lib`.
+
+## Installation
+
+Add `cover` to the dependencies in `mix.exs`, set it as the coverage tool,
+and run its tasks in the test environment:
 
 ```elixir
-# mix.exs
 def project do
-  [test_coverage: [tool: Cover], ...]
+  [
+    app: :my_app,
+    version: "0.1.0",
+    deps: deps(),
+    test_coverage: [tool: Cover]
+  ]
 end
 
 def cli do
@@ -16,25 +34,316 @@ def cli do
 end
 
 defp deps do
-  [{:cover, path: "...", only: :test, runtime: false}]
+  [
+    {:cover, "~> 0.1", only: :test, runtime: false}
+  ]
 end
 ```
 
-```console
-mix cover [mix test arguments]
+`preferred_envs` is needed because Cover is a test-only dependency, so
+`mix cover` and `mix cover.report` don't exist in the `dev` environment.
 
-# partitioned runs export their results; mix cover.report merges them
+## Usage
+
+```console
+mix cover
+```
+
+`mix cover` takes the same arguments as `mix test` and passes them on:
+
+```console
+mix cover test/my_app/accounts_test.exs --seed 0
+```
+
+The first run compiles the project and its dependencies again into
+`_build/test/cover`. A module is instrumented when its source file is under
+the project root, outside `deps`, the build directory and the directories
+of path dependencies, and isn't an `.exs` file. Code a module takes from
+other files, such as an EEx template from `EEx.function_from_file/5` or a
+`location: :keep` macro, is reported under those files.
+
+When the tests have run, Cover prints the summary, writes the reports to
+`cover/` and warns about modules it couldn't instrument. `mix cover` exits
+with the status of `mix test`, or with status 3 when the coverage is below
+the threshold (see `:summary` below), also when tests failed.
+
+`mix test --cover` can't run Cover, because the modules have to be compiled
+with the transform before the VM loads them. With `tool: Cover` it stops
+with an error that points to `mix cover`.
+
+### Partitioned test runs
+
+As with `mix test --cover`, a partitioned run exports its results instead
+of writing a report. Each partition writes `cover/<partition>.cover`, and
+`mix cover.report` merges them and writes the report:
+
+```console
 MIX_TEST_PARTITION=1 mix cover --partitions 2
 MIX_TEST_PARTITION=2 mix cover --partitions 2
 mix cover.report
 ```
 
-`mix cover` runs `mix test --cover` in a child VM that compiles the project
-into `_build/test/cover` with Cover's parse transform, and writes a text
-report per module to `cover/` in the format of `mix test --cover
---coverage-format text`. The summary it prints has one row per source file,
-with each line counted once across the modules that have code on it, so
-its total is the total of `cover/lcov.info`.
+When the partitions run on different machines, copy their `.cover` files
+into the output directory of the machine that runs `mix cover.report`.
+Exports store paths relative to the project root, so checkouts at
+different paths merge. `mix test`'s `--export-coverage name` and
+`test_coverage: [export: name]` also export, to `cover/<name>.cover`.
 
-`test_coverage: [tool: Cover, format: [:text, :html, :lcov]]` also writes an
-HTML report and `cover/lcov.info`; `:format` takes one format or a list.
+`mix cover.report` sums the counts of each line and each arm, then prints
+the summary and applies the thresholds. It stops with an error when the
+output directory has no `.cover` files, when a source file differs between
+two exports, when an export has another export format version, and when
+two exports have different branch points for the same file (for example
+partitions run on Elixir versions that place them differently).
+
+### Umbrella projects
+
+Run `mix cover` at the umbrella root. Every child app needs `cover` in its
+dependencies and `test_coverage: [tool: Cover]`; `mix cover` checks the
+`:tool` setting before it starts and names the children that are missing it. The root
+needs the `preferred_envs` above.
+
+Cover writes one report for all children, in the root's output directory,
+with the root's `test_coverage` options. Each module's counts come from the
+tests of its own app: calls from another app's tests aren't counted, as
+with `mix test --cover`. In a partitioned run the root exports the results
+of all children, and `mix cover.report` runs at the root.
+
+## Configuration
+
+Cover reads these options from `test_coverage` in `mix.exs`:
+
+* `:tool`: `Cover`. Required.
+
+* `:format`: the reports to write, `:text`, `:html` or `:lcov`, or a list
+  of them. Defaults to `:text`. Mix's own tool defaults to `:html`.
+
+* `:output`: the directory for reports and exports. Defaults to `"cover"`.
+
+* `:summary`: `false` turns off the summary table and the thresholds. A
+  keyword list sets the thresholds:
+  * `:threshold`: the line coverage percentage below which the task exits
+    with status 3. Defaults to 90.
+  * `:branch_threshold`: the same for branch coverage. Not set by default,
+    and not checked when no module has branch points.
+
+* `:counts`: `false` runs the child VM in `line` coverage mode
+  (`+JPcover line`) instead of `line_counters`. The reports then count 1 for
+  each module that ran a line or arm and 0 for one that didn't run. Each probe sets a
+  byte instead of incrementing a counter that all processes running the
+  line share, which makes CPU-bound code that many processes run at once
+  faster. Defaults to `true`. Changing it recompiles the project's own
+  apps.
+
+* `:ignore_modules`: modules to leave out of the reports, the totals and
+  the warning about modules that aren't instrumented. Each entry is a
+  module, or a regex matched against the module name as `inspect/1` prints
+  it. There's no option to ignore paths.
+
+* `:export`: a name. The run writes `<output>/<name>.cover` for
+  `mix cover.report` instead of a report.
+
+For example:
+
+```elixir
+test_coverage: [
+  tool: Cover,
+  format: [:html, :lcov],
+  summary: [threshold: 80, branch_threshold: 70],
+  ignore_modules: [MyApp.Release, ~r/^MyAppWeb\.Telemetry/]
+]
+```
+
+On Elixir 1.21 and later, `mix test --coverage-format html|text` replaces
+`:format` for one run, and `mix cover` passes the flag on. At an umbrella
+root the report uses the root's `:format`. Elixir 1.20 and
+older reject it.
+
+## Reports
+
+Every run that writes reports writes `cover/cover.etf`, the raw counts in the Erlang external
+term format, and the reports selected by `:format`.
+
+### Summary
+
+```
+| Percentage | Branches | File                |
+|------------|----------|---------------------|
+|      0.00% |        - | lib/compile_time.ex |
+|      0.00% |        - | lib/macros.ex       |
+|      0.00% |        - | lib/point.ex        |
+|     33.33% |        - | lib/kept.ex         |
+|     50.00% |        - | lib/uses_kept.ex    |
+|     80.00% |  100.00% | lib/sample.ex       |
+|    100.00% |   50.00% | lib/template.eex    |
+|------------|----------|---------------------|
+|     57.14% |   83.33% | Total               |
+```
+
+The summary has one row per source file with executable lines, with its
+path relative to the project root, sorted by percentage and then path. A
+line counts once however many modules have code on it (several modules in
+one file, `defimpl` for several types, a `location: :keep` macro's file,
+an EEx template), so the totals are the totals of `lcov.info`. The
+`Branches` column shows the share of arms taken, or `-` for a file without
+branch points, and is left out when no module has any.
+
+### Text
+
+`cover/<module>.txt` per module, for example
+`cover/Elixir.MyApp.Accounts.txt`, in the format
+`mix test --cover --coverage-format text` writes (OTP cover's text
+analysis): the module's source file with each line's count. Each other
+file the module has lines in follows in its own section. Then each file
+with branch points gets a section with one line per point: its line and
+column (`-` when it has none), its construct, and each arm's label and
+count.
+
+```
+Branches in /home/me/sample/lib/sample.ex
+3:- if  truthy=1 falsy=2
+10:8 def  negative(0)=1 negative(_)=1
+```
+
+### HTML
+
+`cover/index.html` lists the source files with their percentages and links
+to `cover/<module>.html`, a page per module with its source files and each
+line's count. A line with branch points shows the arms taken out of all
+arms on the line (`3/4`), is marked partial when it ran and an arm didn't,
+and lists each point and arm with its position and count. The pages are
+static HTML without JavaScript.
+
+### lcov
+
+`cover/lcov.info` has one record per source file, with paths relative to
+the project root, as Codecov and Coveralls expect. Each line with a probe
+has a `DA` line, and each arm of a branch point a `BRDA` line, followed by
+`BRF` and `BRH`.
+
+Branch records change what coverage services show. Codecov counts a line
+with an arm that wasn't taken as partial, not as hit, so a project's
+Codecov percentage drops when arms aren't tested while its line coverage
+stays the same
+([Codecov community](https://community.codecov.io/t/coverage-seems-to-be-off/2077)).
+Coveralls includes branches in its total only when the repository setting
+"Branch coverage: include in aggregate %" is on
+([coveralls-public#1632](https://github.com/lemurheavy/coveralls-public/issues/1632)).
+
+## Branch coverage
+
+Only control flow you wrote is a branch point. The `case`, `cond`, `with`,
+`receive`, `try`, `fn` and function clauses a macro generates have none,
+which leaves out, for example, the code `Logger` calls and
+`defprotocol`/`defimpl` expand to. A Kernel `if`, `unless`, `&&`, `||`,
+`and` or `or` is a point when you wrote what it branches on (the condition,
+the left operand), also when you pass it to a macro that generates the
+operator.
+
+The points and their arms:
+
+* `case`: each clause
+* a function with two or more clauses: each clause
+* `fn` with two or more clauses: each clause
+* `if`, `unless`: truthy, falsy
+* `&&`, `||`: right operand, short-circuit
+* `and`, `or`: `false`, `true`
+* `cond`: each clause, and "no clause matched" unless the last condition
+  is a truthy atom such as `true`
+* each `<-` step of a `with` whose left side isn't a variable: matched, not
+  matched
+* `with ... else`: each `else` clause
+* `receive`: each clause, `after`
+* `try` with `rescue` or `catch`: completed, each `rescue` and `catch`
+  clause
+* `try ... else`: each `else` clause
+
+A point needs at least two arms. `!`, `!!`, guards and `for` filters aren't
+points, and the clauses Elixir adds for a failed match (a `case` without a
+matching clause, `and` on a non-boolean) have no arm.
+
+The VM counts a branch probe natively when it's the only probe of its
+module on its line. Other branch probes are counted with `:counters` of
+the module's own, which costs more per evaluation, unless the VM gives each
+probe on a line a counter of its own
+([erlang/otp#12444](https://github.com/erlang/otp/pull/12444)). `mix cover`
+checks this before it starts the tests.
+
+## Supported versions
+
+Cover needs Elixir 1.17 or later and Erlang/OTP 27 or later. OTP 27 is the
+first release with the `line_counters` coverage mode and
+`code:get_coverage(cover_id_line, Module)`.
+
+CI runs the tests on Ubuntu with these versions, on Windows with Elixir
+1.20 and OTP 29, and on Elixir main with OTP 29, where failures don't fail
+the build:
+
+| Elixir | Erlang/OTP |
+|---|---|
+| 1.17 | 27 |
+| 1.18 | 27 |
+| 1.19 | 27, 28 |
+| 1.20 | 27, 28, 29 |
+
+Before Elixir 1.20, an `if`, `unless`, `and`, `or`, `!` or `!!` whose
+condition returns a boolean (a comparison, `is_nil/1`, `not`) can't be told
+apart from a `case` you wrote. Cover reports it as a `case` point with a
+`false` and a `true` arm, in that order. The counts are correct. Kernel
+operators that a macro generates with `quote generated: true`, with a
+condition the caller passed in, are also points before Elixir 1.20. An
+`if` or `unless` whose branches are the literals `true` and `false`
+(`if(x, do: true, else: false)`) is no point before Elixir 1.20.
+
+## Limitations
+
+* Macros, default-argument clauses, unreachable private functions and
+  `__struct__/0,1` get no probes, so a `defstruct` line isn't executable
+  and code that runs at compile time isn't counted.
+* A clause whose body is a literal (`-> :ok`, `else: :default`) is counted
+  on the clause's line.
+* Erlang modules, modules compiled without debug info and modules whose
+  source file isn't instrumented are missing from the reports. Cover prints
+  a warning that lists them and why.
+* Code a macro generates with the macro's own line (`quote bind_quoted:`)
+  is counted on the macro's line.
+* In a function from a `location: :keep` macro, code the macro takes from
+  the caller keeps the caller's line numbers but is filed under the macro's
+  file, so its counts land on unrelated lines of that file. Lines past the
+  end of the file are dropped.
+* In EEx templates, a line whose only code is `<%= var %>` gets no probe.
+  A template compiled with `EEx.function_from_string/5` is numbered from
+  the call's line unless you pass `line:`.
+* A HEEx tag line is counted once per dynamic attribute. Whether it's
+  covered isn't affected.
+* Conditions without a column aren't branch points: a literal
+  (`if true`), a module attribute (`if @flag`), a macro call without
+  arguments you wrote, conditions in HEEx `{...}` expressions and
+  attribute values, and conditions on an `@assign` in Phoenix templates
+  (`<%= if @username do %>`). A `case`, `cond`, `with`, `receive`, `try` or
+  `fn` in code parsed without columns has no point either: HEEx `{...}`
+  expressions and attribute values, and projects whose
+  `elixirc_options: [parser_options: ...]` leave out `columns: true`.
+* With `counts: false` the VM reports covered lines by line number only.
+  When a module has code from several files (`location: :keep`,
+  `embed_templates`) and a line number ran in one of them, the line is
+  reported as covered in each of them.
+* A module that is purged and loaded again during the tests loses the
+  counts recorded before. meck does this when it unloads a mock, so
+  mocking libraries built on it lose counts.
+* The child VM inherits `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`,
+  `ELIXIR_ERL_OPTIONS` (on Windows, `ERL_AFLAGS` with your
+  `ELIXIR_ERL_OPTIONS`) and `COVER_*`. A test that starts `mix` or `elixir`
+  in a subprocess, or builds another project with
+  `Mix.Project.in_project/4`, gets them too, and tests that hard-code
+  `_build/test` paths fail because the build is `_build/test/cover`.
+* On Windows, `mix cover` passes `ELIXIR_ERL_OPTIONS` to the child in
+  `ERL_AFLAGS`, where erl reads an unquoted `\` as an escape character.
+  Write paths in it with `/` or in double quotes.
+* A project that sets `applications:` in `def application` fails to
+  compile under `mix cover`, because Mix removes Cover from the code path
+  before compiling. Use `extra_applications:` instead.
+
+## License
+
+Cover is released under the Apache License 2.0.
