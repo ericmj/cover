@@ -121,15 +121,15 @@ mix cover --compile-time
 ```
 
 Public macros (`defmacro`) then get probes, and the counts include every
-call the test VM makes before the tests start: while compiling (macros, and
+call the child VM makes before the tests start: while compiling (macros, and
 the functions that module bodies, module attributes and macros call), and
 in tasks the `test` alias runs first, such as `ecto.migrate`. `mix cover`
 compiles the project's own apps again on every run with the flag, so the
-counts don't depend on which files changed since the last run. Turning the flag on or off also
-recompiles them. Dependencies aren't recompiled. A compile in another OS
-process, such as a `test` alias that builds an escript with
+counts don't depend on which files changed since the last run. Turning the
+flag on or off also recompiles them. Dependencies aren't recompiled. A
+compile in another OS process, such as a `test` alias that builds an escript with
 `Mix.shell().cmd("mix escript.build", ...)`, counts in that process, and its
-counts are lost; the test VM then finds nothing left to compile.
+counts are lost; the child VM then finds nothing left to compile.
 
 A macro expanded in the module that defines it runs from that module's
 definitions in memory, not from the instrumented module, so that expansion
@@ -364,9 +364,10 @@ condition the caller passed in, are also points before Elixir 1.20. An
   `embed_templates`) and a line number ran in one of them, the line is
   reported as covered in each of them.
 * A module that is purged and loaded again during the tests loses the
-  counts recorded before. meck, and Mock built on it, do this when they
-  unload a mock of a module, Mimic and Patch replace modules the same way,
-  so mocking one of the project's own modules with them loses its counts.
+  line counts and the branch counts the VM keeps; the branch counts Cover
+  keeps itself survive. meck, and Mock built on it, do this when they
+  unload a mock of a module, and Mimic and Patch replace modules too, so
+  mocking one of the project's own modules with them loses those counts.
   Mox defines new modules and isn't affected, and neither is mocking a
   dependency, which Cover doesn't instrument. Mix's own tool keeps the
   counts with meck and Mimic, which export `:cover` data before they
