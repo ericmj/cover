@@ -224,8 +224,49 @@ defmodule Cover.TransformTest do
                {1, 3, nil, _, [_, _]},
                {1, 4, nil, :||, [_, _]},
                {1, 5, nil, _, [_, _]},
-               {1, 6, nil, :if, [_, _]}
+               {1, 6, nil, :if, [_, _]} | rest
              ] = Enum.sort(points(own))
+
+      # A literal condition and a module attribute's value have no column.
+      if macro_call?() do
+        assert [{1, 7, nil, :if, [_, _]}, {1, 8, nil, :if, [_, _]}] = rest
+      else
+        assert rest == []
+      end
+    end
+
+    test "are points when the user wrote the call, whatever it branches on" do
+      macros = name("Macros")
+      own = name("Own")
+
+      compile(
+        """
+        defmodule #{inspect(macros)} do
+          defmacro debug?, do: quote(do: Application.get_env(:cover, :debug, false))
+        end
+        """,
+        instrumented_path("#{inspect(macros)}.ex")
+      )
+
+      compile(
+        """
+        defmodule #{inspect(own)} do
+          require EEx
+          require #{inspect(macros)}
+          def debug, do: if(#{inspect(macros)}.debug?(), do: :yes)
+          EEx.function_from_string(:def, :render, "<%= if @x do %>yes<% end %>", [:assigns])
+        end
+        """,
+        instrumented_path("#{inspect(own)}.ex")
+      )
+
+      # The condition comes from a macro's `quote` and the template's `@x`
+      # from EEx's, so neither has a column.
+      if macro_call?() do
+        assert [{1, 4, nil, :if, [_, _]}, {1, 5, nil, :if, [_, _]}] = Enum.sort(points(own))
+      else
+        assert points(own) == []
+      end
     end
 
     test "from a macro are points only when the caller wrote what they branch on" do
@@ -248,6 +289,12 @@ defmodule Cover.TransformTest do
               if unquote(user_expr), do: :yes, else: :no
             end
           end
+
+          defmacro refute(user_expr) do
+            quote do
+              unless unquote(user_expr), do: :yes, else: :no
+            end
+          end
         end
         """,
         instrumented_path("#{inspect(macros)}.ex")
@@ -260,12 +307,18 @@ defmodule Cover.TransformTest do
           #{inspect(macros)}.generate()
 
           def checked(x), do: #{inspect(macros)}.check(is_integer(x))
+          def refuted(x), do: #{inspect(macros)}.refute(is_integer(x))
         end
         """,
         instrumented_path("#{inspect(own)}.ex")
       )
 
-      assert [{1, 5, nil, _, [_, _]}] = points(own)
+      # Without the macro call's position, the caller wrote the condition.
+      if macro_call?() do
+        assert points(own) == []
+      else
+        assert [{1, 5, nil, _, [_, _]}, {1, 6, nil, _, [_, _]}] = Enum.sort(points(own))
+      end
     end
   end
 

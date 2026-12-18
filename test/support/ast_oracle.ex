@@ -201,7 +201,7 @@ defmodule AstOracle do
 
     id =
       cond do
-        not written_within?(left) -> nil
+        not kernel_point?(left) -> nil
         op in [:and, :or] and boolean_case?(left) -> new_point(op_pos, :case, arms)
         true -> new_point(op_pos, op, arms)
       end
@@ -501,7 +501,7 @@ defmodule AstOracle do
     # The `case` before Elixir 1.20 has the false arm first.
     {id, truthy_index} =
       cond do
-        not written_within?(condition) -> {nil, 0}
+        not kernel_point?(condition) -> {nil, 0}
         boolean_case?(condition) -> {new_point(pos(meta), :case, [falsy_pos, truthy_pos]), 1}
         true -> {new_point(pos(meta), :if, [truthy_pos, falsy_pos]), 0}
       end
@@ -526,10 +526,14 @@ defmodule AstOracle do
 
   defp boolean_case?(condition), do: @boolean_case and returns_boolean?(condition)
 
-  # Kernel's operators are points only when the user wrote part of what they
-  # branch on, which then keeps a column after expansion. Literals, aliases
-  # and module attributes expand to literals, which have none, and Kernel's
-  # operators to a case without one around their operands.
+  # Kernel's operators in the source are written by the user, and they're
+  # points when Elixir records the macro call's position. Without it, they're
+  # points only when the user wrote part of what they branch on.
+  defp kernel_point?(ast), do: Cover.TestHelpers.macro_call?() or written_within?(ast)
+
+  # Whether the user wrote part of `ast` that keeps a column after expansion.
+  # Literals, aliases and module attributes expand to literals, which have
+  # none, and Kernel's operators to a case without one around their operands.
   defp written_within?({:__block__, _, [literal]}), do: written_within?(literal)
   defp written_within?({:@, _, _}), do: false
   defp written_within?({:__aliases__, _, _}), do: false

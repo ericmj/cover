@@ -710,7 +710,10 @@ defmodule Cover.Instrument do
   # recognised by the shape of their clauses, or by `optimize_boolean`, which
   # only Kernel sets, when a boolean condition made them a false/true case.
   # `!` and `!!` aren't points. A case with a column is written by the user
-  # and a point. Kernel's cases have no column; they're points when the user
+  # and a point. Kernel's cases have no column. When Elixir records the
+  # position of the macro call on the node it returns (`macro_call`),
+  # Kernel's case is a point when that call has a column, so the user wrote
+  # the `if` or operator. Without it, Kernel's cases are points when the user
   # wrote what they branch on (the condition, the left operand), which then
   # has a column somewhere, and a macro didn't generate them, which Elixir
   # marks with `generated: true` (from 1.20 on for Kernel's cases). Other
@@ -722,13 +725,20 @@ defmodule Cover.Instrument do
       cond do
         Keyword.get(meta, :generated) == true -> []
         kind == :case and written?(meta) -> case_specs(clauses)
-        # TODO: check the macro call's position once Elixir records it (design.md 7.7)
+        Keyword.has_key?(meta, :macro_call) -> called_specs(kind, meta, clauses)
+        # TODO: drop once every supported Elixir records the macro call's position (design.md 7.7)
         not written_within?(subject) -> []
         true -> kernel_specs(kind, meta, clauses)
       end
 
     construct = with :none <- kind, do: :case
     add_clause_arms(seq, position(meta), construct, clauses, specs)
+  end
+
+  defp called_specs(kind, meta, clauses) do
+    if Keyword.has_key?(Keyword.fetch!(meta, :macro_call), :column),
+      do: kernel_specs(kind, meta, clauses),
+      else: []
   end
 
   defp case_specs(clauses),

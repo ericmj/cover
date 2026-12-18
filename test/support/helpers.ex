@@ -55,6 +55,16 @@ defmodule Cover.TestHelpers do
   """
   def instrumented_path(name), do: Path.join(instrumented_root(), name)
 
+  @doc """
+  Whether Elixir records the macro call's position on the node a macro
+  returns, under `macro_call`.
+  """
+  def macro_call? do
+    {:macro, Kernel, expand} = Macro.Env.expand_import(__ENV__, [], :if, 2)
+    {:case, meta, _} = expand.([line: 1], [true, [do: 1]])
+    Keyword.has_key?(meta, :macro_call)
+  end
+
   defp load_transform(dir) do
     File.mkdir_p!(dir)
 
