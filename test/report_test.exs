@@ -568,6 +568,46 @@ defmodule Cover.ReportTest do
              |> Enum.take(2) == [{3, 0, 0, 0}, {3, 0, 1, 2}]
     end
 
+    test "writes a point several modules have once with its arms summed", %{dir: dir} do
+      file = Path.expand(Path.join(dir, "lib/a.ex"))
+
+      # A and B are a `defimpl` for two types. A has two equal points on
+      # line 3, which stay apart and each match one of B's.
+      modules = %{
+        A => %{
+          source: file,
+          files: %{file => %{3 => 1}},
+          branches: %{file => [point(3, nil, [1, 0]), point(3, nil, [0, 0])]}
+        },
+        B => %{
+          source: file,
+          files: %{file => %{3 => 1}},
+          branches: %{file => [point(3, nil, [0, 1]), point(3, nil, [0, 0]), point(3, 5, [1, 0])]}
+        }
+      }
+
+      Cover.Report.Lcov.write(modules, dir)
+
+      assert File.read!(Path.join(dir, "lcov.info")) == """
+             SF:#{dir}/lib/a.ex
+             BRDA:3,0,0,1
+             BRDA:3,0,1,1
+             BRDA:3,1,0,0
+             BRDA:3,1,1,0
+             BRDA:3,2,0,1
+             BRDA:3,2,1,0
+             BRF:6
+             BRH:3
+             DA:3,2
+             LF:1
+             LH:1
+             end_of_record
+             """
+
+      assert {[{^file, [A, B], 100.0, 50.0}], 100.0, 50.0} =
+               Cover.Report.file_percentages(modules)
+    end
+
     test "drops the lines and points past the end of their file", %{dir: dir} do
       write_sources(dir)
       uses = Path.expand(Path.join(dir, "lib/uses.ex"))

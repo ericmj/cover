@@ -417,7 +417,12 @@ defmodule Cover.Report do
   # `modules` are the modules with the file among their files, sorted. A
   # line's count is the sum of its counts in every module with a probe on
   # it. `points` are `{module, point}` of every module with points in the
-  # file, by module and then in table order.
+  # file, by module and then in table order. A point several modules have
+  # (a `defimpl` for several types, a kept macro) is listed once, under the
+  # first of them, with each arm's counts summed: points are the same when
+  # all but their counts are, and the n-th of such points in one module is
+  # the same as the n-th in another, so equal points of one module stay
+  # apart.
   #
   # Lines and points past the end of the file are dropped: a `location:
   # :keep` macro files the code it takes from the caller under its own
@@ -443,14 +448,45 @@ defmodule Cover.Report do
         |> Map.filter(fn {line, _count} -> in_file?.(line) end)
 
       points =
-        for {module, _lines, points} <- entries,
-            point <- points,
-            in_file?.(point.line),
-            do: {module, point}
+        entries
+        |> Enum.flat_map(fn {module, _lines, points} -> keyed_points(module, points) end)
+        |> Enum.filter(fn {_key, _module, point} -> in_file?.(point.line) end)
+        |> merge_points()
 
       modules = Enum.map(entries, &elem(&1, 0))
       {file, %{modules: modules, lines: lines, points: points}}
     end)
+  end
+
+  # Each point as {key, module, point}, the key being the point without
+  # counts and its index among the equal points before it in `points`.
+  defp keyed_points(module, points) do
+    {keyed, _seen} =
+      Enum.map_reduce(points, %{}, fn point, seen ->
+        shape = %{point | arms: Enum.map(point.arms, &Map.delete(&1, :count))}
+        n = Map.get(seen, shape, 0)
+        {{{shape, n}, module, point}, Map.put(seen, shape, n + 1)}
+      end)
+
+    keyed
+  end
+
+  defp merge_points(keyed) do
+    {keys, merged} =
+      Enum.reduce(keyed, {[], %{}}, fn {key, module, point}, {keys, merged} ->
+        case merged do
+          %{^key => {first, sum}} ->
+            arms =
+              Enum.zip_with(sum.arms, point.arms, fn a, b -> %{a | count: a.count + b.count} end)
+
+            {keys, %{merged | key => {first, %{sum | arms: arms}}}}
+
+          %{} ->
+            {[key | keys], Map.put(merged, key, {module, point})}
+        end
+      end)
+
+    keys |> Enum.reverse() |> Enum.map(&Map.fetch!(merged, &1))
   end
 
   defp in_file?(file) do
