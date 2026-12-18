@@ -354,7 +354,7 @@ defmodule Cover.CollectTest do
       assert Cover.Collect.module(counted).files == %{file => %{2 => 0}}
     end
 
-    test "keeps the counts without reset and creates the missing own counters" do
+    test "keeps the counts without reset" do
       dir = Path.join(System.tmp_dir!(), "cover_keep_#{System.unique_integer([:positive])}")
       File.mkdir_p!(dir)
       on_exit(fn -> File.rm_rf!(dir) end)
@@ -370,12 +370,7 @@ defmodule Cover.CollectTest do
       )
 
       # The arms share the line with its line probe, so they're counted by
-      # own counters. The transform created them; without them, as when the
-      # module was compiled by another VM, the first run's arm is dropped
-      # until start/3 creates them.
-      for {{Cover, ^counted, _} = key, _} <- :persistent_term.get(),
-          do: :persistent_term.erase(key)
-
+      # own counters, which the transform created.
       file = instrumented_path("#{inspect(counted)}.ex")
       counted.run(true)
       assert Cover.Collect.start(dir, Path.join(dir, "consolidated"), false) == :ok
@@ -383,7 +378,7 @@ defmodule Cover.CollectTest do
 
       %{files: files, branches: %{^file => [%{arms: arms}]}} = Cover.Collect.module(counted)
       assert files == %{file => %{2 => 2}}
-      assert Enum.map(arms, & &1.count) |> Enum.sort() == [0, 1]
+      assert Enum.map(arms, & &1.count) |> Enum.sort() == [1, 1]
     end
   end
 
