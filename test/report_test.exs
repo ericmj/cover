@@ -173,22 +173,31 @@ defmodule Cover.ReportTest do
       on_exit(fn -> Mix.shell(shell) end)
     end
 
-    # One module with one of its two lines covered: 50% in total.
+    # One module with one of its two lines covered: 50% in total. Uses has
+    # no lines, so lib/uses.ex has no row.
     defp write_summary(dir, opts) do
       write_sources(dir)
       own = Path.expand(Path.join(dir, "lib/own.ex"))
-      result = %{source: own, files: %{own => %{2 => 1, 4 => 0}}, branches: %{own => []}}
-      results = %{modules: %{Own => result}}
-      Cover.Report.write(Map.put(results, :not_instrumented, []), [output: dir] ++ opts)
+      uses = Path.expand(Path.join(dir, "lib/uses.ex"))
+
+      modules = %{
+        Own => %{source: own, files: %{own => %{2 => 1, 4 => 0}}, branches: %{own => []}},
+        Uses => %{source: uses, files: %{uses => %{}}, branches: %{uses => []}}
+      }
+
+      Cover.Report.write(%{modules: modules, not_instrumented: []}, [output: dir] ++ opts)
       messages()
     end
 
-    # Own with 2 of its 4 arms in its own file taken: 50% of the branches,
-    # and an arm in another file, which isn't counted. Own.Other has none.
+    # lib/own.ex has the lines of Own and Own.Other, line 2 in both, and 2
+    # of its 4 arms taken. lib/kept.ex has a line and a point of Own, with 1
+    # of its 2 arms taken. lib/uses.ex has a line and no points. In total,
+    # 4 of 5 lines and 3 of 6 arms.
     defp write_branch_summary(dir, opts) do
       write_sources(dir)
       own = Path.expand(Path.join(dir, "lib/own.ex"))
       kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+      uses = Path.expand(Path.join(dir, "lib/uses.ex"))
 
       modules = %{
         Own => %{
@@ -196,10 +205,11 @@ defmodule Cover.ReportTest do
           files: %{own => %{2 => 1, 4 => 0}, kept => %{3 => 1}},
           branches: %{
             own => [point(2, 3, [1, 0]), point(4, 3, [1, 0])],
-            kept => [point(3, 9, [0, 0])]
+            kept => [point(3, 9, [0, 1])]
           }
         },
-        Own.Other => %{source: own, files: %{own => %{8 => 1}}, branches: %{}}
+        Own.Other => %{source: own, files: %{own => %{2 => 0, 8 => 1}}, branches: %{}},
+        Uses => %{source: uses, files: %{uses => %{2 => 1}}, branches: %{uses => []}}
       }
 
       Cover.Report.write(%{modules: modules, not_instrumented: []}, [output: dir] ++ opts)
@@ -218,25 +228,31 @@ defmodule Cover.ReportTest do
       # A total below the threshold registers exit status 3 for the test VM,
       # so `mix cover` tests check that end to end.
       messages = write_summary(dir, summary: [threshold: 50])
+      own = Path.join(dir, "lib/own.ex")
       # Without branch points there's no Branches column.
-      assert "| Percentage | Module     |" in messages
-      assert Enum.any?(messages, &(&1 =~ ~r/\|\s+50\.00%\s+\|\s+Own\s+\|/))
+      assert "| Percentage | #{String.pad_trailing("File", String.length(own))} |" in messages
+      assert "|     50.00% | #{own} |" in messages
       assert Enum.any?(messages, &(&1 =~ ~r/\|\s+50\.00%\s+\|\s+Total\s+\|/))
+      refute Enum.any?(messages, &(&1 =~ "uses.ex"))
       refute Enum.any?(messages, &(&1 =~ "threshold not met"))
     end
 
-    test "prints each module's branch percentage in its own file", %{dir: dir} do
+    test "prints each file's line and branch percentage", %{dir: dir} do
       messages = write_branch_summary(dir, summary: [threshold: 0])
+      width = String.length(Path.join(dir, "lib/uses.ex"))
+      name = &String.pad_trailing(&1, width)
+      rule = "|------------|----------|-#{String.duplicate("-", width)}-|"
 
-      assert [
-               "| Percentage | Branches | Module     |",
-               "|------------|----------|------------|",
-               "|     50.00% |   50.00% | Own        |",
-               "|    100.00% |        - | Own.Other  |",
-               "|------------|----------|------------|",
-               "|     66.67% |   50.00% | Total      |",
+      assert Enum.take(messages, 8) == [
+               "| Percentage | Branches | #{name.("File")} |",
+               rule,
+               "|     66.67% |   50.00% | #{name.(Path.join(dir, "lib/own.ex"))} |",
+               "|    100.00% |   50.00% | #{name.(Path.join(dir, "lib/kept.ex"))} |",
+               "|    100.00% |        - | #{name.(Path.join(dir, "lib/uses.ex"))} |",
+               rule,
+               "|     80.00% |   50.00% | #{name.("Total")} |",
                ""
-             ] = Enum.take(messages, 7)
+             ]
 
       refute Enum.any?(messages, &(&1 =~ "threshold not met"))
     end

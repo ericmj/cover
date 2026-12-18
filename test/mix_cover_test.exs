@@ -21,7 +21,7 @@ defmodule Mix.Tasks.CoverTest.Project do
   test "runs the tests with coverage and writes the text report", context do
     %{dir: dir, output: output, status: status} = context
     assert status == 0, output
-    assert output =~ ~r/\|\s+60\.00%\s+\|\s+75\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ ~r/\|\s+70\.00%\s+\|\s+75\.00%\s+\|\s+lib\/sample\.ex\s+\|/
     assert output =~ "output: café"
 
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -245,6 +245,43 @@ defmodule Mix.Tasks.CoverTest.Project do
     assert sample == [{3, 1}, {3, 1}, {10, 1}, {10, 0}]
   end
 
+  test "prints a row per file with lines and the totals of lcov", %{dir: dir} = context do
+    %{output: output, status: status} = context
+    assert status == 0, output
+    records = Cover.TestHelpers.parse_lcov(File.read!(Path.join(dir, "cover/lcov.info")))
+    percentage = &String.to_float(String.trim_trailing(&1, "%"))
+
+    # {percentage, branches} by file, "-" for a file without points.
+    rows =
+      for [lines, branches, name] <-
+            Regex.scan(~r/^\|\s+(\S+%)\s+\|\s+(\S+)\s+\|\s+(\S+)\s+\|$/m, output,
+              capture: :all_but_first
+            ),
+          into: %{},
+          do: {name, {percentage.(lines), branches}}
+
+    assert "lib/template.eex" in Map.keys(rows)
+
+    assert Enum.sort(Map.keys(rows) -- ["Total"]) ==
+             Enum.sort(for {file, %{lf: lf}} <- records, lf > 0, do: file)
+
+    for {file, record} <- records, record.lf > 0 do
+      {lines, branches} = rows[file]
+      assert_in_delta lines, record.lh / record.lf * 100, 0.005, file
+
+      if record[:brf] do
+        assert_in_delta percentage.(branches), record.brh / record.brf * 100, 0.005, file
+      else
+        assert branches == "-", file
+      end
+    end
+
+    sum = fn key -> records |> Map.values() |> Enum.map(&Map.get(&1, key, 0)) |> Enum.sum() end
+    {total, branch_total} = rows["Total"]
+    assert_in_delta total, sum.(:lh) / sum.(:lf) * 100, 0.005
+    assert_in_delta percentage.(branch_total), sum.(:brh) / sum.(:brf) * 100, 0.005
+  end
+
   test "writes Sample's branch points to the text and HTML reports", %{dir: dir} = context do
     assert context.status == 0, context.output
     source = etf_modules(dir)[Sample].source
@@ -321,7 +358,7 @@ defmodule Mix.Tasks.CoverTest.PathDependency do
 
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
-    assert output =~ ~r/\|\s+60\.00%\s+\|\s+75\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ ~r/\|\s+70\.00%\s+\|\s+75\.00%\s+\|\s+lib\/sample\.ex\s+\|/
     refute output =~ "Sub"
   end
 end
@@ -337,7 +374,7 @@ defmodule Mix.Tasks.CoverTest.Threshold do
     set_test_coverage(dir, "[tool: Cover]")
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 3, output
-    assert output =~ ~r/\|\s+60\.00%\s+\|\s+75\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ ~r/\|\s+70\.00%\s+\|\s+75\.00%\s+\|\s+lib\/sample\.ex\s+\|/
     [_, total] = Regex.run(~r/\|\s+(\d+\.\d+)%\s+\|\s+\S+\s+\|\s+Total\s+\|/, output)
 
     assert output =~ """
@@ -392,7 +429,7 @@ defmodule Mix.Tasks.CoverTest.Partitions do
     assert output =~ "Coverage test failed, threshold not met:"
     assert output =~ "Importing cover results: cover/1.cover\n"
     assert output =~ "Importing cover results: cover/2.cover\n"
-    assert output =~ ~r/\|\s+80\.00%\s+\|\s+100\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ ~r/\|\s+80\.00%\s+\|\s+100\.00%\s+\|\s+lib\/sample\.ex\s+\|/
 
     # Counts are summed: partition 1 calls classify/1 once, partition 2 twice.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -460,7 +497,7 @@ defmodule Mix.Tasks.CoverTest.BranchThreshold do
 
     {output, status} = mix(dir, ["cover.report"])
     assert status == 3, output
-    assert output =~ ~r/\|\s+100\.00%\s+\|\s+50\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ ~r/\|\s+100\.00%\s+\|\s+50\.00%\s+\|\s+lib\/sample\.ex\s+\|/
 
     assert output =~ """
            Coverage test failed, threshold not met:
@@ -511,7 +548,7 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
     assert output =~ ~r/Compiling \d+ files \(\.ex\)/
-    assert output =~ ~r/\|\s+60\.00%\s+\|\s+75\.00%\s+\|\s+Sample\s+\|/
+    assert output =~ ~r/\|\s+70\.00%\s+\|\s+75\.00%\s+\|\s+lib\/sample\.ex\s+\|/
 
     # The `if` line runs twice.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
@@ -557,21 +594,18 @@ defmodule Mix.Tasks.CoverTest.Umbrella do
     # marked generated.
     if Version.match?(System.version(), "< 1.20.0") do
       assert output =~ """
-             |------------|----------|---------------------|
-             |      0.00% |    0.00% | Alpha.Shape         |
-             |     50.00% |        - | Alpha               |
-             |     50.00% |        - | Alpha.Shape.Integer |
-             |    100.00% |        - | Beta                |
-             |------------|----------|---------------------|
+             |------------|----------|-------------------------|
+             |     25.00% |    0.00% | apps/alpha/lib/alpha.ex |
+             |     66.67% |        - | apps/beta/lib/beta.ex   |
+             |------------|----------|-------------------------|
              """
     else
       assert output =~ """
-             |------------|---------------------|
-             |      0.00% | Alpha.Shape         |
-             |     50.00% | Alpha               |
-             |     50.00% | Alpha.Shape.Integer |
-             |    100.00% | Beta                |
-             |------------|---------------------|
+             | Percentage | File                    |
+             |------------|-------------------------|
+             |     25.00% | apps/alpha/lib/alpha.ex |
+             |     66.67% | apps/beta/lib/beta.ex   |
+             |------------|-------------------------|
              """
     end
 
@@ -673,12 +707,10 @@ defmodule Mix.Tasks.CoverTest.UmbrellaPartitions do
       if Version.match?(System.version(), "< 1.20.0"), do: "   0.00%", else: "       -"
 
     assert output =~ """
-           |------------|----------|---------------------|
-           |      0.00% | #{alpha_shape} | Alpha.Shape         |
-           |     50.00% |        - | Alpha               |
-           |     50.00% |        - | Alpha.Shape.Integer |
-           |    100.00% |  100.00% | Beta                |
-           |------------|----------|---------------------|
+           |------------|----------|-------------------------|
+           |     25.00% | #{alpha_shape} | apps/alpha/lib/alpha.ex |
+           |     75.00% |  100.00% | apps/beta/lib/beta.ex   |
+           |------------|----------|-------------------------|
            """
 
     report = File.read!(Path.join(dir, "cover/Elixir.Beta.txt"))

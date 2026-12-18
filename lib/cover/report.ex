@@ -15,17 +15,22 @@ defmodule Cover.Report do
       * `:lcov`: `<output>/lcov.info` (`Cover.Report.Lcov`)
     * `<output>/cover.etf`, the raw per-line and per-arm counts as
       `%{version: 2, modules: modules}`, each module with `:branches`
-    * the coverage summary table, unless `summary: false`, with a
-      `Branches` column when a module has branch points; when the total is
-      below `summary: [threshold: n]` (default 90), or the branch total is
-      below `summary: [branch_threshold: n]` (unset by default), a message,
-      and exit status 3 when the VM stops
+    * the coverage summary table, unless `summary: false`, with a row per
+      source file with lines, its path relative to the current directory
+      (the project root), and a `Branches` column when a module has branch
+      points; when the total is below `summary: [threshold: n]` (default
+      90), or the branch total is below `summary: [branch_threshold: n]`
+      (unset by default), a message, and exit status 3 when the VM stops
     * a warning listing the modules that aren't instrumented
+
+  The summary counts each line and branch point of a file once, summing the
+  counts of every module with a probe on it (`file_percentages/1`), so its
+  totals are those of `lcov.info`.
 
   Each module's text file and HTML page show the module's own source file,
   followed by every other file the module has lines in (`location: :keep`,
-  EEx templates). The percentages cover the lines and branch points of the
-  module's own source file.
+  EEx templates). The percentages on a module's HTML page cover the lines
+  and branch points of the module's own source file.
   """
   def write(results, opts) do
     formats = formats(Keyword.get(opts, :format, :text))
@@ -464,6 +469,43 @@ defmodule Cover.Report do
   end
 
   @doc false
+  # The rows of the summary: `{file, modules, percentage, branch_percentage}`
+  # per file of by_file/1 with lines, sorted by path, and the line and
+  # branch totals over every file, so each `{file, line}` and each point
+  # counts once. A file without points has a nil branch percentage, and the
+  # branch total is nil when no file has any.
+  def file_percentages(modules) do
+    files = modules |> by_file() |> Enum.sort()
+
+    rows =
+      for {file, %{lines: lines, points: points, modules: modules}} <- files, lines != %{} do
+        {covered, total} = line_counts(lines)
+        {arms_covered, arms} = arm_counts(points)
+        {file, modules, percentage(covered, total), branch_percentage(arms_covered, arms)}
+      end
+
+    {covered, total} = sum(files, &line_counts(&1.lines))
+    {arms_covered, arms} = sum(files, &arm_counts(&1.points))
+    {rows, percentage(covered, total), branch_percentage(arms_covered, arms)}
+  end
+
+  defp line_counts(lines) do
+    {Enum.count(lines, fn {_line, count} -> count > 0 end), map_size(lines)}
+  end
+
+  defp arm_counts(points) do
+    counts = for {_module, point} <- points, arm <- point.arms, do: arm.count
+    {Enum.count(counts, &(&1 > 0)), length(counts)}
+  end
+
+  defp sum(files, fun) do
+    Enum.reduce(files, {0, 0}, fn {_file, data}, {all_covered, all_total} ->
+      {covered, total} = fun.(data)
+      {all_covered + covered, all_total + total}
+    end)
+  end
+
+  @doc false
   def percentages(results) do
     {modules, {covered, total}} =
       Enum.map_reduce(results, {0, 0}, fn {module, result}, {all_covered, all_total} ->
@@ -513,23 +555,26 @@ defmodule Cover.Report do
     threshold = Keyword.get(opts, :threshold, @default_threshold)
     branch_threshold = Keyword.get(opts, :branch_threshold)
 
-    {modules, total} = percentages(results)
-    {module_branches, branch_total} = branch_percentages(results)
+    {files, total, branch_total} = file_percentages(results)
     branches? = branches?(results)
+    root = File.cwd!()
 
-    modules =
-      modules
-      |> Enum.sort()
-      |> Enum.map(fn {pct, module} -> {pct, module_branches[module], inspect(module)} end)
+    # Sorted by percentage and then path, as Mix sorts its modules.
+    files =
+      files
+      |> Enum.map(fn {file, _modules, pct, branches} ->
+        {pct, branches, Path.relative_to(file, root)}
+      end)
+      |> Enum.sort_by(fn {pct, _branches, name} -> {pct, name} end)
 
-    width = modules |> Enum.map(&String.length(elem(&1, 2))) |> Enum.max(fn -> 0 end) |> max(10)
+    width = files |> Enum.map(&String.length(elem(&1, 2))) |> Enum.max(fn -> 0 end) |> max(10)
     separator = String.duplicate("-", width)
     {header, rule} = if branches?, do: {" Branches |", "----------|"}, else: {"", ""}
     display = &display(&1, threshold, branches? && branch_threshold, width)
 
-    Mix.shell().info("| Percentage |#{header} #{String.pad_trailing("Module", width)} |")
+    Mix.shell().info("| Percentage |#{header} #{String.pad_trailing("File", width)} |")
     Mix.shell().info("|------------|#{rule}-#{separator}-|")
-    Enum.each(modules, display)
+    Enum.each(files, display)
     Mix.shell().info("|------------|#{rule}-#{separator}-|")
     display.({total, branch_total, "Total"})
     Mix.shell().info("")

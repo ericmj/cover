@@ -32,7 +32,9 @@ mix cover.report
 `mix cover` runs `mix test --cover` in a child VM that compiles the project
 into `_build/test/cover` with Cover's parse transform, and writes a text
 report per module to `cover/` in the format of `mix test --cover
---coverage-format text`.
+--coverage-format text`. The summary it prints has one row per source file,
+with each line counted once across the modules that have code on it, so
+its total is the total of `cover/lcov.info`.
 
 `test_coverage: [tool: Cover, format: [:text, :html, :lcov]]` also writes an
 HTML report and `cover/lcov.info`; `:format` takes one format or a list.
