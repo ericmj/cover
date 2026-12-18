@@ -103,13 +103,68 @@ defmodule Mix.Tasks.CoverTest.Project do
            these modules aren't instrumented and are missing from the coverage results:
 
              * Sample.NoDebugInfo (compiled without debug info)
-             * :sample_erl (Erlang module)
            """
 
     refute File.exists?(Path.join(dir, "cover/Elixir.Sample.NoDebugInfo.txt"))
 
     # Consolidated protocols from Elixir and deps aren't the project's.
     refute output =~ "Enumerable"
+  end
+
+  test "reports the project's Erlang modules", %{dir: dir} = context do
+    assert context.status == 0, context.output
+    %{source: source, files: files, branches: branches} = etf_modules(dir)[:sample_erl]
+    assert source =~ ~r"^(\w:)?/.*/src/sample_erl.erl$"
+    hrl = Path.join(Path.dirname(source), "sample_erl.hrl")
+
+    # As OTP's line_coverage places probes, with the function from the
+    # included file under that file.
+    assert files == %{source => %{5 => 0, 8 => 2, 9 => 1, 10 => 1}, hrl => %{2 => 1, 4 => 0}}
+
+    assert branches == %{
+             source => [
+               %{
+                 line: 8,
+                 column: 5,
+                 construct: :case,
+                 arms: [
+                   %{label: "true", line: 9, column: 9, count: 1},
+                   %{label: "false", line: 10, column: 9, count: 1}
+                 ]
+               }
+             ],
+             hrl => [
+               %{
+                 line: 1,
+                 column: 1,
+                 construct: :function,
+                 arms: [
+                   %{label: "(0)", line: 1, column: 1, count: 1},
+                   %{label: "(_)", line: 3, column: 1, count: 0}
+                 ]
+               }
+             ]
+           }
+
+    report = File.read!(Path.join(dir, "cover/sample_erl.txt"))
+    assert [{^source, own_lines}, {^hrl, hrl_lines}] = sections(report)
+
+    assert Enum.slice(own_lines, 4..10) == [
+             "     0..|  one() -> 1.",
+             "        |  ",
+             "        |  sign(X) ->",
+             "     2..|      case X > 0 of",
+             "     1..|          true -> positive;",
+             "     1..|          false -> not_positive(X)",
+             "        |      end."
+           ]
+
+    assert Enum.slice(hrl_lines, 0..3) == [
+             "        |  not_positive(0) ->",
+             "     1..|      zero;",
+             "        |  not_positive(_) ->",
+             "     0..|      negative."
+           ]
   end
 
   test "reports lines in other files after the module's own source", %{dir: dir} = context do
