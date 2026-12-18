@@ -128,7 +128,7 @@ compiles the project's own apps again on every run with the flag, so the
 counts don't depend on which files changed since the last run. Turning the flag on or off also
 recompiles them. Dependencies aren't recompiled. A compile in another OS
 process, such as a `test` alias that builds an escript with
-`Mix.shell().cmd("mix escript.build")`, counts in that process, and its
+`Mix.shell().cmd("mix escript.build", ...)`, counts in that process, and its
 counts are lost; the test VM then finds nothing left to compile.
 
 A macro expanded in the module that defines it runs from that module's
