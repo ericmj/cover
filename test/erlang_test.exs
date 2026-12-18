@@ -331,8 +331,8 @@ defmodule Cover.ErlangTest do
                # Line 67's step, `Plain ?= V`, can't fail.
                {68, 14, :"?=", [{"matched", 1}, {"not matched", 1}]},
                {77, 17, :"?=", [{"matched", 1}, {"not matched", 1}]},
-               {81, 12, :andalso, [{"false", 1}, {"true", 2}]},
-               {82, 12, :orelse, [{"false", 2}, {"true", 1}]}
+               {81, 12, :andalso, [{"right operand", 2}, {"short-circuit", 1}]},
+               {82, 12, :orelse, [{"right operand", 2}, {"short-circuit", 1}]}
              ]
 
       # The probes don't change what the code returns, also for a maybe
