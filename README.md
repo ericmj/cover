@@ -120,8 +120,9 @@ aren't counted, and macros get no probes, so their lines aren't executable.
 mix cover --compile-time
 ```
 
-Public macros (`defmacro`) then get probes, and the counts include
-everything that ran while compiling. `mix cover` compiles the project's own
+Public macros (`defmacro`) then get probes, and the counts include the
+calls made while compiling to the project's macros and functions, from
+module bodies, module attributes and other macros. `mix cover` compiles the project's own
 apps again on every run with the flag, so the counts don't depend on which
 files changed since the last run. Turning the flag on or off also
 recompiles them. Dependencies aren't recompiled.
