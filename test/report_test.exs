@@ -1031,7 +1031,7 @@ defmodule Cover.ReportTest do
   defp index_rows(index) do
     for [row] <- Regex.scan(~r{<tr data-file=.*?</tr>}, index) do
       [file, modules] =
-        Regex.run(~r{<td class="file">(.*?)<span class="mods">(.*?)</span></td>}, row,
+        Regex.run(~r{<td class="file">(.*?) <span class="mods">(.*?)</span></td>}, row,
           capture: :all_but_first
         )
 

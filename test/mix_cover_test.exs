@@ -192,7 +192,7 @@ defmodule Mix.Tasks.CoverTest.Project do
     index = File.read!(Path.join(dir, "cover/index.html"))
 
     assert index =~
-             ~s(<td class="file"><a href="Elixir.Sample.html"><span class="dir">lib/</span>sample.ex</a>) <>
+             ~s(<td class="file"><a href="Elixir.Sample.html"><span class="dir">lib/</span>sample.ex</a> ) <>
                ~s(<span class="mods"><a href="Elixir.Sample.html">Sample</a>, )
 
     assert File.exists?(Path.join(dir, "cover/cover.css"))

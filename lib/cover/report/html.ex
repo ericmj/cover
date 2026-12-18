@@ -84,7 +84,7 @@ defmodule Cover.Report.HTML do
           [~s(<tr data-file="), escape(name), ~s(" data-lines="), number(percentage), ?"],
           if(branch, do: [~s( data-branches="), number(branch), ?"], else: []),
           [~s(><td class="file">), file_link(name, pages[file])],
-          [~s(<span class="mods">), links, "</span></td>"],
+          [~s( <span class="mods">), links, "</span></td>"],
           percentage_cell(percentage, line_counts(lines)),
           if(branches?, do: percentage_cell(branch, arm_counts(points)), else: []),
           "</tr>\n"
