@@ -258,6 +258,19 @@ it, the index sorts by file, line or branch percentage and filters by file
 or module name (`/` focuses the filter), and module pages jump to the next
 and previous uncovered line with `n` and `p`.
 
+The source of `.ex` and `.exs` files is syntax highlighted when
+[makeup_elixir](https://hex.pm/packages/makeup_elixir) is loaded in the VM
+that writes the report. To turn it on, add it to the project's
+dependencies for the test environment:
+
+```elixir
+{:makeup_elixir, "~> 1.0", only: [:dev, :test]}
+```
+
+`:dev` is there for projects with ex_doc, which depends on makeup_elixir
+in `:dev`; Mix refuses a dependency whose `:only` leaves out an
+environment another dependency needs it in.
+
 ### lcov
 
 `cover/lcov.info` has one record per source file, with paths relative to

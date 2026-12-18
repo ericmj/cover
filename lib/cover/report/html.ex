@@ -1,6 +1,11 @@
 defmodule Cover.Report.HTML do
   @moduledoc false
 
+  # makeup_elixir is an optional dependency: the source of `.ex` and `.exs`
+  # files is highlighted when the VM that writes the report has it.
+  @lexer Makeup.Lexers.ElixirLexer
+  @compile {:no_warn_undefined, @lexer}
+
   @assets ["cover.css", "cover.js"]
 
   @doc """
@@ -26,10 +31,15 @@ defmodule Cover.Report.HTML do
       without JavaScript. With it, the index sorts and filters its rows,
       and module pages jump between uncovered lines.
 
+  The lines of `.ex` and `.exs` files are highlighted when makeup_elixir is
+  loaded. Each file is lexed whole, so strings and heredocs over several
+  lines are highlighted on each of them.
+
   File paths are shown relative to the current directory, the project root.
   """
   def write(modules, output) do
     root = File.cwd!()
+    highlight? = Code.ensure_loaded?(@lexer)
     percentages = Cover.Report.percentages(modules)
     branch_percentages = Cover.Report.branch_percentages(modules)
 
@@ -39,7 +49,7 @@ defmodule Cover.Report.HTML do
 
     for {module, result} <- modules do
       percentage = {percentages[module], branch_percentages[module]}
-      page = module_page(module, result, percentage, root)
+      page = module_page(module, result, percentage, root, highlight?)
       File.write!(Path.join(output, "#{module}.html"), page)
     end
 
@@ -155,7 +165,7 @@ defmodule Cover.Report.HTML do
 
   ## Module pages
 
-  defp module_page(module, result, {percentage, branch}, root) do
+  defp module_page(module, result, {percentage, branch}, root, highlight?) do
     %{source: source, files: files, branches: branches} = result
     others = files |> Map.keys() |> List.delete(source) |> Enum.sort()
     branches? = Cover.Report.branches?(%{module => result})
@@ -165,7 +175,7 @@ defmodule Cover.Report.HTML do
       for {file, index} <- Enum.with_index([source | others]) do
         points = branches? && Map.get(branches, file, [])
         prefix = if index == 0, do: "", else: "f#{index}-"
-        section(Path.relative_to(file, root), file, files[file], points, prefix)
+        section(Path.relative_to(file, root), file, files[file], points, prefix, highlight?)
       end
 
     arms = for point <- Map.get(branches, source, []), arm <- point.arms, do: arm.count
@@ -238,13 +248,14 @@ defmodule Cover.Report.HTML do
     ]
   end
 
-  defp section(name, file, lines, points, prefix) do
+  defp section(name, file, lines, points, prefix, highlight?) do
     id = if prefix == "", do: [], else: [~s( id="), String.trim_trailing(prefix, "-"), ?"]
 
     body =
       case File.read(file) do
         {:ok, source} ->
-          ["<table>\n", source_rows(texts(source), lines, points, prefix), "</table>"]
+          texts = texts(source, highlight? and Path.extname(file) in [".ex", ".exs"])
+          ["<table>\n", source_rows(texts, lines, points, prefix), "</table>"]
 
         {:error, _} ->
           ~s(<p class="missing">The source file can't be read.</p>)
@@ -368,16 +379,88 @@ defmodule Cover.Report.HTML do
 
   # The HTML of each line of `source`, without its line break (`\n` or
   # `\r\n`), and without the empty line after a final line break.
-  defp texts(source) do
+  defp texts(source, false) do
     source
     |> String.split(~r/\r?\n/)
     |> drop_final_empty()
     |> Enum.map(&escape/1)
   end
 
+  defp texts(source, true) do
+    {line, lines} =
+      source
+      |> @lexer.lex()
+      |> Enum.reduce({[], []}, fn {type, _meta, value}, acc ->
+        class = token_class(type)
+        [first | rest] = [value] |> IO.chardata_to_string() |> String.split("\n")
+
+        Enum.reduce(rest, append(acc, class, first), fn part, acc ->
+          {line, lines} = trim_cr(acc)
+          append({[], [line | lines]}, class, part)
+        end)
+      end)
+
+    [line | lines]
+    |> Enum.reverse()
+    |> drop_final_empty()
+    |> Enum.map(&render/1)
+  end
+
+  # `line` is a list of {class, text} segments in reverse, with the text of
+  # adjacent tokens of the same class in one segment.
+  defp append(acc, _class, ""), do: acc
+
+  defp append({[{class, text} | line], lines}, class, part),
+    do: {[{class, text <> part} | line], lines}
+
+  defp append({line, lines}, class, part), do: {[{class, part} | line], lines}
+
+  defp trim_cr({[{class, text} | line], lines}) do
+    case String.replace_suffix(text, "\r", "") do
+      "" -> {line, lines}
+      text -> {[{class, text} | line], lines}
+    end
+  end
+
+  defp trim_cr(acc), do: acc
+
+  defp render(segments) do
+    segments
+    |> Enum.reverse()
+    |> Enum.map(fn
+      {nil, text} -> escape(text)
+      {class, text} -> [~s(<span class="), class, ~s(">), escape(text), "</span>"]
+    end)
+  end
+
+  # makeup_elixir lexes variables that start with an underscore as
+  # `:comment`.
+  defp token_class(:comment), do: "u"
+  defp token_class(:string_symbol), do: "a"
+  defp token_class(:string_interpol), do: "i"
+  defp token_class(:string_escape), do: "e"
+  defp token_class(:name_constant), do: "a"
+  defp token_class(:name_builtin_pseudo), do: "a"
+  defp token_class(:name_entity), do: "a"
+  defp token_class(:name_class), do: "m"
+  defp token_class(:name_function), do: "f"
+  defp token_class(:name_attribute), do: "t"
+  defp token_class(:operator_word), do: "k"
+  defp token_class(:literal_date), do: "n"
+
+  defp token_class(type) do
+    case Atom.to_string(type) do
+      "keyword" <> _ -> "k"
+      "string" <> _ -> "s"
+      "number" <> _ -> "n"
+      "comment" <> _ -> "c"
+      _ -> nil
+    end
+  end
+
   defp drop_final_empty(lines) do
     case List.last(lines) do
-      "" -> List.delete_at(lines, -1)
+      empty when empty in ["", []] -> List.delete_at(lines, -1)
       _ -> lines
     end
   end

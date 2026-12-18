@@ -920,6 +920,70 @@ defmodule Cover.ReportTest do
       refute other =~ ~s(<span class="label">Branches</span>)
       assert [{_, [_ | _]}] = html_sections(other)
     end
+
+    # A file with a heredoc and CRLF line breaks, and an EEx template the
+    # module has lines in.
+    defp highlight_modules(dir) do
+      file = Path.expand(Path.join(dir, "lib/doc.ex"))
+      template = Path.expand(Path.join(dir, "lib/doc.eex"))
+
+      File.write!(
+        file,
+        ~s[defmodule Doc do\r\n  @doc """\r\n  <b>\r\n  """\r\n  def f(_x), do: :ok # done\r\nend\r\n]
+      )
+
+      File.write!(template, "<%= :ok %>\n")
+
+      %{
+        Doc => %{
+          source: file,
+          files: %{file => %{5 => 1}, template => %{1 => 1}},
+          branches: %{file => [], template => []}
+        }
+      }
+    end
+
+    @doc_lines [
+      "defmodule Doc do",
+      ~s(  @doc """),
+      "  <b>",
+      ~s(  """),
+      "  def f(_x), do: :ok # done",
+      "end"
+    ]
+
+    @tag makeup: true
+    test "highlights .ex files lexed whole when makeup_elixir is loaded", %{dir: dir} do
+      Cover.Report.HTML.write(highlight_modules(dir), dir)
+      page = File.read!(Path.join(dir, "Elixir.Doc.html"))
+      assert [{_, rows}, {_, [template_row]}] = html_sections(page)
+      assert Enum.map(rows, & &1.text) == @doc_lines
+
+      # The heredoc's lines are each in a string span, and no line keeps the
+      # \r of its line break.
+      assert Enum.map(rows, & &1.html) == [
+               ~s(<span class="k">defmodule</span> <span class="m">Doc</span> <span class="k">do</span>),
+               ~s(  <span class="t">@doc</span> <span class="s">&quot;&quot;&quot;</span>),
+               ~s(<span class="s">  &lt;b&gt;</span>),
+               ~s(<span class="s">  &quot;&quot;&quot;</span>),
+               ~s[  <span class="k">def</span> <span class="f">f</span>(<span class="u">_x</span>), ] <>
+                 ~s(<span class="a">do</span>: <span class="a">:ok</span> <span class="c"># done</span>),
+               ~s(<span class="k">end</span>)
+             ]
+
+      # Templates aren't highlighted.
+      assert template_row.html == "&lt;%= :ok %&gt;"
+    end
+
+    @tag makeup: false
+    test "writes plain source without makeup_elixir", %{dir: dir} do
+      Cover.Report.HTML.write(highlight_modules(dir), dir)
+      page = File.read!(Path.join(dir, "Elixir.Doc.html"))
+      assert [{_, rows}, {_, [template_row]}] = html_sections(page)
+      assert Enum.map(rows, & &1.text) == @doc_lines
+      assert Enum.map(rows, & &1.html) == Enum.map(@doc_lines, &escape/1)
+      assert template_row.html == "&lt;%= :ok %&gt;"
+    end
   end
 
   # A branch point in the shape of `Cover.Collect`, with arms labelled
@@ -1035,6 +1099,15 @@ defmodule Cover.ReportTest do
   end
 
   defp text(html), do: unescape(Regex.replace(~r/<[^>]*>/, html, ""))
+
+  defp escape(text) do
+    text
+    |> String.replace("&", "&amp;")
+    |> String.replace("<", "&lt;")
+    |> String.replace(">", "&gt;")
+    |> String.replace("\"", "&quot;")
+    |> String.replace("'", "&#39;")
+  end
 
   defp unescape(html) do
     html

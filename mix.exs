@@ -27,7 +27,8 @@ defmodule Cover.MixProject do
 
   defp deps do
     [
-      {:ex_doc, "~> 0.40", only: :dev, runtime: false}
+      {:ex_doc, "~> 0.40", only: :dev, runtime: false},
+      {:makeup_elixir, "~> 1.0", optional: true}
     ]
   end
 

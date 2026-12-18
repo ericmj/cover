@@ -198,11 +198,15 @@ defmodule Mix.Tasks.CoverTest.Project do
     assert File.exists?(Path.join(dir, "cover/cover.css"))
     assert File.exists?(Path.join(dir, "cover/cover.js"))
 
+    # The project doesn't have makeup_elixir, so the source isn't
+    # highlighted.
     page = File.read!(Path.join(dir, "cover/Elixir.Sample.html"))
     assert page =~ ~s(<h2><span><span class="dir">lib/</span>sample.ex</span>)
 
     assert page =~
              ~s(<td><a href="#L1">1</a></td><td></td><td class="br"></td><td>defmodule Sample do</td>)
+
+    refute page =~ ~s(<span class="k">)
   end
 
   test "collects branch counts", %{dir: dir} = context do
