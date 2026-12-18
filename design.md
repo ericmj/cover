@@ -113,7 +113,7 @@ Known cost: CPU-bound code run by many processes at once contends on shared coun
 
 ### 3.5 Collection and export
 
-When the tests start, `start/2` resets the counters of every instrumented module (`code:reset_coverage/1`). Without that, calls made while compiling (macros, module attributes, module bodies) would be counted, and which of them ran depends on which files the run recompiled. Done in the prototype, commit b0a149f.
+When the tests start, `start/2` resets the counters of every instrumented module (`code:reset_coverage/1`). Without that, calls made while compiling (macros, module attributes, module bodies) would be counted, and which of them ran depends on which files the run recompiled. With compile-time coverage (M3) every run recompiles the project, and the reset is skipped in the only or first partition. Done in the prototype, commit b0a149f.
 
 At the end of the run, the tool's `start/2` callback (called by `mix test` through `test_coverage: [tool: ...]`) returns a function that:
 
@@ -158,7 +158,7 @@ Reuses the proofs of concept in README 6 and `verification/`:
 
 **M2: branches and regions** (detailed in `design-m2.md`). Branch probes with columns from the AST. Branch probes are a separate kind in the side table: every branch gets one, without the line-probe skipping rules, and line counts keep summing only line probes, so the line report doesn't change. A branch probe adjacent to a line probe on one line shares its counter on OTP without the fix below, which would corrupt both. Needs separate counters for probes on one line: either OTP with https://github.com/erlang/otp/pull/12444, or own counters for the second and later probe on a line on older OTP (README 9.3).
 
-**M3: compile-time coverage and mocking.** Compile-time coverage is opt-in (a flag on `mix cover`), and with it on, `mix cover` forces a full recompile of the coverage build directory and skips the reset in 3.5; the documentation says so. A full compile makes the counts repeatable, because the parallel compiler makes a file wait until a module it needs at compile time is compiled and loaded, and the loaded module is the instrumented one. Per-caller-file counts in the compile manifest (README 7) can replace the forced recompile later. With the flag on, macros get probes, except:
+**M3: compile-time coverage and mocking.** Compile-time coverage is opt-in (a flag on `mix cover`), and with it on, `mix cover` recompiles the project's own apps in the coverage build directory on every run (deps aren't instrumented, so recompiling them wouldn't change a count) and skips the reset in 3.5; the documentation says so. A full compile makes the counts repeatable, because the parallel compiler makes a file wait until a module it needs at compile time is compiled and loaded, and the loaded module is the instrumented one. Per-caller-file counts in the compile manifest (README 7) can replace the forced recompile later. With the flag on, macros get probes, except:
 
 - local macro expansion isn't measured: a macro used in the module that defines it, and the local functions it calls, run from the module's in-memory definitions (`elixir_dispatch.erl:78` and `:183`, `elixir_def:local_for`), never the instrumented beam. `defmacrop` gets no probes, since it can only be expanded locally. A public macro used both locally and from other modules counts only the remote expansions; the documentation says so. A compiler tracer could see `{:local_macro, ...}` events and leave such macros out of the percentage when their count is 0 (not built). A public `Cover.snapshot(module)` for meck, Mimic and Patch to call before they replace a module (README 9.8).
 
@@ -182,7 +182,7 @@ OTP: https://github.com/erlang/otp/pull/12444 (open) gives each probe on one lin
 2. Scope: line coverage first (M0 and M1), branch coverage (M2) afterwards. Whether there's a release between M1 and M2 is open.
 3. Hook: the parse transform for now, with the Elixir changes in section 7 as TODOs.
 4. Counters reset before the tests unless compile-time coverage is on.
-5. Compile-time coverage: opt-in flag, forces a full recompile, documented.
+5. Compile-time coverage: opt-in flag, recompiles the project's own apps on every run, documented.
 6. `__struct__/0,1` get no probes; other generated functions keep theirs.
 7. Local macro expansion isn't measured; `defmacrop` gets no probes so it doesn't lower the percentage; Elixir hook in 7.4.
 8. Umbrellas: `mix cover` at the root writes one report for all child apps, with the umbrella's `test_coverage` options (what `mix test --cover --export-coverage default` followed by `mix test.coverage` gives), not one report per app like `mix test --cover`.
