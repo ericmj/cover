@@ -1117,9 +1117,15 @@ defmodule Cover.Instrument do
 
   # The first line of an expression: its own line or the first line of the
   # sub-expression written first (a pipeline's input, the left side of `=`).
+  # A match whose left side has no line, such as the variable EEx assigns
+  # each `<%= expr %>` to, starts where its right side does.
   @doc false
   def start_line({:__block__, meta, [first | _]}), do: start_line(first) || line(meta)
-  def start_line({:=, meta, [left, _]}), do: min_line(line(meta), start_line(left))
+
+  def start_line({:=, meta, [left, right]}) do
+    min_line(line(meta), start_line(left) || start_line(right))
+  end
+
   def start_line({:case, meta, [subject, _]}), do: min_line(line(meta), start_line(subject))
 
   def start_line({{:., _, [left, _]}, meta, args}) when is_list(args) do

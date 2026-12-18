@@ -137,15 +137,16 @@ defmodule Mix.Tasks.CoverTest.Project do
              "        |          :unused"
            ]
 
-    # An EEx template compiled into a function. `<%= item %>` has no probe:
-    # the call EEx generates for it has no line.
+    # An EEx template compiled into a function. EEx assigns `<%= item %>` to
+    # a variable it generates without a line, and the line comes from the
+    # expression.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.Template.txt"))
     assert [{_own, _}, {template, template_lines}] = sections(report)
     assert template =~ ~r"^(\w:)?/.*/lib/template.eex$"
 
     assert template_lines == [
              "     1..|  <%= for item <- items do %>",
-             "        |    <%= item %>",
+             "     2..|    <%= item %>",
              "        |  <% end %>",
              "     1..|  <%= if items == [] do %>",
              "        |    none",

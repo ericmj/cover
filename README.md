@@ -347,8 +347,7 @@ condition the caller passed in, are also points before Elixir 1.20. An
   the caller keeps the caller's line numbers but is filed under the macro's
   file, so its counts land on unrelated lines of that file. Lines past the
   end of the file are dropped.
-* In EEx templates, a line whose only code is `<%= var %>` gets no probe.
-  A template compiled with `EEx.function_from_string/5` is numbered from
+* A template compiled with `EEx.function_from_string/5` is numbered from
   the call's line unless you pass `line:`.
 * A HEEx tag line is counted once per dynamic attribute. Whether it's
   covered isn't affected.
