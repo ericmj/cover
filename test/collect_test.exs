@@ -322,7 +322,7 @@ defmodule Cover.CollectTest do
     end
   end
 
-  describe "reset/2" do
+  describe "start/2" do
     test "sets the counters of the loaded modules to zero" do
       dir = Path.join(System.tmp_dir!(), "cover_reset_#{System.unique_integer([:positive])}")
       File.mkdir_p!(dir)
@@ -350,7 +350,7 @@ defmodule Cover.CollectTest do
       # A module without probes is loaded without coverage, and resetting
       # it would raise.
       assert :erlang.module_loaded(macros)
-      assert Cover.Collect.reset(dir, Path.join(dir, "consolidated")) == :ok
+      assert Cover.Collect.start(dir, Path.join(dir, "consolidated")) == :ok
       assert Cover.Collect.module(counted).files == %{file => %{2 => 0}}
     end
   end

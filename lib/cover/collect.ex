@@ -53,21 +53,33 @@ defmodule Cover.Collect do
 
   @doc """
   Sets the counters of every loaded, instrumented module whose beam is in
-  `compile_path` to zero, and creates (or sets to zero) the own counters of
-  every instrumented module there, loaded or not (design-m2.md 3.2).
+  `compile_path` to zero, creates (or sets to zero) the own counters of
+  every instrumented module there (design-m2.md 3.2), and then loads the
+  instrumented modules that aren't loaded.
+
+  Loading them before the tests, as `:cover` does, keeps their instrumented
+  code when a test later puts a directory with other beams of the same
+  modules ahead on the code path (ex_doc's tests prepend
+  `_build/test/lib/ex_doc/ebin`). A module that fails to load, because its
+  `@on_load` function fails for example, is loaded again when it's first
+  called, as it would be without this.
   """
-  def reset(compile_path, consolidation_path) do
-    for {module, beam} <- beams(compile_path, consolidation_path),
-        {:ok, table} <- [table(module, beam)] do
-      # A module without native probes (only macros, for example) is loaded
-      # without coverage, and code:reset_coverage/1 rejects it.
-      if :erlang.module_loaded(module) and native?(table) do
-        :code.reset_coverage(module)
+  def start(compile_path, consolidation_path) do
+    modules =
+      for {module, beam} <- beams(compile_path, consolidation_path),
+          {:ok, table} <- [table(module, beam)] do
+        # A module without native probes (only macros, for example) is loaded
+        # without coverage, and code:reset_coverage/1 rejects it.
+        if :erlang.module_loaded(module) and native?(table) do
+          :code.reset_coverage(module)
+        end
+
+        reset_own(module, table)
+        module
       end
 
-      reset_own(module, table)
-    end
-
+    # After the own counters exist, so `@on_load` functions are counted.
+    _ = :code.ensure_modules_loaded(modules)
     :ok
   end
 
@@ -77,7 +89,7 @@ defmodule Cover.Collect do
 
   @doc """
   Creates (or sets to zero) the own counters of a loaded, instrumented
-  module, as reset/2 does for the modules in the compile path.
+  module, as start/2 does for the modules in the compile path.
   """
   def reset_own(module) do
     {:ok, table} = table(module, nil)

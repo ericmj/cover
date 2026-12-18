@@ -32,7 +32,7 @@ defmodule Cover do
 
     # Counts from compiling (macros, module attributes, module bodies) depend
     # on which files this run recompiled, so only the test run is reported.
-    Cover.Collect.reset(compile_path, consolidation_path)
+    Cover.Collect.start(compile_path, consolidation_path)
 
     # In an umbrella, `mix cover` sets COVER_EXPORT and writes one report (or
     # export) for all children once their tests have run. `mix test` sets

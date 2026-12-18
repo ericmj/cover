@@ -363,6 +363,38 @@ defmodule Mix.Tasks.CoverTest.PathDependency do
   end
 end
 
+defmodule Mix.Tasks.CoverTest.PlainBuildOnCodePath do
+  use Cover.MixCase, async: true
+
+  test "counts a module first called after a test puts the plain build on the code path" do
+    # ex_doc's tests prepend _build/test/lib/ex_doc/ebin, which holds the
+    # beams of a plain `mix test`.
+    dir = copy_project()
+    File.write!(Path.join(dir, "lib/lazy.ex"), "defmodule Lazy, do: def(hello, do: :world)\n")
+
+    File.write!(Path.join(dir, "test/lazy_tests.exs"), """
+    defmodule LazyTest do
+      use ExUnit.Case
+
+      test "calls Lazy" do
+        Code.prepend_path("_build/dev/lib/sample/ebin")
+        assert Lazy.hello() == :world
+      end
+    end
+    """)
+
+    {output, status} = mix(dir, ["compile"])
+    assert status == 0, output
+    assert File.exists?(Path.join(dir, "_build/dev/lib/sample/ebin/Elixir.Lazy.beam"))
+
+    {output, status} = mix(dir, ["cover", "test/lazy_tests.exs"])
+    assert status == 0, output
+    %{source: source, files: files} = etf_modules(dir)[Lazy]
+    assert Path.basename(source) == "lazy.ex"
+    assert files == %{source => %{1 => 1}}
+  end
+end
+
 defmodule Mix.Tasks.CoverTest.Threshold do
   use Cover.MixCase, async: true
 
