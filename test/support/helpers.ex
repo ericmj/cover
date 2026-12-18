@@ -1,32 +1,48 @@
 defmodule Cover.TestHelpers do
   @moduledoc false
 
-  # Instrumented modules are compiled in the test VM with the transform.
-  # `mix cover` passes it through ERL_COMPILER_OPTIONS, which Elixir 1.18 and
-  # later read once per VM and cache in the `elixir_erl_compiler` persistent
-  # term, and Elixir 1.17 reads on every compile. setup_transform/0 sets the
-  # cache, the variable on Elixir 1.17, and the transform's root once for the
-  # whole test run, so tests compiling in parallel see the same settings: a
-  # module is instrumented when its file is under instrumented_root/0, which
-  # is a directory no other code in the test VM is compiled from.
-  # test/mix_cover_test.exs covers the environment variable path end to end.
-  # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
+  # Instrumented modules are compiled in the test VM with Cover's hook. On
+  # Elixir versions with the `:instrument` compiler option, setup_transform/0
+  # sets it. On older versions it sets up the transform: `mix cover` passes it
+  # through ERL_COMPILER_OPTIONS, which Elixir 1.18 and later read once per
+  # VM and cache in the `elixir_erl_compiler` persistent term, and Elixir 1.17
+  # reads on every compile. setup_transform/0 sets the cache, the variable on
+  # Elixir 1.17, and the transform's root once for the whole test run, so
+  # tests compiling in parallel see the same settings: a module is
+  # instrumented when its file is under instrumented_root/0, which is a
+  # directory no other code in the test VM is compiled from.
+  # test/mix_cover_test.exs covers `mix cover` end to end.
+  # TODO: remove the transform setup once Elixir has a supported instrumentation hook (design.md 7.1)
 
   @doc """
-  Compiles `cover_transform` from priv into a temporary directory, loads it
-  and makes every module compiled from a file under `instrumented_root/0` go
-  through it.
+  Whether the running Elixir has the `:instrument` compiler option.
+  """
+  def instrument_option?, do: :instrument in Code.available_compiler_options()
+
+  @doc """
+  Makes every module compiled from a file under `instrumented_root/0` go
+  through Cover's hook: the `:instrument` compiler option, or else
+  `cover_transform` compiled from priv into a temporary directory.
   """
   def setup_transform do
-    dir = Path.join(System.tmp_dir!(), "cover_test_#{System.os_time()}")
-    load_transform(dir)
-    :persistent_term.put(:cover_transform, {instrumented_root(), []})
-    :persistent_term.put(:elixir_erl_compiler, [{:parse_transform, :cover_transform}])
-
     :persistent_term.put(
       {__MODULE__, :erl_compiler_options},
       System.get_env("ERL_COMPILER_OPTIONS")
     )
+
+    if instrument_option?() do
+      config = %{root: instrumented_root(), excludes: []}
+      Code.put_compiler_option(:instrument, {Cover.Transform, config})
+    else
+      setup_parse_transform()
+    end
+  end
+
+  defp setup_parse_transform do
+    dir = Path.join(System.tmp_dir!(), "cover_test_#{System.os_time()}")
+    load_transform(dir)
+    :persistent_term.put(:cover_transform, {instrumented_root(), []})
+    :persistent_term.put(:elixir_erl_compiler, [{:parse_transform, :cover_transform}])
 
     if Version.match?(System.version(), "< 1.18.0") do
       System.put_env("ERL_COMPILER_OPTIONS", "[{parse_transform,cover_transform}]")

@@ -1,13 +1,17 @@
 defmodule Cover.Transform do
   @moduledoc false
 
-  # Called by the `cover_transform` parse transform with a module's Erlang
-  # forms and its expanded Elixir definitions. Probes are placed on the Elixir
-  # definitions, which are translated to Erlang again, and the probe markers
-  # become `executable_line` forms that the JIT counts, or calls to the
-  # module's own counters (design-m2.md 3).
+  # Places probes on a module's expanded Elixir definitions. The probe
+  # markers become `executable_line` forms that the JIT counts, or calls to
+  # the module's own counters (design-m2.md 3).
   #
-  # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
+  # On Elixir versions with the `:instrument` compiler option, Elixir calls
+  # instrument/2 with the definitions before it translates them, and the
+  # markers become `__executable_line__` nodes, which Elixir translates to
+  # `executable_line`. On older versions the `cover_transform` parse
+  # transform calls transform/3 with the module's Erlang forms; the
+  # instrumented definitions are translated to Erlang again and the markers
+  # are replaced in the Erlang forms.
 
   @compile {:no_warn_undefined, :cover_transform}
 
@@ -51,6 +55,96 @@ defmodule Cover.Transform do
     end
   end
 
+  @doc """
+  The `:instrument` compiler hook. `config` is `%{root: root, excludes: dirs}`
+  plus inputs that only decide when instrumented modules are stale (see
+  `Cover.instrument/1`).
+  """
+  def instrument(%{module: module, file: file, definitions: definitions} = map, config) do
+    if included?(file, config) do
+      unreachable = Map.get(map, :unreachable, [])
+      include? = fn tuple, file -> tuple not in unreachable and included?(file, config) end
+      {definitions, probes, branches} = Cover.Instrument.definitions(definitions, file, include?)
+      {table, markers} = table(file, probes, branches, native_branches())
+
+      definitions =
+        Enum.map(definitions, fn {tuple, kind, meta, clauses} ->
+          clauses =
+            Enum.map(clauses, fn {clause_meta, args, guards, body} ->
+              {clause_meta, args, guards, Macro.postwalk(body, &replace_marker(&1, markers))}
+            end)
+
+          {tuple, kind, meta, clauses}
+        end)
+
+      %{
+        map
+        | definitions: definitions ++ hit_definition(module, table),
+          attributes: [{@attribute, table} | map.attributes]
+      }
+    else
+      map
+    end
+  end
+
+  @doc """
+  Whether `file` is instrumented: it is under `root`, outside every directory
+  in `excludes`, and isn't an .exs script.
+  """
+  def included?(file, %{root: root, excludes: excludes}) do
+    under?(file, root) and not Enum.any?(excludes, &under?(file, &1)) and
+      Path.extname(file) != ".exs"
+  end
+
+  defp under?(file, dir), do: String.starts_with?(file, dir <> "/")
+
+  # A marker becomes `__executable_line__` for a native probe or a call to
+  # the module's '__cover_hit__'/1 for an own one. A marker with an
+  # expression becomes `(var = expr; counter; var)`, with a variable whose
+  # version no variable Elixir expands has.
+  defp replace_marker({{:., _, [:cover_probe, kind]}, meta, [id | rest]}, markers)
+       when kind in [:hit, :branch] do
+    counter =
+      case Map.fetch!(markers, {kind, id}) do
+        {{:native, index}, _where} -> {:__executable_line__, meta, [index]}
+        {{:own, k}, _where} -> {@hit, meta, [k]}
+      end
+
+    case rest do
+      [] ->
+        counter
+
+      [expr] ->
+        var = {:"cover_#{kind}_#{id}", [version: {Cover, kind, id}], Cover}
+        {:__block__, [], [{:=, [], [var, expr]}, counter, var]}
+    end
+  end
+
+  defp replace_marker(ast, _markers), do: ast
+
+  # defp '__cover_hit__'(i) do
+  #   case :persistent_term.get({Cover, module, hash}, :undefined) do
+  #     :undefined -> :ok
+  #     ref -> :counters.add(ref, i, 1)
+  #   end
+  # end
+  #
+  # As add_hit_function/3 below, as an Elixir definition.
+  defp hit_definition(_module, {_, _, _, _, 0, _}), do: []
+
+  defp hit_definition(module, {_, _, _, _, _own_count, hash}) do
+    meta = [generated: true]
+    i = {:i, [version: 0], Cover}
+    ref = {:ref, [version: 1], Cover}
+    key = {:{}, meta, [Cover, module, hash]}
+    get = {{:., meta, [:persistent_term, :get]}, meta, [key, :undefined]}
+    add = {{:., meta, [:counters, :add]}, meta, [ref, i, 1]}
+    clauses = [{:->, meta, [[:undefined], :ok]}, {:->, meta, [[ref], add]}]
+    body = {:case, meta, [get, [do: clauses]]}
+    [{{@hit, 1}, :defp, meta, [{meta, [i], [], body}]}]
+  end
+
+  # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
   def transform(forms, %{module: module, file: file, definitions: definitions} = map, specs) do
     # Elixir drops unreachable private functions from the forms, so they get
     # no probes and their lines are not executable.
