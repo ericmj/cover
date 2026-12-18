@@ -31,7 +31,8 @@ defmodule Cover do
     dependency_dirs = dependency_dirs(Mix.Project.deps_paths(), File.cwd!())
 
     # Counts from compiling (macros, module attributes, module bodies) depend
-    # on which files this run recompiled, so only the test run is reported.
+    # on which files this run recompiled, so they're reset. The instrumented
+    # modules are then loaded, running their `@on_load`, before the tests.
     Cover.Collect.start(compile_path, consolidation_path)
 
     # In an umbrella, `mix cover` sets COVER_EXPORT and writes one report (or
