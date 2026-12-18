@@ -713,6 +713,7 @@ defmodule Cover.Instrument do
   # unless a macro generated them, which Elixir marks with `generated: true`
   # (from 1.20 on for Kernel's cases); other cases without a column come from
   # a macro and aren't.
+  # TODO: use Elixir's marker for code a macro generated once it has one (design.md 7.6)
   defp case_arms(seq, meta, original, clauses) do
     specs =
       case Keyword.get(meta, :generated) != true and case_kind(meta, original) do
@@ -1059,6 +1060,7 @@ defmodule Cover.Instrument do
 
   # Nodes from the parser have a column and nodes from `quote` don't, so a
   # construct without one comes from a macro.
+  # TODO: use Elixir's marker for code a macro generated once it has one (design.md 7.6)
   defp written?(meta), do: Keyword.has_key?(meta, :column)
 
   defp position(meta), do: {line(meta), column(meta)}
