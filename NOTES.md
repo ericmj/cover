@@ -298,7 +298,7 @@ Most of the growth is the probe table: in decimal the `Attr` chunk goes from 13,
 * Before Elixir 1.20, Kernel's `if`, `unless`, `&&`, `||`, `and` and `or` cases carry no `generated: true` even when a macro generated them with `quote generated: true`, so those whose condition the caller passed in are still branch points there. From 1.20 on Elixir marks them and they aren't points.
 
 * A macro expanded in the module that defines it isn't counted, with `--compile-time` too: Elixir expands it, and runs the local functions it calls, from the module's in-memory definitions (`elixir_dispatch.erl:78` and `:183`, `elixir_def:local_for`), never the instrumented beam. A public macro used in its own module and in others counts only the expansions in other modules; its lines show 0 when only its own module uses it. `defmacrop` gets no probes for that reason (design 7.4).
-* With `--compile-time`, every run compiles every file of the project's own apps again. Replacing that needs per-file compile-time counts in Mix's manifest (design 7.5).
+* With `--compile-time`, every run compiles every file of the project's own apps again. Compiling only changed files would need the counts of each compiled file kept apart, and a function that runs at compile time (a helper a macro calls, a function a module body calls) counts with the VM's counters, which are global per module, while the parallel compiler compiles files concurrently, so its counts can't be split by file.
 
 ## Workarounds and the Elixir changes they wait for
 
@@ -308,7 +308,6 @@ Each is marked in the code with a `TODO` naming the design section 7 item:
 * 7.2 (Mix support for instrumenting test tools): the child VM, the separate build path and passing `+JPcover line_counters` to the child's VM (`lib/mix/tasks/cover.ex`).
 * 7.3 (positions for keywords and operands): literal bodies counted on their clause's line (`lib/cover/instrument.ex`).
 * 7.4 (instrumenting definitions before local evaluation): `defmacrop` without probes (`lib/cover/instrument.ex`).
-* 7.5 (compile-time count storage): the full recompile on every `--compile-time` run (`lib/mix/tasks/cover.ex`).
 * 7.6 (marking code a macro generated): the column and `generated: true` checks that decide whether a construct gets a branch point (`lib/cover/instrument.ex`).
 * 7.7 (columns from the macro call): the column check on what a Kernel `if`/`unless`/`&&`/`||`/`and`/`or` branches on (`lib/cover/instrument.ex`).
 

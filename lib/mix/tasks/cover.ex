@@ -243,7 +243,6 @@ defmodule Mix.Tasks.Cover do
   # whether macros get probes (`inputs`), so the project's own apps are
   # recompiled when one of them changes, and on every run with `recompile?`.
   # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
-  # TODO: recompile only stale files once Elixir can store compile-time counts per file (design.md 7.5)
   defp prepare_build(build, config, inputs, recompile?) do
     libs = Path.join(build, "cover_transform")
     ebin = Path.join([libs, "cover_transform", "ebin"])
