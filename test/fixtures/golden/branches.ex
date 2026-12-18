@@ -83,6 +83,13 @@ defmodule Golden.Branches do
     end
   end
 
+  def selector do
+    receive do # br: [1 1] # cov: 2
+      {:left, value} -> id(value) # cov: 1
+      {:right, value} -> id(value) # cov: 1
+    end
+  end
+
   def rescuer(x) do
     try do # br: [2 1 1] # cov: 4
       check(x) # cov: 4
@@ -117,7 +124,7 @@ defmodule Golden.Branches do
   defp check(x) when is_integer(x), do: x # cov: 2
   defp check(_), do: raise(ArgumentError) # cov: 1
 
-  defp id(x), do: x # cov: 34
+  defp id(x), do: x # cov: 36
 end
 
 defmodule Golden.BranchesCalls do
@@ -169,6 +176,10 @@ defmodule Golden.BranchesCalls do
     send(self(), {:msg, 1})
     B.receiver()
     B.receiver()
+    send(self(), {:left, 1})
+    B.selector()
+    send(self(), {:right, 2})
+    B.selector()
     B.rescuer(1)
     B.rescuer(:raise)
     B.rescuer(:throw)

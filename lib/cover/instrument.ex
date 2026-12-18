@@ -854,7 +854,8 @@ defmodule Cover.Instrument do
       if_point(point, fn ->
         specs = for {clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)}
         {clauses, arms} = clause_probes(clauses, specs, point)
-        {after_clauses, after_arms} = clause_probes(after_clauses, [{0, "after"}], point)
+        after_specs = if after_clauses == [], do: [], else: [{0, "after"}]
+        {after_clauses, after_arms} = clause_probes(after_clauses, after_specs, point)
         add_point(seq, point, :receive, arms ++ after_arms)
 
         Enum.map(opts, fn
