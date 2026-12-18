@@ -687,6 +687,78 @@ defmodule Cover.InstrumentTest do
                {32, :or, [{"false", 33}, {"true", 32}]}
              ]
     end
+
+    test "an arm of a -> clause is labelled as written" do
+      {_source, _definitions, _probes, %{points: points}} =
+        instrument_all(
+          """
+          alias String.Chars, as: C
+
+          def conds(x) do
+            cond do
+              not C.impl_for(x) -> id(1)
+              x != :ok -> id(2)
+            end
+          end
+
+          def cases(x) do
+            case x do
+              {:ok, %URI{host: host}} when host != nil -> id(host)
+              [1, 2 | _] -> id(:list)
+              _ -> id(:other)
+            end
+          end
+
+          def fns do
+            fn
+              a, b when a > b -> id(a)
+              _, b -> id(b)
+            end
+          end
+
+          def rescues(x) do
+            try do
+              id(x)
+            rescue
+              e in [ArgumentError, KeyError] -> id(e)
+            catch
+              :thrown -> id(:thrown)
+              :exit, _ -> id(:exit)
+            end
+          end
+          """,
+          []
+        )
+
+      labels =
+        for {_file, line, _, _, arms} <- points, do: {line, for(arm <- arms, do: elem(arm, 0))}
+
+      assert Enum.sort(labels) == [
+               {5, ["not C.impl_for(x)", "x != :ok", "no clause matched"]},
+               {12, ["{:ok, %URI{host: host}} when host != nil", "[1, 2 | _]", "_"]},
+               {20, ["a, b when a > b", "_, b"]},
+               {27, ["completed", "e in [ArgumentError, KeyError]", ":thrown", ":exit, _"]}
+             ]
+    end
+
+    test "an arm of a clause whose file can't be read is labelled with its expanded code" do
+      {_source, _definitions, _probes, %{points: points}} =
+        instrument_all(
+          """
+          @file #{inspect(unit_path("missing.ex"))}
+          def f(x) do
+            case x do
+              y when y != :ok -> id(y)
+              _ -> id(:ok)
+            end
+          end
+          """,
+          []
+        )
+
+      assert [{_file, _line, _column, :case, [{label, _, _, _}, {"_", _, _, _}]}] = points
+      assert label == "y when :erlang.\"/=\"(y, :ok)"
+    end
   end
 
   ## Helpers
@@ -709,8 +781,8 @@ defmodule Cover.InstrumentTest do
     name
   end
 
-  # Compiles `body` as a module of its own, with `id/1` defined after it,
-  # and instruments its definitions. Returns the module source, the
+  # Writes `body` as a module of its own, with `id/1` defined after it, to
+  # its file, compiles it and instruments its definitions. Returns the module source, the
   # instrumented definitions and the probes.
   defp instrument(body, opts) do
     {source, definitions, probes, _branches} = instrument_all(body, opts)
@@ -723,6 +795,8 @@ defmodule Cover.InstrumentTest do
     file = opts[:file] || unit_path("#{inspect(name)}.ex")
     include? = opts[:include?] || fn _tuple, _file -> true end
     source = "defmodule #{inspect(name)} do\n#{body}\n#{@id}\nend\n"
+    File.mkdir_p!(Path.dirname(file))
+    File.write!(file, source)
     {[{^name, binary}], _} = Code.with_diagnostics(fn -> compile_string(source, file) end)
     purge([name])
 

@@ -14,6 +14,8 @@ Kernel's `if`/`unless`/`&&`/`||`/`and`/`or` arrive as `case`. Elixir 1.20 marks 
 
 Arm probes report the `->` (or clause) line and column. A clause of Kernel's `if`/`unless`/`&&`/`||`/`and`/`or` has the caller's line and no column, so its arm reports the line its body starts on, or the clause's line when the body is a literal; an arm without a position reports its point's.
 
+An arm of a `->` clause is labelled with its head as written: when `Cover.Instrument` instruments a module, it parses the `.ex`/`.exs` file a clause with a column comes from, once per module, with `columns: true` and a `literal_encoder`, and finds the written clause by the `{line, column}` of its `->`, which the expanded clause keeps. The label is `Macro.to_string` of the written patterns and guard, with the encoder's blocks removed. A clause without a written match (no column, a template, a file that doesn't parse, a written clause with another number of patterns) and a function clause are labelled with `Macro.to_string` of the expanded head.
+
 | Construct | Point at | Arms | Arms Elixir generates |
 |---|---|---|---|
 | `case` | `case` | each clause | no-match: hidden |

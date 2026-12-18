@@ -42,8 +42,10 @@ defmodule Cover.TestHelpers do
   def erl_compiler_options, do: :persistent_term.get({__MODULE__, :erl_compiler_options})
 
   @doc """
-  The directory whose files the transform instruments in the test VM. No file
-  is written there: sources are compiled from strings with a path in it.
+  The directory whose files the transform instruments in the test VM.
+  Sources are compiled from strings with a path in it, and
+  compile_string_instrumented/2 also writes them there, where
+  `Cover.Instrument` reads the clauses as written.
   Expanded, as `Cover.Instrument` expands the files of `location: :keep`
   clauses: on Windows that lowercases the drive letter of
   `System.tmp_dir!/0` and turns its backslashes into forward slashes.
@@ -84,11 +86,15 @@ defmodule Cover.TestHelpers do
   end
 
   @doc """
-  Compiles `source` as `instrumented_path(name)` and creates the own counters
-  of its modules, as Cover.start/2 does. Returns the compiled modules.
+  Writes `source` to `instrumented_path(name)`, compiles it as that file and
+  creates the own counters of its modules, as Cover.start/2 does. Returns the
+  compiled modules.
   """
   def compile_string_instrumented(source, name) do
-    modules = source |> compile_string(instrumented_path(name)) |> Enum.map(&elem(&1, 0))
+    file = instrumented_path(name)
+    File.mkdir_p!(Path.dirname(file))
+    File.write!(file, source)
+    modules = source |> compile_string(file) |> Enum.map(&elem(&1, 0))
     Enum.each(modules, &Cover.Collect.reset_own/1)
     modules
   end

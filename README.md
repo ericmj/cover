@@ -319,6 +319,12 @@ A point needs at least two arms. `!`, `!!`, guards and `for` filters aren't
 points, and the clauses Elixir adds for a failed match (a `case` without a
 matching clause, `and` on a non-boolean) have no arm.
 
+An arm of a clause is labelled with its patterns and guard. For a `->`
+clause they're printed as you wrote them, read from the source file; a
+clause a macro generates, a clause in a template and a function clause are
+printed from the expanded code, with aliases and operators expanded
+(`:erlang.is_atom(x)`).
+
 With `counts: true` (the default), the VM counts a branch probe natively
 when it's the only probe of its module on its line. Other branch probes
 are counted with `:counters` of the module's own, which costs more per

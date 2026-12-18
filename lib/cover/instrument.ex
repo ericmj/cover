@@ -54,6 +54,13 @@ defmodule Cover.Instrument do
   #
   # Clauses Elixir generates for a failed match (a `case` without a
   # matching clause, `and`/`or` on a non-boolean) get no arm.
+  #
+  # An arm of a `->` clause is labelled with its patterns and guard as they
+  # are written in the source file, which is parsed once per module when a
+  # clause needs it. The expanded clause has the position of its `->`, which
+  # finds it among the written clauses. A clause that isn't found there (one
+  # a macro generated, one in a template, a file that doesn't parse) is
+  # labelled with its expanded code.
 
   @marker :cover_probe
 
@@ -77,6 +84,7 @@ defmodule Cover.Instrument do
     Process.put({__MODULE__, :probes}, {0, []})
     Process.put({__MODULE__, :removed}, MapSet.new())
     Process.put({__MODULE__, :branches}, %{count: 0, probes: [], points: [], seq: 0})
+    Process.put({__MODULE__, :sources}, %{})
 
     try do
       definitions =
@@ -103,6 +111,7 @@ defmodule Cover.Instrument do
       Process.delete({__MODULE__, :removed})
       Process.delete({__MODULE__, :branches})
       Process.delete({__MODULE__, :file})
+      Process.delete({__MODULE__, :sources})
     end
   end
 
@@ -820,9 +829,7 @@ defmodule Cover.Instrument do
     # last one is a truthy atom.
     no_match? = not (is_atom(last) and last not in [false, nil])
 
-    specs =
-      for {{:->, _, [[condition], _]}, index} <- Enum.with_index(original),
-          do: {index, label(condition)}
+    specs = for {clause, index} <- Enum.with_index(original), do: {index, clause_label(clause)}
 
     if length(specs) + if(no_match?, do: 1, else: 0) < 2 do
       clauses
@@ -1009,12 +1016,19 @@ defmodule Cover.Instrument do
     {clauses, arms}
   end
 
-  defp clause_label({:->, _meta, [[{:when, _, args}], _body]}) do
+  defp clause_label({:->, meta, [head, _body]}) do
+    case source_clause(meta, head) do
+      {source_head, _source_body} -> head_label(unencode(source_head))
+      nil -> head_label(head)
+    end
+  end
+
+  defp head_label([{:when, _, args}]) do
     {patterns, [guard]} = Enum.split(args, -1)
     Enum.map_join(patterns, ", ", &label/1) <> " when " <> label(guard)
   end
 
-  defp clause_label({:->, _meta, [patterns, _body]}), do: Enum.map_join(patterns, ", ", &label/1)
+  defp head_label(patterns), do: Enum.map_join(patterns, ", ", &label/1)
 
   # Labels are printed on one line.
   defp label(ast), do: ast |> Macro.to_string() |> String.replace(~r/\s*\n\s*/, " ")
@@ -1071,6 +1085,84 @@ defmodule Cover.Instrument do
 
   # A branch probe that fires after `ast` is evaluated, returning its value.
   defp branch_after(id, line, ast), do: {{:., [], [@marker, :branch]}, [line: line], [id, ast]}
+
+  ## Source
+
+  # The written `->` clause, as `{head, body}`, at the position of the
+  # expanded clause with `meta` and `head` in the current file, or nil. A
+  # written clause with another number of patterns is another clause,
+  # except that Elixir gives a `catch` clause with one pattern the kind
+  # `:throw` as its first.
+  defp source_clause(meta, head) do
+    with {line, column} when line != nil and column != nil <- position(meta),
+         %{{^line, ^column} => {source_head, _} = clause} <- source_clauses(),
+         true <- same_arity?(patterns(source_head), patterns(head)) do
+      clause
+    else
+      _ -> nil
+    end
+  end
+
+  defp patterns([{:when, _, args}]), do: Enum.drop(args, -1)
+  defp patterns(patterns), do: patterns
+
+  defp same_arity?([_written], [:throw, _expanded]), do: true
+  defp same_arity?(written, expanded), do: length(written) == length(expanded)
+
+  # The `->` clauses of the current file by `{line, column}` of their `->`,
+  # parsed at most once per module. Literals are parsed into blocks with a
+  # position, as the formatter does, so a literal body has a line. Only
+  # Elixir source files are parsed: templates compile from another syntax.
+  defp source_clauses do
+    file = Process.get({__MODULE__, :file})
+    sources = Process.get({__MODULE__, :sources})
+
+    case sources do
+      %{^file => clauses} ->
+        clauses
+
+      %{} ->
+        clauses = parse_clauses(file)
+        Process.put({__MODULE__, :sources}, Map.put(sources, file, clauses))
+        clauses
+    end
+  end
+
+  defp parse_clauses(file) do
+    opts = [
+      columns: true,
+      emit_warnings: false,
+      file: file,
+      literal_encoder: &{:ok, {:__block__, &2, [&1]}}
+    ]
+
+    with true <- is_binary(file) and Path.extname(file) in [".ex", ".exs"],
+         {:ok, source} <- File.read(file),
+         {:ok, ast} <- Code.string_to_quoted(source, opts) do
+      ast
+      |> Macro.prewalker()
+      |> Enum.reduce(%{}, fn
+        {:->, meta, [head, body]}, clauses when is_list(head) ->
+          Map.put(clauses, position(meta), {head, body})
+
+        _ast, clauses ->
+          clauses
+      end)
+    else
+      _ -> %{}
+    end
+  end
+
+  # Removes the blocks the literal encoder wraps literals in.
+  defp unencode(ast) do
+    Macro.postwalk(ast, fn
+      {:__block__, _meta, [literal]} when not is_tuple(literal) or tuple_size(literal) == 2 ->
+        literal
+
+      other ->
+        other
+    end)
+  end
 
   ## Positions
 
