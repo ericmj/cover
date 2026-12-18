@@ -52,9 +52,9 @@ defmodule Mix.Tasks.Cover do
 
   ## Branch counters
 
-  The VM counts a probe natively when it's the only probe of its module on
-  its line number. Other branch probes count with counters of the module's
-  own (`:counters`).
+  With `counts: true` (the default), the VM counts a probe natively when
+  it's the only probe of its module on its line number. Other branch
+  probes count with counters of the module's own (`:counters`).
 
   ## Partitions
 
