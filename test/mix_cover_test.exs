@@ -641,6 +641,74 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
   end
 end
 
+defmodule Mix.Tasks.CoverTest.CompileTime do
+  use Cover.MixCase, async: true
+
+  # Cover.CollectTest checks that the counters keep their counts, and
+  # Cover.InstrumentTest which macros get probes.
+  test "counts macros and calls made while compiling with --compile-time" do
+    dir = copy_project()
+    {output, status} = mix(dir, ["cover", "--compile-time", "--exclude", "fail"])
+    assert status == 0, output
+    assert_compile_time_counts(dir)
+
+    # Each run compiles the project's files again, so the counts don't
+    # depend on which files changed.
+    {output, status} = mix(dir, ["cover", "--compile-time", "--exclude", "fail"])
+    assert status == 0, output
+    assert output =~ ~r/Compiling \d+ files \(\.ex\)/
+    assert_compile_time_counts(dir)
+
+    # Without the flag, the project is compiled again without probes in
+    # macros.
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    assert output =~ ~r/Compiling \d+ files \(\.ex\)/
+
+    assert source_lines(report(dir, Sample.Macros), 2..3) == [
+             "        |    defmacro double(x) do",
+             "        |      quote do: unquote(x) * 2"
+           ]
+
+    assert source_lines(report(dir, Sample.Helper), 3..3) == ["     0..|      x * 2"]
+    assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == []
+  end
+
+  defp assert_compile_time_counts(dir) do
+    # Sample.UsesMacros expands double/1 twice and triple/1 once.
+    assert source_lines(report(dir, Sample.Macros), 2..3) == [
+             "        |    defmacro double(x) do",
+             "     2..|      quote do: unquote(x) * 2"
+           ]
+
+    # The expansion of triple/1 in its own module and the private macro run
+    # from the module's in-memory definitions, never the instrumented beam.
+    assert source_lines(report(dir, Sample.LocalMacros), 8..18) == [
+             "        |    defmacro triple(x) do",
+             "     1..|      tripled = quote(do: unquote(x) * 3)",
+             "     1..|      if is_integer(x), do: x * 3, else: tripled",
+             "        |    end",
+             "        |  ",
+             "        |    defmacrop halve(x) do",
+             "        |      quote do: div(unquote(x), 2)",
+             "        |    end",
+             "        |  ",
+             "     0..|    def sixfold(x), do: triple(x) * 2",
+             "     0..|    def half(x), do: halve(x)"
+           ]
+
+    # Arms are counted while compiling too: Sample.UsesMacros passes a
+    # variable.
+    assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == [[0, 1]]
+
+    # Sample.Constants calls Sample.Helper.double/1 to compute a module
+    # attribute.
+    assert source_lines(report(dir, Sample.Helper), 3..3) == ["     1..|      x * 2"]
+  end
+
+  defp report(dir, module), do: File.read!(Path.join(dir, "cover/#{module}.txt"))
+end
+
 defmodule Mix.Tasks.CoverTest.Umbrella do
   use Cover.MixCase, async: true
 

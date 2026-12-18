@@ -35,9 +35,12 @@ defmodule Cover do
     dependency_dirs = dependency_dirs(Mix.Project.deps_paths(), File.cwd!())
 
     # Counts from compiling (macros, module attributes, module bodies) depend
-    # on which files this run recompiled, so they're reset. The instrumented
-    # modules are then loaded, running their `@on_load`, before the tests.
-    Cover.Collect.start(compile_path, consolidation_path)
+    # on which files this run recompiled, so they're reset, unless
+    # `mix cover --compile-time` recompiled every file to count them. The
+    # instrumented modules are then loaded, running their `@on_load`, before
+    # the tests.
+    reset? = System.get_env("COVER_COMPILE_TIME") != "true"
+    Cover.Collect.start(compile_path, consolidation_path, reset?)
 
     # In an umbrella, `mix cover` sets COVER_EXPORT and writes one report (or
     # export) for all children once their tests have run. `mix test` sets

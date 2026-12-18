@@ -61,7 +61,8 @@ defmodule Cover.Instrument do
   Instruments `definitions` (the `definitions` of an `elixir_v1` debug info
   map). `file` is the module's source file. `include?.(name_arity, file)`
   decides whether a definition is instrumented, where `file` is the file its
-  code comes from (another file under `location: :keep`).
+  code comes from (another file under `location: :keep`). `macros?` decides
+  whether `defmacro` definitions are instrumented; `defmacrop` never is.
 
   Returns `{definitions, probes, branches}`. `probes` are the line probes as
   `[{id, file, line}]` in id order. `branches` is
@@ -72,13 +73,18 @@ defmodule Cover.Instrument do
   `{label, line, column, source}`, where `source` is `{:probe, id}` or
   `{:derived, reach_id, [id]}` with branch probe ids.
   """
-  def definitions(definitions, file, include?) do
+  def definitions(definitions, file, include?, macros?) do
     Process.put({__MODULE__, :probes}, {0, []})
     Process.put({__MODULE__, :removed}, MapSet.new())
     Process.put({__MODULE__, :branches}, %{count: 0, probes: [], points: [], seq: 0})
 
     try do
-      definitions = Enum.map(definitions, &definition(&1, file, include?))
+      definitions =
+        Enum.map(definitions, fn
+          {_tuple, :defmacro, _meta, _clauses} = definition when not macros? -> definition
+          definition -> definition(definition, file, include?)
+        end)
+
       {_count, probes} = Process.get({__MODULE__, :probes})
 
       {definitions, probes} =
@@ -140,10 +146,11 @@ defmodule Cover.Instrument do
 
   defp renumber(ast, _ids), do: ast
 
-  # Macros run at compile time; their counts belong to compile-time coverage.
-  defp definition({_tuple, kind, _meta, _clauses} = definition, _file, _include?)
-       when kind in [:defmacro, :defmacrop],
-       do: definition
+  # A private macro is only expanded in its own module, from the module's
+  # in-memory definitions, so its probes would never count.
+  # TODO: instrument it once Elixir can instrument definitions before local evaluation (design.md 7.4)
+  defp definition({_tuple, :defmacrop, _meta, _clauses} = definition, _file, _include?),
+    do: definition
 
   # Elixir generates the whole body of __struct__/0,1, struct literals never
   # call them at runtime, and the compiler may run them from the module's

@@ -434,6 +434,33 @@ defmodule Cover.InstrumentTest do
       """)
     end
 
+    test "private macros, also with macros: true" do
+      # With macros: true, public macros get probes like functions, with a
+      # branch point for their clauses.
+      body = """
+      defmacro m(:double, x) do
+        quote do: unquote(x) * 2 # probe
+      end
+
+      defmacro m(:triple, x) do
+        y = x # probe
+        quote do: unquote(y) * 3 # probe
+      end
+
+      defmacrop p(x) do
+        quote do: unquote(x) * 2
+      end
+
+      def f(x), do: p(x) # probe
+      """
+
+      assert_probes(body, macros: true)
+      {_source, _definitions, _probes, branches} = instrument_all(body, macros: true)
+
+      assert [{_file, 2, 10, :def, [{"m(:double, x)", 2, 10, _}, {"m(:triple, x)", 6, 10, _}]}] =
+               branches.points
+    end
+
     test "clauses generated for default arguments" do
       # f/1 only calls f/2. A `super` the user writes keeps its probe.
       {definitions, _probes} =
@@ -473,7 +500,7 @@ defmodule Cover.InstrumentTest do
           id(x) # probe
         end
         """,
-        fn {name, _arity}, _file -> name != :f end
+        include?: fn {name, _arity}, _file -> name != :f end
       )
     end
   end
@@ -630,15 +657,17 @@ defmodule Cover.InstrumentTest do
     {:ok, %{definitions: definitions, file: ^file}} =
       backend.debug_info(:elixir_v1, name, data, [])
 
-    {definitions, probes, branches} = Cover.Instrument.definitions(definitions, file, include?)
+    {definitions, probes, branches} =
+      Cover.Instrument.definitions(definitions, file, include?, Keyword.get(opts, :macros, false))
+
     {source, definitions, probes, branches}
   end
 
   # Asserts that the lines with probes in the module's own file, apart from
   # `id/1`'s, are the lines marked `# probe` or `# probes: N`. Returns the
   # instrumented definitions and the probes.
-  defp assert_probes(body, include? \\ nil) do
-    {source, definitions, probes} = instrument(body, include?: include?)
+  defp assert_probes(body, opts \\ []) do
+    {source, definitions, probes} = instrument(body, opts)
     lines = String.split(source, "\n")
     text = &String.trim(Enum.at(lines, &1 - 1))
 

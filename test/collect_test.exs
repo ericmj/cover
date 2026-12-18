@@ -322,7 +322,7 @@ defmodule Cover.CollectTest do
     end
   end
 
-  describe "start/2" do
+  describe "start/3" do
     test "sets the counters of the loaded modules to zero" do
       dir = Path.join(System.tmp_dir!(), "cover_reset_#{System.unique_integer([:positive])}")
       File.mkdir_p!(dir)
@@ -350,8 +350,36 @@ defmodule Cover.CollectTest do
       # A module without probes is loaded without coverage, and resetting
       # it would raise.
       assert :erlang.module_loaded(macros)
-      assert Cover.Collect.start(dir, Path.join(dir, "consolidated")) == :ok
+      assert Cover.Collect.start(dir, Path.join(dir, "consolidated"), true) == :ok
       assert Cover.Collect.module(counted).files == %{file => %{2 => 0}}
+    end
+
+    test "keeps the counts without reset and creates the missing own counters" do
+      dir = Path.join(System.tmp_dir!(), "cover_keep_#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      counted = name("Counted")
+
+      write_beams(
+        dir,
+        compile_instrumented("""
+        defmodule #{inspect(counted)} do
+          def run(x), do: if(x, do: :yes, else: :no)
+        end
+        """)
+      )
+
+      # The arms share the line with its line probe, so they're counted by
+      # own counters, which don't exist before start/3: the first run's arm
+      # is dropped.
+      file = instrumented_path("#{inspect(counted)}.ex")
+      counted.run(true)
+      assert Cover.Collect.start(dir, Path.join(dir, "consolidated"), false) == :ok
+      counted.run(false)
+
+      %{files: files, branches: %{^file => [%{arms: arms}]}} = Cover.Collect.module(counted)
+      assert files == %{file => %{2 => 2}}
+      assert Enum.map(arms, & &1.count) |> Enum.sort() == [0, 1]
     end
   end
 

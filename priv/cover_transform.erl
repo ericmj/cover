@@ -13,7 +13,7 @@
 %%
 %% TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 -module(cover_transform).
--export([parse_transform/2, included/1, config/0]).
+-export([parse_transform/2, included/1, config/0, compile_time/0]).
 
 -define(ATTRIBUTE, cover_probes).
 
@@ -72,6 +72,11 @@ config() ->
         Config ->
             Config
     end.
+
+%% COVER_COMPILE_TIME is set by `mix cover --compile-time`, which gives
+%% macros probes.
+compile_time() ->
+    os:getenv("COVER_COMPILE_TIME") =:= "true".
 
 %% The separator of ERL_LIBS, which `mix cover` joins COVER_EXCLUDE with.
 separator() ->

@@ -109,6 +109,33 @@ tests of its own app: calls from another app's tests aren't counted, as
 with `mix test --cover`. In a partitioned run the root exports the results
 of all children, and `mix cover.report` runs at the root.
 
+### Compile-time coverage
+
+By default Cover sets the counters to zero before the tests run, so calls
+made while the project compiled (module bodies, module attributes, macros)
+aren't counted, and macros get no probes, so their lines aren't executable.
+`--compile-time` counts them:
+
+```console
+mix cover --compile-time
+```
+
+Public macros (`defmacro`) then get probes, and the counts include
+everything that ran while compiling. `mix cover` compiles the project's own
+apps again on every run with the flag, so the counts don't depend on which
+files changed since the last run. Turning the flag on or off also
+recompiles them. Dependencies aren't recompiled.
+
+A macro expanded in the module that defines it runs from that module's
+definitions in memory, not from the instrumented module, so that expansion
+and the local functions it calls aren't counted. A public macro used both
+in its own module and in others counts only the expansions in other
+modules. `defmacrop` can only be expanded in its own module and gets no
+probes.
+
+In a partitioned run each partition compiles the project, so
+`mix cover.report` adds up the compile-time counts of every partition.
+
 ## Configuration
 
 Cover reads these options from `test_coverage` in `mix.exs`:
@@ -295,9 +322,11 @@ condition the caller passed in, are also points before Elixir 1.20. An
 
 ## Limitations
 
-* Macros, default-argument clauses, unreachable private functions and
-  `__struct__/0,1` get no probes, so a `defstruct` line isn't executable
-  and code that runs at compile time isn't counted.
+* Default-argument clauses, unreachable private functions and
+  `__struct__/0,1` get no probes, so a `defstruct` line isn't executable.
+  Macros get no probes and code that runs at compile time isn't counted
+  unless you pass `--compile-time`. With it, a macro expanded in its own
+  module isn't counted, and `defmacrop` gets no probes.
 * A clause whose body is a literal (`-> :ok`, `else: :default`) is counted
   on the clause's line.
 * Erlang modules, modules compiled without debug info and modules whose

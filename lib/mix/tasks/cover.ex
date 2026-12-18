@@ -6,10 +6,11 @@ defmodule Mix.Tasks.Cover do
   @moduledoc """
   Runs `mix test --cover` with Cover's instrumentation.
 
-      mix cover [test arguments]
+      mix cover [--compile-time] [test arguments]
 
-  Arguments are passed to `mix test`. The project must use Cover as its
-  coverage tool (`test_coverage: [tool: Cover]`).
+  Arguments other than `--compile-time` are passed to `mix test`. The
+  project must use Cover as its coverage tool
+  (`test_coverage: [tool: Cover]`).
 
   The tests run in a child OS process with:
 
@@ -56,6 +57,29 @@ defmodule Mix.Tasks.Cover do
   it's the only probe of its module on its line number. Other branch
   probes count with counters of the module's own (`:counters`).
 
+  ## Compile-time coverage
+
+  By default the counters are set to zero before the tests run, so calls
+  made while the project compiled (module bodies, module attributes, macros)
+  aren't counted, and macros get no probes, so their lines aren't
+  executable.
+
+  With `--compile-time`, public macros (`defmacro`) get probes and the
+  counters keep the calls made while compiling. The project's own apps,
+  not their deps, are compiled again on every run, so the counts don't
+  depend on which files changed since the last one. Turning the flag on or
+  off also recompiles them.
+
+  A macro expanded in the module that defines it runs from that module's
+  definitions in memory, not from the instrumented module, so that
+  expansion and the local functions it calls aren't counted. A public macro
+  used both in its own module and in others counts only the expansions in
+  other modules. `defmacrop` can only be expanded in its own module and
+  gets no probes.
+
+  In a partitioned run, each partition compiles the project, so
+  `mix cover.report` adds up the compile-time counts of every partition.
+
   ## Partitions
 
   As with `mix test --cover`, a run with `--partitions` and
@@ -92,11 +116,12 @@ defmodule Mix.Tasks.Cover do
 
     root = File.cwd!()
     opts = config[:test_coverage] || []
+    {compile_time?, args} = {"--compile-time" in args, List.delete(args, "--compile-time")}
     # `counts: false` stores one byte per probe instead of a shared counter,
     # which CPU-bound code run by many processes at once contends on.
     mode = if Keyword.get(opts, :counts, true), do: "line_counters", else: "line"
     build = Path.join(Mix.Project.build_path(), "cover")
-    libs = prepare_build(build, config, [mode])
+    libs = prepare_build(build, config, [mode, to_string(compile_time?)], compile_time?)
     export = if Mix.Project.umbrella?(config), do: Path.join(build, "cover_export")
 
     if export do
@@ -116,7 +141,8 @@ defmodule Mix.Tasks.Cover do
       {"ERL_LIBS", join_env(System.get_env("ERL_LIBS"), libs, path_separator())},
       {"COVER_ROOT", root},
       {"COVER_EXCLUDE", Enum.join(excludes(build, config), path_separator())},
-      {"COVER_EXPORT", export}
+      {"COVER_EXPORT", export},
+      {"COVER_COMPILE_TIME", to_string(compile_time?)}
       | flag_env
     ]
 
@@ -207,21 +233,25 @@ defmodule Mix.Tasks.Cover do
   # The transform is compiled into its own library directory, which the
   # child VM gets in ERL_LIBS, and copied into the build's lib directory,
   # which Mix passes as ERL_LIBS to rebar3 when it compiles Erlang deps.
-  # Instrumented beams depend on Cover's version and the coverage mode
-  # (`inputs`), so the project's own apps are recompiled when one of them
-  # changes.
+  # Instrumented beams depend on Cover's version, the coverage mode and
+  # whether macros get probes (`inputs`), so the project's own apps are
+  # recompiled when one of them changes, and on every run with `recompile?`.
   # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
-  defp prepare_build(build, config, inputs) do
+  # TODO: recompile only stale files once Elixir can store compile-time counts per file (design.md 7.5)
+  defp prepare_build(build, config, inputs, recompile?) do
     libs = Path.join(build, "cover_transform")
     ebin = Path.join([libs, "cover_transform", "ebin"])
     build_ebin = Path.join([build, "lib", "cover_transform", "ebin"])
     stamp = Path.join(build, ".cover_stamp")
     source = Application.app_dir(:cover, "priv/cover_transform.erl")
     digest = digest(source, inputs)
+    stale? = File.read(stamp) != {:ok, digest}
 
-    if File.read(stamp) != {:ok, digest} do
+    if stale? or recompile? do
       for app <- project_apps(config), do: File.rm_rf!(Path.join([build, "lib", to_string(app)]))
+    end
 
+    if stale? do
       for dir <- [libs, Path.dirname(build_ebin)], do: File.rm_rf!(dir)
       File.mkdir_p!(ebin)
       File.mkdir_p!(build_ebin)

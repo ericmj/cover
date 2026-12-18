@@ -145,7 +145,7 @@ A line's count is the number of times execution entered it. This goes beyond the
 * A `case` whose own line comes after its subject's first line (the operator line of a multi-line `&&`/`||`) counts that line once the subject is evaluated. This means `end || id(x)` counts every time the `||` runs, the same as `x || id(x)` on one line (README 2.6); README 3.1 item 4 had called that a false positive. It was needed to count a line once per evaluation when `&&`/`||` nest on one line.
 * A probe is skipped when an earlier probe on the same path counted its line. When a probe that runs on every path lands on a line that an earlier branch may have counted, the earlier branch's probe is removed. A probe inside a branch never removes earlier ones, so a line that ran is never reported as 0. The cost is that a line can be counted twice in one evaluation when it has probes in two branches at different nesting levels; the generative test didn't produce such a case after the fixes.
 * The clause of `||` and `&&` that passes the left operand through (a body that is Kernel's variable) gets no probe. A body that is another macro's variable gets one: derived `Phoenix.Param` and credo's `use Credo.CLI.Command` generate functions like `def init(exec), do: exec`.
-* Macros, default-argument clauses and unreachable functions get no probes.
+* Macros (unless `mix cover --compile-time`), default-argument clauses and unreachable functions get no probes.
 
 With these rules a line's count is a sum over its probes, which stays correct on OTP without PR 12444, where adjacent probes on one line share a counter.
 
@@ -211,6 +211,17 @@ An export is `term_to_binary` of the collected results (`%{modules: ..., not_ins
 `mix cover.report` reads every `*.cover` in the output directory, sums counts per `{module, file, line}` and arm counts per `{module, file, point index}`, takes the union of the not-instrumented lists, and writes the report with the project's `test_coverage` options, threshold included, as `mix test.coverage` does. Before merging, it compares the digest of every file across exports and stops with `Can't merge the coverage exports <a> and <b>: they were made from different versions of <file>` when one differs: line numbers of different versions don't match, so their counts can't be summed. With the same digests, it also compares the branch points of each module and file, everything but the counts, and stops with `Can't merge the coverage exports <a> and <b>: they list different branch points of <module> in <file>, so they were made by different versions of Cover` when they differ, because arms are summed by position in the list. An export whose `version` isn't 2 stops it with a message to run `mix cover` again. `cover/cover.etf` is `%{version: 2, modules: modules}`, each module with `branches`. In an umbrella it runs at the root and reads the root's output directory; `mix test.coverage` reads each child's instead, because Mix's children export to their own directories. With no exports it stops with an error (exit status 1); `mix test.coverage` prints an error and exits 0, which would let a CI job whose exports didn't arrive pass the threshold without a report.
 
 The digests compare sources between exports only. The text report reads the source files when `mix cover.report` runs, so editing a file after the runs misaligns its report without an error. Exports store source paths relative to the project root and `mix cover.report` expands them against its own directory, so partitions that ran in checkouts at different paths merge.
+
+## Compile-time coverage (M3)
+
+`mix cover --compile-time` (design 6, M3, and decisions 4, 5 and 7) removes the flag from the arguments it passes to `mix test` and sets `COVER_COMPILE_TIME=true` for the child. With it:
+
+* `Cover.Instrument` gives `defmacro` definitions probes like functions, including a `:def` branch point for a macro with several clauses. `defmacrop` never gets probes.
+* `Cover.start/2` doesn't reset the native counters or zero the own counters, so the counts include everything that ran since the child VM started: module bodies, module attributes, macros and the functions they call.
+* The transform creates each module's own counters when it builds the probe table, before the module is loaded, so branch arms counted by own counters include calls made while compiling. Without that, `__cover_hit__` drops hits until `Cover.start/2` creates the counters, and every arm of a macro's `if` reported 0 while its lines were covered.
+* `mix cover` removes the build directories of the project's own apps on every run, so Mix compiles every file again. The parallel compiler makes a file wait until a module it needs at compile time is compiled and loaded, and the module it loads is the instrumented one, so a full compile counts the same calls each time. The flag is one of the build stamp's inputs, so a run without it after one with it compiles the apps again without probes in macros.
+
+Checked with `test/fixtures/project` (Elixir 1.20.5, OTP 29.2): `Sample.UsesMacros` expands `Sample.Macros.double/1` twice and `Sample.LocalMacros.triple/1` once, so their body lines count 2 and 1. `Sample.LocalMacros.sixfold/1`, which expands `triple/1` in its own module, doesn't add to it. `Sample.Helper.double/1`, called to compute `Sample.Constants`'s module attribute, counts 1 (0 without the flag). Two runs with the flag give the same counts, and a run without it reports the macro lines as not executable.
 
 ## Branch coverage (M2): instrumentation and measurements
 
@@ -286,6 +297,10 @@ Most of the growth is the probe table: in decimal the `Attr` chunk goes from 13,
 * Code that is parsed without columns has no branch points for its `case`, `cond`, `with`, `receive`, `try` and multi-clause `fn`, because without a column it can't be told apart from `quote` output. phoenix_live_view parses HEEx `{...}` expressions and attribute values that way (`Code.string_to_quoted!` without `columns: true`; block expressions like `<%= case x do %>` do get columns), so `class={case @status do ... end}` has no point, and neither has an `if` there. A project whose `elixirc_options: [parser_options: ...]` leaves out `columns: true` has no such points anywhere. hexpm has two such HEEx expressions (`sso/authorize.html.heex:27`, `members_tab.ex:207`). Fixing it needs Elixir to mark the code macros generate (design 7.6); then a missing column wouldn't matter.
 * Before Elixir 1.20, Kernel's `if`, `unless`, `&&`, `||`, `and` and `or` cases carry no `generated: true` even when a macro generated them with `quote generated: true`, so those whose condition the caller passed in are still branch points there. From 1.20 on Elixir marks them and they aren't points.
 
+* A macro expanded in the module that defines it isn't counted, with `--compile-time` too: Elixir expands it, and runs the local functions it calls, from the module's in-memory definitions (`elixir_dispatch.erl:78` and `:183`, `elixir_def:local_for`), never the instrumented beam. A public macro used in its own module and in others counts only the expansions in other modules; its lines show 0 when only its own module uses it. `defmacrop` gets no probes for that reason (design 7.4).
+* With `--compile-time`, every run compiles every file of the project's own apps again. Replacing that needs per-file compile-time counts in Mix's manifest (design 7.5).
+* With `--compile-time` in a partitioned run, each partition compiles the project and exports its compile-time counts, so `mix cover.report` adds them up once per partition: with two partitions, `Sample.Macros.double/1`'s body line counts 4 and `Sample.Helper.double/1`'s line 2. Whether a line is covered isn't affected.
+
 ## Workarounds and the Elixir changes they wait for
 
 Each is marked in the code with a `TODO` naming the design section 7 item:
@@ -293,6 +308,8 @@ Each is marked in the code with a `TODO` naming the design section 7 item:
 * 7.1 (supported instrumentation hook): the parse transform (`priv/cover_transform.erl`), the second-call check, re-translation through `debug_info(erlang_v1, ...)` (`lib/cover/transform.ex`), the build preparation for `ERL_LIBS` and rebar3 (`lib/mix/tasks/cover.ex`), and the tests overriding Elixir's cached `ERL_COMPILER_OPTIONS` (`test/support/helpers.ex`).
 * 7.2 (Mix support for instrumenting test tools): the child VM, the separate build path and passing `+JPcover line_counters` to the child's VM (`lib/mix/tasks/cover.ex`).
 * 7.3 (positions for keywords and operands): literal bodies counted on their clause's line (`lib/cover/instrument.ex`).
+* 7.4 (instrumenting definitions before local evaluation): `defmacrop` without probes (`lib/cover/instrument.ex`).
+* 7.5 (compile-time count storage): the full recompile on every `--compile-time` run (`lib/mix/tasks/cover.ex`).
 * 7.6 (marking code a macro generated): the column and `generated: true` checks that decide whether a construct gets a branch point (`lib/cover/instrument.ex`).
 * 7.7 (columns from the macro call): the column check on what a Kernel `if`/`unless`/`&&`/`||`/`and`/`or` branches on (`lib/cover/instrument.ex`).
 

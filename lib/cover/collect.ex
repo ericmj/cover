@@ -55,7 +55,8 @@ defmodule Cover.Collect do
   Sets the counters of every loaded, instrumented module whose beam is in
   `compile_path` to zero, creates (or sets to zero) the own counters of
   every instrumented module there (design-m2.md 3.2), and then loads the
-  instrumented modules that aren't loaded.
+  instrumented modules that aren't loaded. With `reset?` false, the
+  counters keep their counts and only missing own counters are created.
 
   Loading them before the tests, as `:cover` does, keeps their instrumented
   code when a test later puts a directory with other beams of the same
@@ -64,17 +65,18 @@ defmodule Cover.Collect do
   `@on_load` function fails for example, is loaded again when it's first
   called, as it would be without this.
   """
-  def start(compile_path, consolidation_path) do
+  def start(compile_path, consolidation_path, reset?) do
     modules =
       for {module, beam} <- beams(compile_path, consolidation_path),
           {:ok, table} <- [table(module, beam)] do
         # A module without native probes (only macros, for example) is loaded
         # without coverage, and code:reset_coverage/1 rejects it.
-        if :erlang.module_loaded(module) and :code.get_coverage_mode(module) != :none do
+        if reset? and :erlang.module_loaded(module) and
+             :code.get_coverage_mode(module) != :none do
           :code.reset_coverage(module)
         end
 
-        reset_own(module, table)
+        reset_own(module, table, reset?)
         module
       end
 
@@ -89,20 +91,27 @@ defmodule Cover.Collect do
   """
   def reset_own(module) do
     {:ok, table} = table(module, nil)
-    reset_own(module, table)
+    reset_own(module, table, true)
   end
 
+  @doc """
+  Creates the own counters of `module` from the `own_count` and `hash` of its
+  probe table, or sets existing ones to zero when `reset?`.
+  """
   # A new key doesn't make the VM scan every process, as replacing one does,
   # so an existing key's counters are set to zero instead.
-  defp reset_own(_module, %{own_count: 0}), do: :ok
+  def reset_own(_module, %{own_count: 0}, _reset?), do: :ok
 
-  defp reset_own(module, %{own_count: count, hash: hash}) do
+  def reset_own(module, %{own_count: count, hash: hash}, reset?) do
     key = {Cover, module, hash}
 
     case :persistent_term.get(key, nil) do
       nil -> :persistent_term.put(key, :counters.new(count, [:write_concurrency]))
-      ref -> for i <- 1..count, do: :counters.put(ref, i, 0)
+      ref when reset? -> for i <- 1..count, do: :counters.put(ref, i, 0)
+      _ref -> :ok
     end
+
+    :ok
   end
 
   @doc """

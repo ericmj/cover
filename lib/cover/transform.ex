@@ -56,10 +56,20 @@ defmodule Cover.Transform do
     # no probes and their lines are not executable.
     unreachable = Map.get(map, :unreachable, [])
     include? = fn tuple, file -> tuple not in unreachable and :cover_transform.included(file) end
-    {definitions, probes, branches} = Cover.Instrument.definitions(definitions, file, include?)
+    compile_time? = :cover_transform.compile_time()
+
+    {definitions, probes, branches} =
+      Cover.Instrument.definitions(definitions, file, include?, compile_time?)
 
     native = native_branches()
     {table, markers} = table(file, probes, branches, native)
+
+    # With `mix cover --compile-time`, the own counters exist before the
+    # module is loaded, so they count the calls made while compiling.
+    if compile_time? do
+      {_version, _files, _probes, _points, own_count, hash} = table
+      Cover.Collect.reset_own(module, %{own_count: own_count, hash: hash}, false)
+    end
 
     functions =
       instrumented_functions(module, %{map | definitions: definitions}, specs, markers)
@@ -222,8 +232,9 @@ defmodule Cover.Transform do
   #         Ref -> counters:add(Ref, I, 1)
   #     end.
   #
-  # Cover.start/2 creates the counters before the tests. Until then, and
-  # when the module was recompiled with a different table, hits are dropped.
+  # Cover.start/2 creates the counters before the tests, and transform/3
+  # when it compiles with `mix cover --compile-time`. Until then, and when
+  # the module was recompiled with a different table, hits are dropped.
   defp add_hit_function(forms, _module, {_, _, _, _, 0, _}), do: forms
 
   defp add_hit_function(forms, module, {_, _, _, _, _own_count, hash}) do
