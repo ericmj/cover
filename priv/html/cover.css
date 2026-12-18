@@ -284,7 +284,7 @@ table.files tfoot .file { font-family: var(--sans); font-size: 14px; }
 
 /* Source */
 
-.file-section { margin-top: 24px; }
+.file-section { margin-top: 24px; scroll-margin-top: var(--toolbar); }
 
 h2 {
   position: sticky;
