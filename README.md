@@ -8,7 +8,9 @@ parse transform, and the VM counts them with its native line counters
 number of times execution entered it. A branch point is a decision in code
 you wrote, such as a `case` or an `if`, and each of its arms has its own
 count. Cover writes text, HTML and lcov reports, and prints a summary with
-one row per source file.
+one row per source file. The project's own Erlang modules get line probes
+where Mix's `mix test --cover` places them, and branch points of their own
+(see "Erlang modules").
 
 `mix cover` runs `mix test --cover` in a child VM that compiles the project
 with the transform into `_build/test/cover`, so the instrumented modules
@@ -58,9 +60,11 @@ mix cover test/my_app/accounts_test.exs --seed 0
 The first run compiles the project and its dependencies again into
 `_build/test/cover`. A module is instrumented when its source file is under
 the project root, outside `deps`, the build directory and the directories
-of path dependencies, and isn't an `.exs` file. Code a module takes from
-other files, such as an EEx template from `EEx.function_from_file/5` or a
-`location: :keep` macro, is reported under those files.
+of path dependencies, and isn't an `.exs` file. For an Erlang module the
+source file is the `.erl` file Mix compiles. Code a module takes from
+other files, such as an EEx template from `EEx.function_from_file/5`, a
+`location: :keep` macro or an Erlang `-include` file, is reported under
+those files.
 
 When the tests have run, Cover prints the summary, writes the reports to
 `cover/` and warns about modules it couldn't instrument. `mix cover` exits
@@ -330,6 +334,43 @@ when it's the only probe of its module on its line. Other branch probes
 are counted with `:counters` of the module's own, which costs more per
 evaluation.
 
+## Erlang modules
+
+Cover instruments the `.erl` files Mix compiles from the project's
+`erlc_paths` (`src/` by default), including the ones it generates from
+`.xrl` and `.yrl` files. Erlang dependencies aren't instrumented, as with
+Elixir ones.
+
+Line probes go where OTP's `line_coverage` compiler option and its `cover`
+tool put them, so an Erlang module's executable lines and counts are the
+ones `mix test --cover` reports. Code from another file, which the
+preprocessor marks with `-file` attributes, is reported under that file
+when the file is instrumented: a function in an `-include`d project `.hrl`
+under the `.hrl`, and the actions of a leex or yecc file under the `.xrl`
+or `.yrl`. Code from files outside the project, such as OTP's headers, has
+no probes. `mix test --cover` reports only the module's own file.
+
+The branch points and their arms:
+
+* a function with two or more clauses: each clause
+* `case`: each clause
+* `if`: each clause, and "no clause matched" unless the last guard is
+  `true`
+* `receive`: each clause, `after`
+* `try` with `catch`: completed, each `catch` clause
+* `try ... of`: each `of` clause
+* `fun` with two or more clauses: each clause
+* each `?=` step of a `maybe` whose left side isn't a variable: matched,
+  not matched
+* `maybe ... else`: each `else` clause
+* `andalso`, `orelse` outside guards: `false`, `true`
+
+Control flow a macro expands to isn't a point: the preprocessor gives the
+tokens of a macro's body locations inside the macro call, so a construct is
+a point when its keyword is at its location in the source. A `?LOG_INFO` call,
+which expands to a `case`, has none. Code parsed without columns
+(`erlc_options: [{error_location, line}]`) has no points.
+
 ## Supported versions
 
 Cover needs Elixir 1.17 or later and Erlang/OTP 27 or later. OTP 27 is the
@@ -366,9 +407,20 @@ condition the caller passed in, are also points before Elixir 1.20. An
 * A literal `if` or `unless` body (`else: :default`), a literal operand
   of `&&` or `||` and a literal `def` body are counted on the line of the
   `if`, the operator or the `def`.
-* Erlang modules, modules compiled without debug info and modules whose
-  source file isn't instrumented are missing from the reports. Cover prints
-  a warning that lists them and why.
+* Modules compiled without debug info and modules whose source file isn't
+  instrumented, Erlang modules from outside the project among them, are
+  missing from the reports. Cover prints a warning that lists them and why.
+* Cover instruments an Erlang module before the module's own parse
+  transforms run, so they see the probes. `ets:fun2ms/1` and `dbg:fun2ms/1`
+  (`ms_transform`) reject a fun with probes, so a module whose fun2ms fun
+  has two or more clauses, or a body on a later line than the start of the
+  expression that calls fun2ms, doesn't compile under `mix cover`. Code a parse transform adds or removes
+  has lines that differ from `mix test --cover`'s, which instruments after
+  the transforms.
+* yecc writes each action into a function whose first two lines come from
+  its template, and numbers them in the `.yrl` from two lines before the
+  action's rule. They count on those lines, which hold other rules or
+  declarations, so a rule that never ran can show as covered.
 * Code a macro generates with the macro's own line (`quote bind_quoted:`)
   is counted on the macro's line.
 * In a function from a `location: :keep` macro, code the macro takes from
