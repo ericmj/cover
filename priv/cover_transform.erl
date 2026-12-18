@@ -31,11 +31,13 @@ parse_transform(Forms, Opts) ->
                 false -> 'Elixir.Cover.Transform':transform(Forms, Map, Specs)
             end;
         _ ->
-            %% Erlang modules are instrumented only in a VM that has Cover,
-            %% so rebar3 compiling an Erlang dependency never calls into it.
-            case code:ensure_loaded('Elixir.Cover.Transform') of
+            %% Erlang modules are handed over only in a VM that runs Elixir
+            %% and has Cover. rebar3 compiling an Erlang dependency runs
+            %% without Elixir, also when Mix puts Cover's beams on its path.
+            case erlang:module_loaded(elixir) andalso
+                     code:ensure_loaded('Elixir.Cover.Transform') of
                 {module, _} -> 'Elixir.Cover.Transform':erlang(Forms);
-                {error, _} -> Forms
+                _ -> Forms
             end
     end.
 
