@@ -59,7 +59,7 @@ Proposal: `mix cover` starts `mix test` in a child OS process with
 
 The cost is one extra VM start per run. The first run also compiles deps into the new build directory once. Not yet prototyped; M0 has to confirm that `MIX_BUILD_PATH` keeps deps and the project consistent.
 
-The project's Erlang modules don't go through the transform. As OTP's `cover` does, Cover reads the abstract code in each compiled Erlang beam's debug info, which the compiler saves after the module's own parse transforms ran, adds probes and compiles it again over the beam. `Cover.start/2` does it before the tests (NOTES.md, "Erlang modules").
+The project's Erlang modules don't go through the transform. As OTP's `cover` does, Cover reads the abstract code in each compiled Erlang beam's debug info, which the compiler saves after the module's own parse transforms ran, adds probes and compiles it again over the beam. A `Mix.Task.Compiler.after_compiler(:erlang, ...)` hook does it before Elixir files compile, and `Cover.start/2` before the tests (NOTES.md, "Erlang modules").
 
 In parallel, propose a supported hook to Elixir: a compile option that names a module receiving the expanded definitions before translation. That removes the parse transform (which Elixir plans to drop in v2.0, `elixir_erl_compiler.erl:62`), the env variable and the child process. The package keeps the parse transform path for older Elixir versions.
 

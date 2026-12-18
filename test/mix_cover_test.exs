@@ -756,6 +756,7 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
            ]
 
     assert source_lines(report(dir, Sample.Helper), 3..3) == ["     0..|      x * 2"]
+    assert source_lines(report(dir, :sample_erl), 5..5) == ["     0..|  one() -> 1."]
     assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == []
   end
 
@@ -822,11 +823,9 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
     assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == [[0, 1]]
 
     # Sample.Constants calls Sample.Helper.double/1 and the Erlang
-    # :sample_erl.one/0 to compute module attributes. Erlang modules are
-    # instrumented when the tests are about to run, so the second call isn't
-    # counted.
+    # :sample_erl.one/0 to compute module attributes.
     assert source_lines(report(dir, Sample.Helper), 3..3) == ["     1..|      x * 2"]
-    assert source_lines(report(dir, :sample_erl), 5..5) == ["     0..|  one() -> 1."]
+    assert source_lines(report(dir, :sample_erl), 5..5) == ["     1..|  one() -> 1."]
   end
 
   defp report(dir, module), do: File.read!(Path.join(dir, "cover/#{module}.txt"))

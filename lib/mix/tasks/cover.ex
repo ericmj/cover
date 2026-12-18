@@ -17,8 +17,11 @@ defmodule Mix.Tasks.Cover do
     * `MIX_BUILD_PATH` set to `_build/test/cover`, so instrumented beams never
       mix with the ones in `_build/test/lib`
     * `ERL_COMPILER_OPTIONS` naming the `cover_transform` parse transform, and
-      `ERL_LIBS` pointing at a copy of it, so every module the child compiles
-      goes through it
+      `ERL_LIBS` pointing at a copy of it, so every Elixir module the child
+      compiles goes through it
+    * `mix cover.erlang` run before `mix test`, which instruments the
+      project's Erlang modules from their beams once Mix has compiled them,
+      before it compiles the Elixir files
     * the emulator flag `+JPcover line_counters`, so the VM counts
       `executable_line` probes natively (`+JPcover line` with
       `counts: false`, see below)
@@ -76,6 +79,10 @@ defmodule Mix.Tasks.Cover do
   used both in its own module and in others counts only the expansions in
   other modules. `defmacrop` can only be expanded in its own module and
   gets no probes.
+
+  Calls to the project's Erlang modules while the Elixir files compile are
+  counted, except in an umbrella's children, whose Erlang modules are
+  instrumented only before their tests run.
 
   In a partitioned run, every partition compiles the project, and only
   partition 1 keeps the counts from compiling, so `mix cover.report` counts
@@ -152,7 +159,9 @@ defmodule Mix.Tasks.Cover do
     # `use_stdio: false`, so its output arrives as data and is written to
     # standard output.
     {_, status} =
-      System.cmd(executable, flag_args ++ mix_args ++ ["test", "--cover" | args],
+      System.cmd(
+        executable,
+        flag_args ++ mix_args ++ ["do", "cover.erlang", "+", "test", "--cover" | args],
         use_stdio: false,
         into: IO.stream(),
         env: env,

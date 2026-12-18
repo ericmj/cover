@@ -145,8 +145,13 @@ probes. `Record.defrecord/2` defines public macros on its own line, so a
 record used only in the module that defines it adds a line that is
 executable and stays at 0.
 
-The project's Erlang modules are instrumented when the tests are about
-to run, so calls made to them while the project compiles aren't counted.
+The project's Erlang modules are instrumented before Mix compiles its
+Elixir files, so module bodies, module attributes and macros that call
+them are counted. Erlang code that runs while Mix compiles the Erlang
+modules, such as a parse transform of the project's own, isn't counted.
+In an umbrella, the children's Erlang modules are instrumented only when
+their tests are about to run, so the calls made to them while the children
+compile aren't counted.
 
 In a partitioned run every partition compiles the project, and only
 partition 1 keeps the counts from compiling, so `mix cover.report` counts
