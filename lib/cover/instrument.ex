@@ -722,7 +722,7 @@ defmodule Cover.Instrument do
       cond do
         Keyword.get(meta, :generated) == true -> []
         kind == :case and written?(meta) -> case_specs(clauses)
-        # TODO: check the case's own column once Elixir copies it from the macro call (design.md 7.7)
+        # TODO: check the macro call's position once Elixir records it (design.md 7.7)
         not written_within?(subject) -> []
         true -> kernel_specs(kind, meta, clauses)
       end
