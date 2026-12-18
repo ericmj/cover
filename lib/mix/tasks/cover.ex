@@ -276,23 +276,10 @@ defmodule Mix.Tasks.Cover do
   end
 
   defp compiler_options do
-    ours = {:parse_transform, :cover_transform}
-
-    options =
-      case System.get_env("ERL_COMPILER_OPTIONS") do
-        nil -> [ours]
-        "" -> [ours]
-        existing -> List.wrap(parse_term(existing)) ++ [ours]
-      end
+    options = :compile.env_compiler_options() ++ [{:parse_transform, :cover_transform}]
 
     # Erlang term syntax, as compile:env_compiler_options/0 parses it.
     :io_lib.format(~c"~0p", [options]) |> IO.iodata_to_binary()
-  end
-
-  defp parse_term(string) do
-    {:ok, tokens, _} = :erl_scan.string(String.to_charlist(string <> "."))
-    {:ok, term} = :erl_parse.parse_term(tokens)
-    term
   end
 
   defp join_env(nil, value, _sep), do: value
