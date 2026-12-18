@@ -8,8 +8,9 @@ defmodule Cover.Report.Lcov do
   There's one `SF` record per source file, with the lines of every module
   that has lines in it (a file with several modules, a `location: :keep`
   macro, an EEx template). A line's count is the sum of its counts in those
-  modules. Paths are relative to the current directory, the project root,
-  as Codecov and Coveralls expect.
+  modules. Lines and branch points past the end of their file are dropped
+  (`Cover.Report.by_file/1`). Paths are relative to the current directory,
+  the project root, as Codecov and Coveralls expect.
 
   A file with branch points gets a `BRDA` record per arm, sorted by line,
   then `BRF` and `BRH`, ahead of the `DA` records, in geninfo's order. A

@@ -413,6 +413,11 @@ defmodule Cover.Report do
   # line's count is the sum of its counts in every module with a probe on
   # it. `points` are `{module, point}` of every module with points in the
   # file, by module and then in table order.
+  #
+  # Lines and points past the end of the file are dropped: a `location:
+  # :keep` macro files the code it takes from the caller under its own
+  # file, with the caller's line numbers. A file that can't be read keeps
+  # all of them.
   def by_file(modules) do
     entries =
       for {module, result} <- Enum.sort(modules),
@@ -423,15 +428,39 @@ defmodule Cover.Report do
     entries
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {file, entries} ->
+      in_file? = in_file?(file)
+
       lines =
-        Enum.reduce(entries, %{}, fn {_module, lines, _points}, acc ->
+        entries
+        |> Enum.reduce(%{}, fn {_module, lines, _points}, acc ->
           Map.merge(acc, lines, fn _line, a, b -> a + b end)
         end)
+        |> Map.filter(fn {line, _count} -> in_file?.(line) end)
 
-      points = for {module, _lines, points} <- entries, point <- points, do: {module, point}
+      points =
+        for {module, _lines, points} <- entries,
+            point <- points,
+            in_file?.(point.line),
+            do: {module, point}
+
       modules = Enum.map(entries, &elem(&1, 0))
       {file, %{modules: modules, lines: lines, points: points}}
     end)
+  end
+
+  defp in_file?(file) do
+    case File.read(file) do
+      {:ok, source} ->
+        newlines = length(:binary.matches(source, "\n"))
+
+        last =
+          if source == "" or String.ends_with?(source, "\n"), do: newlines, else: newlines + 1
+
+        &(&1 <= last)
+
+      {:error, _} ->
+        fn _line -> true end
+    end
   end
 
   @doc false

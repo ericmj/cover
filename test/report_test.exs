@@ -551,6 +551,38 @@ defmodule Cover.ReportTest do
       assert parse_lcov(File.read!(Path.join(dir, "lcov.info")))["#{dir}/lib/a.ex"].brda
              |> Enum.take(2) == [{3, 0, 0, 0}, {3, 0, 1, 2}]
     end
+
+    test "drops the lines and points past the end of their file", %{dir: dir} do
+      write_sources(dir)
+      uses = Path.expand(Path.join(dir, "lib/uses.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+      missing = Path.expand(Path.join(dir, "lib/missing.ex"))
+
+      # lib/kept.ex has 6 lines. Caller code that a kept macro files under
+      # its own file keeps the caller's line numbers, here 7 and 9. A file
+      # that can't be read keeps every line.
+      modules = %{
+        Uses => %{
+          source: uses,
+          files: %{
+            uses => %{2 => 1},
+            kept => %{3 => 1, 6 => 0, 7 => 1, 9 => 0},
+            missing => %{9 => 1}
+          },
+          branches: %{
+            uses => [],
+            kept => [point(6, 3, [0, 1]), point(9, 3, [1, 0])],
+            missing => []
+          }
+        }
+      }
+
+      Cover.Report.Lcov.write(modules, dir)
+      records = parse_lcov(File.read!(Path.join(dir, "lcov.info")))
+      assert records["#{dir}/lib/kept.ex"].da == %{3 => 1, 6 => 0}
+      assert records["#{dir}/lib/kept.ex"].brda == [{6, 0, 0, 0}, {6, 0, 1, 1}]
+      assert records["#{dir}/lib/missing.ex"].da == %{9 => 1}
+    end
   end
 
   describe "HTML" do
