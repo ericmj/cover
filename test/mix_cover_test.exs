@@ -359,7 +359,7 @@ defmodule Mix.Tasks.CoverTest.PathDependency do
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
     assert output =~ sample_row("70.00", sample_branches("75.00", "66.67"))
-    refute output =~ "Sub"
+    refute output =~ "sub/lib/sub.ex"
   end
 end
 
