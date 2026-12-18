@@ -74,6 +74,10 @@ defmodule Cover.InstrumentTest do
           1 ->
             :one # probe
           2 -> {:two, 2} # probe
+          3 ->
+            [ # probe
+              :three
+            ]
         end
       end
       """)

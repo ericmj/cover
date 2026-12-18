@@ -1159,11 +1159,18 @@ defmodule Cover.Instrument do
 
   # The line a statement without a line (a literal) in the body of the
   # `->` clause with `meta` and `head` is counted on: the line the written
-  # body starts on, or the clause's line.
+  # body starts on, or the clause's line. A literal the encoder wrapped
+  # starts on its own line, such as a list's `[`, not its first element's.
   defp body_line(meta, head) do
     case source_clause(meta, head) do
-      {_source_head, source_body} -> start_line(source_body) || line(meta)
-      nil -> line(meta)
+      {_source_head, {:__block__, block_meta, [_]} = source_body} ->
+        min_line(line(block_meta), start_line(source_body)) || line(meta)
+
+      {_source_head, source_body} ->
+        start_line(source_body) || line(meta)
+
+      nil ->
+        line(meta)
     end
   end
 
