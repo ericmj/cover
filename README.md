@@ -381,7 +381,7 @@ The branch points and their arms:
 * each `?=` step of a `maybe` whose left side isn't a variable: matched,
   not matched
 * `maybe ... else`: each `else` clause
-* `andalso`, `orelse` outside guards: `false`, `true`
+* `andalso`, `orelse` outside guards: right operand, short-circuit
 
 Control flow a macro expands to isn't a point: the preprocessor gives the
 tokens of a macro's body locations inside the macro call, so a construct is

@@ -31,8 +31,8 @@ defmodule Cover.Erlang do
   #     before the next expression, and "not matched", derived from a reach
   #     probe on the right side
   #   * `:maybe`: each `else` clause
-  #   * `:andalso`, `:orelse`: "false" and "true", the clauses of the `case`
-  #     they're expanded to
+  #   * `:andalso`, `:orelse`: "right operand" and "short-circuit", the
+  #     clauses of the `case` they're expanded to, as for `&&` and `||`
   #
   # Only code the user wrote is a point. The preprocessor gives the tokens a
   # macro expands to the location of the macro call, so a construct is
@@ -578,23 +578,20 @@ defmodule Cover.Erlang do
 
   ## Branch points
 
-  # The "true" and "false" clauses, in that order, as arms "false" and
-  # "true". The arm that evaluates the right operand has its position.
+  # The "true" and "false" clauses, in that order, as arms "right operand",
+  # at the right operand, and "short-circuit", at the operator, as
+  # Cover.Instrument labels `&&` and `||`.
   defp bool_arms(seq, anno, op, right, [on_true, on_false, error]) do
     if written?(anno, Atom.to_string(op)) do
       point = position(anno)
-      right_position = position(elem(right, 1))
+      {right_probe, right_arm} = arm("right operand", position(elem(right, 1)), point)
+      {short_probe, short_arm} = arm("short-circuit", point, point)
+      add_point(seq, point, op, [right_arm, short_arm])
 
-      {false_position, true_position} =
-        case op do
-          :andalso -> {point, right_position}
-          :orelse -> {right_position, point}
-        end
-
-      {false_probe, false_arm} = arm("false", false_position, point)
-      {true_probe, true_arm} = arm("true", true_position, point)
-      add_point(seq, point, op, [false_arm, true_arm])
-      [prepend(true_probe, on_true), prepend(false_probe, on_false), error]
+      case op do
+        :andalso -> [prepend(right_probe, on_true), prepend(short_probe, on_false), error]
+        :orelse -> [prepend(short_probe, on_true), prepend(right_probe, on_false), error]
+      end
     else
       [on_true, on_false, error]
     end
