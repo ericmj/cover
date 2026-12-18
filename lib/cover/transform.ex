@@ -83,6 +83,58 @@ defmodule Cover.Transform do
     |> add_hit_function(module, table)
   end
 
+  @doc """
+  Instruments the forms of an Erlang module whose source file (its first
+  `-file` attribute) is an instrumented `.erl` file, and returns the other
+  forms unchanged.
+  """
+  def erlang(forms) do
+    with [{:attribute, _, :file, {file, _}} | _] <-
+           Enum.filter(forms, &match?({:attribute, _, :file, _}, &1)),
+         file = Path.expand(List.to_string(file)),
+         ".erl" <- Path.extname(file),
+         false <- Enum.any?(forms, &match?({:attribute, _, @attribute, _}, &1)),
+         true <- :cover_transform.included(file) do
+      instrument_erlang(forms, file)
+    else
+      _ -> forms
+    end
+  end
+
+  defp instrument_erlang(forms, file) do
+    [module] = for {:attribute, _, :module, module} <- forms, do: module
+    {forms, probes, branches} = Cover.Erlang.forms(forms, &:cover_transform.included/1)
+    {table, markers} = table(file, probes, branches, native_branches())
+
+    {_version, _files, _probes, _points, own_count, hash} = table
+    Cover.Collect.reset_own(module, %{own_count: own_count, hash: hash}, false)
+
+    # Line probes are executable_line forms already, and only branch markers
+    # are replaced.
+    {forms, found} =
+      Enum.map_reduce(forms, MapSet.new(), fn
+        {:function, _, _, _, _} = form, found ->
+          {form, {_, found}} = replace(form, {markers, found})
+          {form, found}
+
+        form, found ->
+          {form, found}
+      end)
+
+    missing =
+      for {{:branch, _} = marker, {_counter, where}} <- markers,
+          marker not in found,
+          do: where
+
+    if missing != [] do
+      raise "Cover: probes of #{inspect(module)} were lost at " <> Enum.join(missing, ", ")
+    end
+
+    forms
+    |> insert_attribute(table)
+    |> add_hit_function(module, table)
+  end
+
   defp instrumented_functions(_module, _map, _specs, markers) when map_size(markers) == 0,
     do: %{}
 

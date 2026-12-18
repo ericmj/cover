@@ -328,7 +328,6 @@ defmodule Cover.Report do
   end
 
   defp reason(:no_debug_info), do: "compiled without debug info"
-  defp reason(:erlang), do: "Erlang module"
   defp reason(:excluded), do: "source file outside the instrumented directories"
 
   ## Text

@@ -284,7 +284,7 @@ defmodule Mix.Tasks.Cover do
   end
 
   defp digest(source, inputs) do
-    modules = Enum.map([Cover.Transform, Cover.Instrument], & &1.module_info(:md5))
+    modules = Enum.map([Cover.Transform, Cover.Instrument, Cover.Erlang], & &1.module_info(:md5))
 
     [File.read!(source), modules | inputs]
     |> :erlang.md5()

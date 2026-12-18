@@ -304,11 +304,11 @@ defmodule Cover.ReportTest do
 
     test "sums the counts of each module, file and line", %{dir: dir} do
       write_sources(dir)
-      a = export(dir, "a", [own: %{2 => 3, 4 => 0}, kept: %{3 => 1}], [{:a, :erlang}])
+      a = export(dir, "a", [own: %{2 => 3, 4 => 0}, kept: %{3 => 1}], [{:a, :excluded}])
 
       b =
         export(dir, "b", [own: %{2 => 1, 4 => 2}, kept: %{3 => 0, 5 => 1}], [
-          {:a, :erlang},
+          {:a, :excluded},
           {B, :no_debug_info}
         ])
 
@@ -323,7 +323,7 @@ defmodule Cover.ReportTest do
                    branches: %{}
                  }
                },
-               not_instrumented: [{B, :no_debug_info}, {:a, :erlang}]
+               not_instrumented: [{B, :no_debug_info}, {:a, :excluded}]
              }
     end
 

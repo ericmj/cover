@@ -20,8 +20,8 @@ defmodule Cover.Collect do
   arms, each with count 0. `not_instrumented` is `[{module, reason}]` for the
   modules without a probe table, except those whose source file is in one of
   `dependency_dirs` (the mocks `Mox.defmock/2` defines, for example), where
-  `reason` is `:no_debug_info`, `:erlang` or `:excluded` (the transform
-  didn't include its source file).
+  `reason` is `:no_debug_info` or `:excluded` (the transform didn't include
+  its source file).
   """
   def collect(compile_path, consolidation_path, dependency_dirs) do
     {modules, not_instrumented} =
@@ -180,8 +180,7 @@ defmodule Cover.Collect do
   defp reason(beam) do
     case :beam_lib.chunks(String.to_charlist(beam), [:debug_info]) do
       {:ok, {_, [debug_info: {:debug_info_v1, :elixir_erl, :none}]}} -> :no_debug_info
-      {:ok, {_, [debug_info: {:debug_info_v1, :elixir_erl, _}]}} -> :excluded
-      _ -> :erlang
+      _ -> :excluded
     end
   end
 
