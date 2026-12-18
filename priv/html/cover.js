@@ -163,7 +163,7 @@
         else if (event.key === "p") step(-1);
       });
     } else {
-      position.textContent = "No uncovered lines";
+      position.textContent = "No uncovered lines shown";
       prev.disabled = true;
       next.disabled = true;
     }
