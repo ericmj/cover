@@ -364,8 +364,13 @@ condition the caller passed in, are also points before Elixir 1.20. An
   `embed_templates`) and a line number ran in one of them, the line is
   reported as covered in each of them.
 * A module that is purged and loaded again during the tests loses the
-  counts recorded before. meck does this when it unloads a mock, so
-  mocking libraries built on it lose counts.
+  counts recorded before. meck, and Mock built on it, do this when they
+  unload a mock of a module, Mimic and Patch replace modules the same way,
+  so mocking one of the project's own modules with them loses its counts.
+  Mox defines new modules and isn't affected, and neither is mocking a
+  dependency, which Cover doesn't instrument. Mix's own tool keeps the
+  counts with meck and Mimic, which export `:cover` data before they
+  replace a module.
 * The child VM inherits `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`,
   `ELIXIR_ERL_OPTIONS` (on Windows, `ERL_AFLAGS` with your
   `ELIXIR_ERL_OPTIONS`) and `COVER_*`. A test that starts `mix` or `elixir`
