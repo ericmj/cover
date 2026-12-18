@@ -264,10 +264,7 @@ matching clause, `and` on a non-boolean) have no arm.
 
 The VM counts a branch probe natively when it's the only probe of its
 module on its line. Other branch probes are counted with `:counters` of
-the module's own, which costs more per evaluation, unless the VM gives each
-probe on a line a counter of its own
-([erlang/otp#12444](https://github.com/erlang/otp/pull/12444)). `mix cover`
-checks this before it starts the tests.
+the module's own, which costs more per evaluation.
 
 ## Supported versions
 

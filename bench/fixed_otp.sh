@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # Wall time of `mix cover` on stock OTP and on an OTP build with
-# https://github.com/erlang/otp/pull/12444 (on which every branch probe is
-# native), with a base checkout of Cover and this one, interleaved with
-# plain `mix test`. FIXED_WORK_DIR is a copy of WORK_DIR's projects for the
-# fixed OTP, since the build stamp includes whether the VM counts probes on
-# one line separately. The base checkout's build doesn't depend on it.
+# https://github.com/erlang/otp/pull/12444, with a base checkout of Cover
+# and this one, interleaved with plain `mix test`. FIXED_WORK_DIR is a copy
+# of WORK_DIR's projects for the fixed OTP.
 #
 #   OTP_BIN=.../otp-coverage-same-line/bin BASE_WORK_DIR=... WORK_DIR=... \
 #     FIXED_WORK_DIR=... PROJECTS=hex_solver ROUNDS=7 bench/fixed_otp.sh > results.tsv

@@ -1,13 +1,10 @@
 defmodule Cover.CountersTest do
-  # The transform reads COVER_SAME_LINE_COUNTERS when it compiles a module,
-  # so these tests don't run alongside others that compile.
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import Cover.TestHelpers
 
-  # Branch probes on a line with other probes share their counter on OTP
-  # without https://github.com/erlang/otp/pull/12444, so they use counters of
-  # the module's own there (design-m2.md 3.1).
+  # Branch probes on a line with other probes share their counter in the
+  # VM, so they use counters of the module's own (design-m2.md 3.1).
   @source """
   defmodule NAME do
     def f(x), do: if(x, do: id(:yes), else: id(:no))
@@ -32,12 +29,7 @@ defmodule Cover.CountersTest do
   end
   """
 
-  setup do
-    on_exit(fn -> System.delete_env("COVER_SAME_LINE_COUNTERS") end)
-  end
-
   test "branch probes on lines with other probes have counters of their own" do
-    System.put_env("COVER_SAME_LINE_COUNTERS", "0")
     module = compile_and_run("Own")
     {_version, _files, probes, _points, own_count, _hash} = table(module)
 
@@ -45,19 +37,6 @@ defmodule Cover.CountersTest do
     assert own_count == 4
     assert Enum.count(Tuple.to_list(probes), &(&1 == {:branch, :native})) == 2
     assert_counts(module)
-  end
-
-  test "with OTP counting probes on one line separately, every branch probe is native" do
-    if Mix.Tasks.Cover.same_line_counters?() do
-      System.put_env("COVER_SAME_LINE_COUNTERS", "1")
-      module = compile_and_run("Native")
-      assert {_version, _files, _probes, _points, 0, _hash} = table(module)
-      assert_counts(module)
-    end
-
-    # The check restores the coverage mode and removes its module.
-    assert :code.get_coverage_mode() == :line_counters
-    refute :code.is_loaded(:cover_same_line_counters)
   end
 
   defp compile_and_run(suffix) do

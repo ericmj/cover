@@ -51,7 +51,7 @@ Without a column Cover reports `column: nil`: lcov has no column field, HTML sho
 Line probes stay native, unchanged. A branch probe is native when all of these hold:
 
 1. the VM runs in `line_counters` mode (`counts: true`);
-2. the VM gives each probe on a line its own counter (detected, 3.4), or no other probe in the module has the same line number.
+2. no other probe in the module has the same line number.
 
 Every other branch probe uses an own counter. In (2), the first probe on a line number in id order stays native, and line probes come first. The JIT merges a probe into the previous line-table entry only when the `{file, line}` is the same (`asm_load.c:343`). Keying on the line number alone, across the whole module, never allows two native probes at one location, whatever the code generator's adjacency. Because no branch probe shares a native counter, line counts stay the sum of line probes and don't change.
 
@@ -78,17 +78,6 @@ Cost: per evaluation, a local call, a `persistent_term` lookup and a per-schedul
 ### 3.3 `counts: false`
 
 In `line` mode the VM keeps no ids, and probes on one line merge (`code:get_coverage(line, M)` returns `{Line, Covered}`), so a native branch probe can't be told apart from a line probe. In this mode every branch probe is own, using the same `counters` mechanism, and the report caps arm counts at 1 after computing derived arms. Flags (`atomics` check-then-set) would avoid contention but break derived arms (`1 − 1` when both outcomes happened). The build then depends on the mode, so the build stamp (NOTES, "Answers to the open questions") includes `counts`. Switching the option recompiles the project's own apps, not deps.
-
-### 3.4 Detecting https://github.com/erlang/otp/pull/12444
-
-The check is behavioural, because the PR is unmerged and has no version yet. Before starting the child, `mix cover`:
-
-1. calls `code:set_coverage_mode(line_counters)`;
-2. compiles from forms the shape that `code_coverage_SUITE:same_line` tests: `f(a) -> one(); f(b) -> two().` on one line, with `executable_line` ids 1 and 2;
-3. loads it, calls `f(a)` twice and `f(b)` once, and reads `code:get_coverage(cover_id_line, M)`;
-4. restores the mode and purges the module.
-
-`[{1,2},{2,1}]` means separate counters. `[{1,3}]` means merged. Anything else stops `mix cover` with an error. The result goes to the child as `COVER_SAME_LINE_COUNTERS=1|0` and into the build stamp, so an OTP patch upgrade that keeps `otp_release` at "29" (which Mix doesn't recompile for) still re-instruments. With the fix, every branch probe in `counts: true` is native and `'__cover_hit__'` isn't generated.
 
 ### 3.5 Probe table and collected results
 
@@ -127,7 +116,7 @@ Version 1 tables are rejected. `Cover.Collect` returns each module as `%{source,
 
 **Generative test.** The generator adds `cond` (with and without `true`), `with` (with and without `else`, bare-variable steps), `and`/`or`, multi-clause `fn`, `try` with `rescue`/`catch`, and `receive ... after 0` after sends to `self()`. Each program must give identical values and exceptions, line counts equal to the oracle's (the existing check) and arm counts equal to the oracle's, also when every branch probe is forced own (internal transform option) and in `counts: false`, where arms must equal `min(oracle, 1)`.
 
-**Counter unit test.** A module with a one-line `if` and two `case` clauses on one line, loaded in `line_counters`, must give separate arm counts. It runs with `COVER_SAME_LINE_COUNTERS=0`, and with 1 where 3.4 detects the fix: only locally, on the OTP build at `/Users/ericmj/worktrees/otp-coverage-same-line`, since CI has no OTP with the PR.
+**Counter unit test.** A module with a one-line `if` and two `case` clauses on one line, loaded in `line_counters`, must give separate arm counts.
 
 ## 6. Decisions
 

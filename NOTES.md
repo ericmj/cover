@@ -117,7 +117,7 @@ Yes. `MIX_BUILD_PATH=_build/test/cover` gives the child its own deps, project an
 2. The transform can't be a module of the Cover package (`src/`): when the child compiles the `cover` dep, Mix purges a module before compiling a source file of the same name (`compile.erlang.ex:95`), and then no parse transform is loaded. It lives in `priv/cover_transform.erl`, and `mix cover` compiles it into the child's build.
 3. rebar3 doesn't see the child's `ERL_LIBS`: Mix sets `ERL_LIBS=<build>/lib` for it (`deps.compile.ex:357`), and rebar3 inherits `ERL_COMPILER_OPTIONS`, so Erlang deps (ecto's `telemetry`) failed with "undefined parse transform". `mix cover` also copies the transform to `<build>/lib/cover_transform/ebin`.
 
-The build has a stamp with a digest of the transform's source, of `Cover.Transform` and `Cover.Instrument`, of the coverage mode (`counts`) and of whether the VM gives each probe on a line its own counter (design-m2.md 3.4). When it changes, `mix cover` deletes the project's own apps from the build so they're instrumented again.
+The build has a stamp with a digest of the transform's source, of `Cover.Transform` and `Cover.Instrument`, and of the coverage mode (`counts`). When it changes, `mix cover` deletes the project's own apps from the build so they're instrumented again.
 
 ### Design 3.3: do the forms from `debug_info(erlang_v1, ...)` match what `compile/2` produces?
 
@@ -220,7 +220,7 @@ Verification, all on Elixir 1.20.5 with OTP 29.2:
 
 * Golden: `test/fixtures/golden/branches.ex` has a function per row of design-m2.md section 1 with `# br:` annotations. In every fixture Cover's points match the AST oracle's in construct, arm counts and arm lines (columns where Cover has one); the 10 differences are arm lines of multi-line `if`/`unless`/`&&`/`||`, listed in the `.known.exs` files.
 * Generative: 8,300 programs (seed 1 × 300, seeds 2 to 9 × 1,000) with `cond`, `with` (bare-variable steps, `else`), `and`/`or`, multi-clause `fn`, `try`/`catch` and `receive ... after 0`, in three builds each: default, every branch probe forced own, and `counts: false`. No difference in values, line counts or arm counts (in `counts: false`, against the oracle's counts capped at 1).
-* `test/counters_test.exs`: a one-line `if` and two `case` clauses on one line give separate arm counts with `COVER_SAME_LINE_COUNTERS=0`; on the OTP build with https://github.com/erlang/otp/pull/12444 (`/Users/ericmj/worktrees/otp-coverage-same-line`, commit 166f897, 29.2 plus the fix) `mix cover`'s check returns true and the test also passes with every branch probe native.
+* `test/counters_test.exs`: a one-line `if` and two `case` clauses on one line give separate arm counts with counters of the module's own.
 
 Environment for the numbers below: the machine of "Wall times" (Apple M5 Max, 18 cores, 128 GB, Darwin 27.0.0), Elixir 1.20.5, stock OTP 29.2 unless stated, 2026-12-17 and 18. Other agents were running: the 1-minute load average was 12.3 to 66.1 during the runs, given per table. "Base" is Cover's main at 1aec369, whose `lib/` is this branch's base; each checkout has its own work directory prepared by its own `bench/setup.sh`.
 

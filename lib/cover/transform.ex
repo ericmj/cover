@@ -41,18 +41,15 @@ defmodule Cover.Transform do
 
   @doc """
   Whether a module's branch probe can be counted by the VM: only in
-  `line_counters` mode, and only when the VM gives each probe on a line its
-  own counter or no earlier probe of the module has the same line number.
-  `COVER_SAME_LINE_COUNTERS=1` says the VM has
-  https://github.com/erlang/otp/pull/12444 (see `Mix.Tasks.Cover`). The
-  internal compile option `@compile {:cover_branch_counters, :own}` makes
-  every branch probe of the module use its own counter.
+  `line_counters` mode, and only when no earlier probe of the module has the
+  same line number. The internal compile option
+  `@compile {:cover_branch_counters, :own}` makes every branch probe of the
+  module use its own counter.
   """
   def native_branches(compile_opts) do
     cond do
       :code.get_coverage_mode() != :line_counters -> :none
       {:cover_branch_counters, :own} in compile_opts -> :none
-      System.get_env("COVER_SAME_LINE_COUNTERS") == "1" -> :all
       true -> :unique_lines
     end
   end
@@ -183,7 +180,7 @@ defmodule Cover.Transform do
       Enum.map_reduce(branch_probes, {%{}, taken, 0}, fn {id, line}, {markers, taken, own} ->
         where = "#{file}:#{line}"
 
-        if native == :all or (native == :unique_lines and line not in taken) do
+        if native == :unique_lines and line not in taken do
           markers = Map.put(markers, {:branch, id}, {{:native, offset + id}, where})
           {{:branch, :native}, {markers, MapSet.put(taken, line), own}}
         else
