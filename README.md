@@ -145,6 +145,9 @@ probes. `Record.defrecord/2` defines public macros on its own line, so a
 record used only in the module that defines it adds a line that is
 executable and stays at 0.
 
+The project's Erlang modules are instrumented when the tests are about
+to run, so calls made to them while the project compiles aren't counted.
+
 In a partitioned run every partition compiles the project, and only
 partition 1 keeps the counts from compiling, so `mix cover.report` counts
 them once.
@@ -341,6 +344,16 @@ Cover instruments the `.erl` files Mix compiles from the project's
 `.xrl` and `.yrl` files. Erlang dependencies aren't instrumented, as with
 Elixir ones.
 
+As OTP's `cover` does, Cover instruments an Erlang module once Mix has
+compiled it: it reads the abstract code that the module's debug info holds,
+adds the probes, compiles it again and replaces the module's `.beam` file.
+The abstract code is saved after the module's own parse transforms have
+run, so a transform such as `ms_transform` (`ets:fun2ms/1`) never sees the
+probes, and lines a transform adds or removes are the ones
+`mix test --cover` reports. A module compiled without debug info
+(`erlc_options: [debug_info: false]`) isn't instrumented, and Cover's
+warning lists it.
+
 Line probes go where OTP's `line_coverage` compiler option and its `cover`
 tool put them, so an Erlang module's executable lines and counts are the
 ones `mix test --cover` reports. Code from another file, which the
@@ -410,13 +423,6 @@ condition the caller passed in, are also points before Elixir 1.20. An
 * Modules compiled without debug info and modules whose source file isn't
   instrumented, Erlang modules from outside the project among them, are
   missing from the reports. Cover prints a warning that lists them and why.
-* Cover instruments an Erlang module before the module's own parse
-  transforms run, so they see the probes. `ets:fun2ms/1` and `dbg:fun2ms/1`
-  (`ms_transform`) reject a fun with probes, so a module whose fun2ms fun
-  has two or more clauses, or a body on a later line than the start of the
-  expression that calls fun2ms, doesn't compile under `mix cover`. Code a parse transform adds or removes
-  has lines that differ from `mix test --cover`'s, which instruments after
-  the transforms.
 * yecc writes each action into a function whose first two lines come from
   its template, and numbers them in the `.yrl` from two lines before the
   action's rule. They count on those lines, which hold other rules or

@@ -6,5 +6,7 @@ end
 
 defmodule Sample.Constants do
   @value Sample.Helper.double(21)
+  @one :sample_erl.one()
   def value, do: @value
+  def one, do: @one
 end

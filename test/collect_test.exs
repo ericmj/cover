@@ -261,7 +261,7 @@ defmodule Cover.CollectTest do
                Enum.sort([
                  {no_debug_info, :no_debug_info},
                  {excluded, :excluded},
-                 {erlang, :excluded}
+                 {erlang, :no_debug_info}
                ])
     end
 
