@@ -231,7 +231,7 @@ count.
 ```
 Branches in /home/me/sample/lib/sample.ex
 3:- if  truthy=1 falsy=2
-10:8 def  negative(0)=1 negative(_)=1
+10:8 def  (0)=1 (_)=1
 ```
 
 ### HTML

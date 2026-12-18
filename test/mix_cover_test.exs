@@ -305,7 +305,7 @@ defmodule Mix.Tasks.CoverTest.Project do
              ~s(<tr class="partial"><td class="line">10</td><td class="count">1</td><td class="branches">1/2</td>)
 
     assert page =~
-             "<li>def at 10:8\n<ul>\n<li>negative(0) at 10:8: 1</li>\n<li>negative(_) at 11:8: 0</li>"
+             "<li>def at 10:8\n<ul>\n<li>(0) at 10:8: 1</li>\n<li>(_) at 11:8: 0</li>"
 
     index = File.read!(Path.join(dir, "cover/index.html"))
 

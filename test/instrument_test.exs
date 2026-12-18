@@ -457,7 +457,25 @@ defmodule Cover.InstrumentTest do
       assert_probes(body, macros: true)
       {_source, _definitions, _probes, branches} = instrument_all(body, macros: true)
 
-      assert [{_file, 2, 10, :def, [{"m(:double, x)", 2, 10, _}, {"m(:triple, x)", 6, 10, _}]}] =
+      assert [{_file, 2, 10, :def, [{"(:double, x)", 2, 10, _}, {"(:triple, x)", 6, 10, _}]}] =
+               branches.points
+    end
+
+    test "the clauses of an overridden function" do
+      # Elixir stores the overridden clauses under a name of its own, and
+      # the arms are labelled without it.
+      {_source, _definitions, _probes, branches} =
+        instrument_all(
+          """
+          def f(:a), do: :a
+          def f(x) when is_atom(x), do: x
+          defoverridable f: 1
+          def f(x), do: super(x)
+          """,
+          []
+        )
+
+      assert [{_file, 2, 5, :def, [{"(:a)", 2, 5, _}, {"(x) when :erlang.is_atom(x)", 3, 5, _}]}] =
                branches.points
     end
 
@@ -580,7 +598,7 @@ defmodule Cover.InstrumentTest do
       # that position instead of a line of its own file.
       assert [{^other_file, 20, nil, :def, arms}] = points
 
-      assert [{"handle(:known)", 20, nil, {:probe, _}}, {"handle(_other)", 20, nil, {:probe, _}}] =
+      assert [{"(:known)", 20, nil, {:probe, _}}, {"(_other)", 20, nil, {:probe, _}}] =
                arms
     end
 

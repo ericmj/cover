@@ -116,8 +116,8 @@ defmodule Cover.MixCase do
         column: 8,
         construct: :def,
         arms: [
-          %{label: "negative(0)", line: 10, column: 8, count: count},
-          %{label: "negative(_)", line: 11, column: 8, count: 0}
+          %{label: "(0)", line: 10, column: 8, count: count},
+          %{label: "(_)", line: 11, column: 8, count: 0}
         ]
       }
     ]

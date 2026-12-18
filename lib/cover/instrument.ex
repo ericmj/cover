@@ -164,7 +164,7 @@ defmodule Cover.Instrument do
   # one clause of a function and the caller another. A function with two or
   # more instrumented clauses the user wrote is a branch point at its first
   # one, with an arm for each of them.
-  defp definition({{name, _arity} = tuple, kind, meta, clauses}, file, include?) do
+  defp definition({tuple, kind, meta, clauses}, file, include?) do
     seq = next_seq()
 
     clauses =
@@ -198,7 +198,7 @@ defmodule Cover.Instrument do
                       do: clause_position(clause_meta),
                       else: {nil, nil}
 
-                  {probe, arm} = arm(def_label(name, args, guards), position, point)
+                  {probe, arm} = arm(def_label(args, guards), position, point)
 
                   {{clause_meta, args, guards, prepend(probe, body)}, [arm | arms]}
               end)
@@ -258,10 +258,12 @@ defmodule Cover.Instrument do
     end
   end
 
-  defp def_label(name, args, guards) do
-    guards
-    |> Enum.reduce({name, [], args}, &{:when, [], [&2, &1]})
-    |> label()
+  # The point is on the function's first clause, so an arm is labelled with
+  # its clause's arguments and guards only. The name would also be wrong
+  # for clauses made overridable, which Elixir stores under a name of its
+  # own.
+  defp def_label(args, guards) do
+    Enum.reduce(guards, "(#{Enum.map_join(args, ", ", &label/1)})", &"#{&2} when #{label(&1)}")
   end
 
   # Under `location: :keep` and `@file`, :line is the caller's line and :file
