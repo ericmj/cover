@@ -154,10 +154,15 @@ defmodule Cover.MixCase do
   def sample_arm_counts(dir), do: arm_counts(etf_modules(dir)[Sample])
 
   @doc """
-  Runs `mix` with `args` in `dir`. Returns `{output, exit_status}`.
+  Runs `mix` with `args` in `dir`, with the environment variables in
+  `opts[:env]` set. Returns `{output, exit_status}`.
   """
   def mix(dir, args, opts \\ []) do
-    System.cmd("mix", args,
+    # As `mix cover` starts its child, so that on Windows the arguments
+    # don't go through cmd.exe here either.
+    {executable, mix_args} = Mix.Tasks.Cover.mix_command()
+
+    System.cmd(executable, mix_args ++ args,
       cd: dir,
       stderr_to_stdout: true,
       env: [
@@ -167,6 +172,7 @@ defmodule Cover.MixCase do
         {"MIX_TEST_PARTITION", opts[:partition]},
         # The test VM sets it for its own compiles on Elixir 1.17.
         {"ERL_COMPILER_OPTIONS", Cover.TestHelpers.erl_compiler_options()}
+        | Keyword.get(opts, :env, [])
       ]
     )
   end

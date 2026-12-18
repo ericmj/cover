@@ -333,6 +333,36 @@ defmodule Mix.Tasks.CoverTest.FailingTests do
   end
 end
 
+defmodule Mix.Tasks.CoverTest.Arguments do
+  use Cover.MixCase, async: true
+
+  test "passes arguments and ELIXIR_ERL_OPTIONS to the child unchanged" do
+    # Through mix.bat, cmd.exe would interpret `&`, `^` and `%` in the
+    # arguments.
+    dir = copy_project()
+
+    File.write!(Path.join(dir, "test/arguments_tests.exs"), """
+    defmodule ArgumentsTest do
+      use ExUnit.Case
+
+      @tag arg: "a&b^c%PATH%"
+      test "prints the emulator flag" do
+        IO.puts("cover_arg: \#{inspect(:init.get_argument(:cover_arg))}")
+      end
+    end
+    """)
+
+    {output, status} =
+      mix(dir, ["cover", "--only", "arg:a&b^c%PATH%"],
+        env: [{"ELIXIR_ERL_OPTIONS", "-cover_arg x"}]
+      )
+
+    assert status == 0, output
+    assert output =~ ~s(Including tags: [arg: "a&b^c%PATH%"])
+    assert output =~ ~s|cover_arg: {:ok, [[~c"x"]]}|
+  end
+end
+
 defmodule Mix.Tasks.CoverTest.PathDependency do
   use Cover.MixCase, async: true
 

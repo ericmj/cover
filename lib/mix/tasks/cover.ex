@@ -18,7 +18,7 @@ defmodule Mix.Tasks.Cover do
     * `ERL_COMPILER_OPTIONS` naming the `cover_transform` parse transform, and
       `ERL_LIBS` pointing at a copy of it, so every module the child compiles
       goes through it
-    * `+JPcover line_counters` in `ELIXIR_ERL_OPTIONS`, so the VM counts
+    * the emulator flag `+JPcover line_counters`, so the VM counts
       `executable_line` probes natively (`+JPcover line` with
       `counts: false`, see below)
 
@@ -105,33 +105,30 @@ defmodule Mix.Tasks.Cover do
       File.rm_rf!(export)
     end
 
+    # Mix prunes ERL_LIBS from the code path before compiling, so the
+    # transform is loaded when the VM starts.
+    # TODO: remove once Mix lets a test_coverage tool set the coverage mode before compiling (design.md 7.2)
+    {flag_args, flag_env} = erl_flags(["+JPcover", mode, "-s", "cover_transform", "config"])
+    {executable, mix_args} = mix_command()
+
     env = [
       {"MIX_ENV", "test"},
       {"MIX_BUILD_PATH", build},
       {"ERL_COMPILER_OPTIONS", compiler_options()},
       {"ERL_LIBS", join_env(System.get_env("ERL_LIBS"), libs, path_separator())},
-      # Mix prunes ERL_LIBS from the code path before compiling, so the
-      # transform is loaded when the VM starts. elixir.bat expands this
-      # variable inside a parenthesized block, so it can't contain ")".
-      # TODO: remove once Mix lets a test_coverage tool set the coverage mode before compiling (design.md 7.2)
-      {"ELIXIR_ERL_OPTIONS",
-       join_env(
-         System.get_env("ELIXIR_ERL_OPTIONS"),
-         "+JPcover #{mode} -s cover_transform config",
-         " "
-       )},
       {"COVER_ROOT", root},
       {"COVER_SAME_LINE_COUNTERS", same_line},
       {"COVER_EXCLUDE", Enum.join(excludes(build, config), path_separator())},
       {"COVER_EXPORT", export}
+      | flag_env
     ]
 
     port =
-      Port.open({:spawn_executable, mix_executable()}, [
+      Port.open({:spawn_executable, executable}, [
         :nouse_stdio,
         :exit_status,
         :binary,
-        args: ["test", "--cover" | args],
+        args: flag_args ++ mix_args ++ ["test", "--cover" | args],
         env: Enum.map(env, fn {k, v} -> {String.to_charlist(k), env_value(v)} end),
         cd: root
       ])
@@ -391,9 +388,63 @@ defmodule Mix.Tasks.Cover do
     end
   end
 
-  defp mix_executable do
-    name = if match?({:win32, _}, :os.type()), do: "mix.bat", else: "mix"
-    bundled = Path.expand("../../bin/#{name}", :code.lib_dir(:elixir))
-    if File.regular?(bundled), do: bundled, else: System.find_executable("mix")
+  # The emulator flags `flags` for the VM mix_command/0 starts, as
+  # `{arguments, environment}`. The mix script passes ELIXIR_ERL_OPTIONS to
+  # erl, so on Unix the flags go there, after the user's own. On Windows the
+  # flags are arguments of erl.exe, and the user's ELIXIR_ERL_OPTIONS go in
+  # ERL_AFLAGS, which erl reads before its arguments, where elixir.bat puts
+  # ELIXIR_ERL_OPTIONS.
+  defp erl_flags(flags) do
+    options = System.get_env("ELIXIR_ERL_OPTIONS")
+
+    case :os.type() do
+      {:unix, _} ->
+        {[], [{"ELIXIR_ERL_OPTIONS", join_env(options, Enum.join(flags, " "), " ")}]}
+
+      {:win32, _} when options in [nil, ""] ->
+        {flags, []}
+
+      {:win32, _} ->
+        aflags = join_env(System.get_env("ERL_AFLAGS"), options, " ")
+        {flags, [{"ELIXIR_ERL_OPTIONS", false}, {"ERL_AFLAGS", aflags}]}
+    end
+  end
+
+  # The executable and the arguments before mix's own that run `mix` in a new
+  # VM of the running Elixir and Erlang/OTP. On Windows `mix` is mix.bat,
+  # which cmd.exe runs, and cmd.exe interprets `&`, `|`, `<`, `>`, `^` and `%`
+  # in its arguments. So erl.exe is started directly, with the arguments
+  # elixir.bat gives it (bin/elixir.bat from Elixir 1.17 on): Elixir's
+  # directories, `-s elixir start_cli` and the mix script after `-extra`.
+  # elixir.bat finds them relative to its own directory, so they're next to
+  # the running Elixir's lib directory.
+  @doc false
+  def mix_command do
+    elixir = to_string(:code.lib_dir(:elixir))
+
+    case :os.type() do
+      {:win32, _} ->
+        erl = Path.join([to_string(:code.root_dir()), "bin", "erl.exe"])
+
+        args = [
+          "-noshell",
+          "-elixir_root",
+          Path.dirname(elixir),
+          "-pa",
+          Path.join(elixir, "ebin"),
+          "-s",
+          "elixir",
+          "start_cli",
+          "-extra",
+          Path.expand("../../bin/mix", elixir)
+        ]
+
+        {erl, args}
+
+      {:unix, _} ->
+        bundled = Path.expand("../../bin/mix", elixir)
+        mix = if File.regular?(bundled), do: bundled, else: System.find_executable("mix")
+        {mix, []}
+    end
   end
 end
