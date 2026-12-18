@@ -94,7 +94,8 @@ the summary and applies the thresholds. It stops with an error when the
 output directory has no `.cover` files, when a source file differs between
 two exports, when an export has another export format version, and when
 two exports have different branch points for the same file (for example
-partitions run on Elixir versions that place them differently).
+partitions run on Elixir versions that place them differently, or with and
+without `--compile-time`).
 
 ### Umbrella projects
 

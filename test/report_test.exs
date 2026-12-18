@@ -356,6 +356,34 @@ defmodule Cover.ReportTest do
              }
     end
 
+    test "matches arms and points that two compiles list in different orders", %{dir: dir} do
+      write_sources(dir)
+
+      a =
+        export(dir, "a",
+          own: %{2 => 1},
+          kept: %{},
+          branches: [own: [point(2, 3, [1, 0]), point(2, 9, [1, 1], :def)]]
+        )
+
+      # Another compile lists the arms of each point, and the points on the
+      # line, in the other order.
+      reversed = fn point -> %{point | arms: Enum.reverse(point.arms)} end
+
+      b =
+        export(dir, "b",
+          own: %{2 => 1},
+          kept: %{},
+          branches: [own: [reversed.(point(2, 9, [2, 0], :def)), reversed.(point(2, 3, [0, 5]))]]
+        )
+
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+
+      assert Cover.Report.merge([a, b], []).modules[Own].branches == %{
+               own => [point(2, 3, [1, 5]), point(2, 9, [3, 1], :def)]
+             }
+    end
+
     test "raises when two exports list different branch points", %{dir: dir} do
       write_sources(dir)
       a = export(dir, "a", own: %{2 => 1}, kept: %{}, branches: [own: [point(2, 3, [1, 0])]])
@@ -363,7 +391,8 @@ defmodule Cover.ReportTest do
 
       message =
         "Can't merge the coverage exports #{a} and #{b}: they list different branch points " <>
-          "of Own in #{dir}/lib/own.ex, so they were made by different versions of Cover"
+          "of Own in #{dir}/lib/own.ex, so they were made by different versions of Elixir " <>
+          "or Cover, or with and without --compile-time"
 
       assert_raise Mix.Error, message, fn -> Cover.Report.merge([a, b], []) end
 

@@ -205,21 +205,40 @@ defmodule Cover.Report do
     end)
   end
 
-  # Points are summed by index, so exports must list the same points. With
-  # the same sources, they differ only when different versions of Cover
-  # made them.
+  # Exports compiled separately can list the arms of a point, and the
+  # points of a line, in different orders: the clauses of a function
+  # generated from a map with more than 32 atom keys follow the order the
+  # compiler created the atoms in, which changes between compiles. Points
+  # and arms are matched by position and label instead of by index;
+  # check_branches!/1 makes sure every one has a match.
   defp merge_branches(a, b) do
     Map.merge(a, b, fn _file, a_points, b_points ->
-      Enum.zip_with(a_points, b_points, fn a_point, b_point ->
-        arms =
-          Enum.zip_with(a_point.arms, b_point.arms, fn a_arm, b_arm ->
-            %{a_arm | count: a_arm.count + b_arm.count}
-          end)
+      {points, _rest} =
+        Enum.map_reduce(a_points, Enum.group_by(b_points, &point_key/1), fn point, rest ->
+          {b_point, rest} = take(rest, point_key(point))
 
-        %{a_point | arms: arms}
-      end)
+          {arms, _rest} =
+            Enum.map_reduce(point.arms, Enum.group_by(b_point.arms, &arm_key/1), fn arm, rest ->
+              {b_arm, rest} = take(rest, arm_key(arm))
+              {%{arm | count: arm.count + b_arm.count}, rest}
+            end)
+
+          {%{point | arms: arms}, rest}
+        end)
+
+      points
     end)
   end
+
+  defp take(groups, key) do
+    [first | rest] = Map.fetch!(groups, key)
+    {first, Map.put(groups, key, rest)}
+  end
+
+  defp point_key(point),
+    do: {point.line, point.column, point.construct, Enum.sort(Enum.map(point.arms, &arm_key/1))}
+
+  defp arm_key(arm), do: {arm.label, arm.line, arm.column}
 
   defp check_version!(%{version: 2}, _path), do: :ok
 
@@ -235,7 +254,7 @@ defmodule Cover.Report do
       Enum.reduce(export.modules, seen, fn {module, result}, seen ->
         Enum.reduce(result.branches, seen, fn {file, points}, seen ->
           key = {module, file}
-          points = map_arms(points, &Map.delete(&1, :count))
+          points = points |> Enum.map(&point_key/1) |> Enum.sort()
 
           case seen do
             %{^key => {^points, _}} ->
@@ -245,7 +264,8 @@ defmodule Cover.Report do
               Mix.raise(
                 "Can't merge the coverage exports #{other} and #{path}: they list different " <>
                   "branch points of #{inspect(module)} in #{Path.relative_to_cwd(file)}, " <>
-                  "so they were made by different versions of Cover"
+                  "so they were made by different versions of Elixir or Cover, or with and " <>
+                  "without --compile-time"
               )
 
             %{} ->
