@@ -256,7 +256,7 @@ The pages share `cover/cover.css` and `cover/cover.js`, load nothing from
 the network and work opened from disk. They read without JavaScript. With
 it, the index sorts by file, line or branch percentage and filters by file
 or module name (`/` focuses the filter), and module pages jump to the next
-and previous uncovered line with `n` and `p`.
+and previous block of uncovered lines with `n` and `p`.
 
 The source of `.ex` and `.exs` files is syntax highlighted when
 [makeup_elixir](https://hex.pm/packages/makeup_elixir) is loaded in the VM
