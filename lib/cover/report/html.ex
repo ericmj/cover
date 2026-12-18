@@ -485,7 +485,10 @@ defmodule Cover.Report.HTML do
   end
 
   defp meter(percentage) do
-    [~s(<span class="meter"><i style="width:), number(percentage), ~s(%"></i></span>)]
+    [
+      ~s(<svg class="meter" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true">),
+      [~s(<rect width="), number(percentage), ~s(" height="1"/></svg>)]
+    ]
   end
 
   # The colour of a percentage.

@@ -327,9 +327,9 @@ defmodule Mix.Tasks.CoverTest.Project do
 
     assert index =~
              ~s(<a href="Elixir.Sample.Size.List.html">Sample.Size.List</a></span></td>) <>
-               ~s(<td class="pct q2"><span class="meter"><i style="width:70.00%"></i></span><span class="v">70.00%</span>) <>
+               ~s(<td class="pct q2"><svg class="meter" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><rect width="70.00" height="1"/></svg><span class="v">70.00%</span>) <>
                ~s(<span class="n">7/10</span></td>) <>
-               ~s(<td class="pct q3"><span class="meter"><i style="width:75.00%"></i></span><span class="v">75.00%</span>)
+               ~s(<td class="pct q3"><svg class="meter" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><rect width="75.00" height="1"/></svg><span class="v">75.00%</span>)
   end
 
   test "doesn't count calls made while compiling", %{dir: dir} = context do
