@@ -387,8 +387,9 @@ The branch points and their arms:
 Control flow a macro expands to isn't a point: the preprocessor gives the
 tokens of a macro's body locations inside the macro call, so a construct is
 a point when its keyword is at its location in the source. A `?LOG_INFO` call,
-which expands to a `case`, has none. Code parsed without columns
-(`erlc_options: [{error_location, line}]`) has no points.
+which expands to a `case`, has none. Function clauses have no keyword, so
+the clauses of a function a macro defines are a point. Code parsed without
+columns (`erlc_options: [{error_location, line}]`) has no points.
 
 ## Supported versions
 
@@ -429,6 +430,9 @@ condition the caller passed in, are also points before Elixir 1.20. An
 * Modules compiled without debug info and modules whose source file isn't
   instrumented, Erlang modules from outside the project among them, are
   missing from the reports. Cover prints a warning that lists them and why.
+* An instrumented Erlang module has no `Docs` chunk, so `Code.fetch_docs/1`
+  finds no docs for it while the tests run. The abstract code it's compiled
+  from has no `-doc` attributes, as with `mix test --cover`.
 * yecc writes each action into a function whose first two lines come from
   its template, and numbers them in the `.yrl` from two lines before the
   action's rule. They count on those lines, which hold other rules or
