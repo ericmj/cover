@@ -98,17 +98,11 @@ defmodule Cover.Transform do
   one.
   """
   def erlang_beams(compile_path) do
-    case File.ls(compile_path) do
-      {:ok, files} ->
-        for file <- files, Path.extname(file) == ".beam" do
-          erlang_beam(Path.join(compile_path, file))
-        end
-
-        :ok
-
-      {:error, _} ->
-        :ok
+    for file <- File.ls!(compile_path), Path.extname(file) == ".beam" do
+      erlang_beam(Path.join(compile_path, file))
     end
+
+    :ok
   end
 
   # The source in compile_info skips Elixir modules without decoding their
