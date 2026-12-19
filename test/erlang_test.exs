@@ -3,7 +3,7 @@ defmodule Cover.ErlangTest do
 
   import Cover.TestHelpers
 
-  @compile {:no_warn_undefined, :leex}
+  @compile {:no_warn_undefined, [:leex, :yecc]}
 
   # Erlang modules are compiled in the test VM from files under
   # instrumented_root/0 and instrumented from their beams.
@@ -388,38 +388,59 @@ defmodule Cover.ErlangTest do
     end
 
     test "leex output is reported under the .xrl file" do
-      dir = instrumented_path("cover_erlang_leex_#{System.unique_integer([:positive])}")
-      File.mkdir_p!(dir)
-      on_exit(fn -> File.rm_rf!(dir) end)
-      module = :"cover_erlang_leex_#{System.unique_integer([:positive])}"
-      xrl = Path.join(dir, "#{module}.xrl")
-      erl = Path.join(dir, "#{module}.erl")
-
-      File.write!(xrl, ~S"""
-      Definitions.
-      D = [0-9]
-      Rules.
-      {D}+ : {token, {int, TokenLine, list_to_integer(TokenChars)}}.
-      [\s]+ : skip_token.
-      Erlang code.
-      """)
-
-      Mix.ensure_application!(:parsetools)
-      {:ok, _} = :leex.file(String.to_charlist(xrl), scannerfile: String.to_charlist(erl))
-      options = [:return_errors, :debug_info, outdir: String.to_charlist(dir)]
-      {:ok, ^module} = :compile.noenv_file(String.to_charlist(erl), options)
-      :ok = Cover.Transform.erlang_beams(dir)
-      {:module, ^module} = :code.load_abs(String.to_charlist(Path.join(dir, "#{module}")))
+      {module, otp, xrl, erl} =
+        compile_grammar("leex", ".xrl", ~S"""
+        Definitions.
+        D = [0-9]
+        Rules.
+        {D}+ : {token, {int, TokenLine, list_to_integer(TokenChars)}}.
+        [\s]+ : skip_token.
+        Erlang code.
+        """)
 
       assert {:ok, [{:int, 1, 12}], _} = module.string(~c"12 ")
+      assert {:ok, [{:int, 1, 12}], _} = otp.string(~c"12 ")
 
-      %{files: files} = Cover.Collect.module(module)
+      %{files: files, branches: branches} = Cover.Collect.module(module)
       # The actions, on the lines of their rules.
       assert files[xrl] == %{4 => 1, 5 => 1}
-      # The scanner leex generates.
+      # The scanner leex generates, with the lines line_coverage counts and
+      # no points.
+      assert files[erl] == otp_line_counts(otp)
       assert map_size(files[erl]) > 0
+      assert Map.get(branches, erl, []) == []
       # leexinc.hrl, from OTP, isn't instrumented.
       assert Map.keys(files) |> Enum.sort() == Enum.sort([erl, xrl])
+    end
+
+    test "yecc output is reported under the .yrl file" do
+      {module, otp, yrl, erl} =
+        compile_grammar("yecc", ".yrl", ~S"""
+        Nonterminals list elems elem.
+        Terminals '[' ']' ',' int atom.
+        Rootsymbol list.
+        list -> '[' ']' : [].
+        list -> '[' elems ']' : '$2'.
+        elems -> elem : ['$1'].
+        elems -> elem ',' elems : ['$1' | '$3'].
+        elem -> int : case '$1' of {int, _, N} when N > 0 -> N; {int, _, _} -> 0 end.
+        elem -> atom : element(3, '$1').
+        Erlang code.
+        """)
+
+      tokens = [{:"[", 1}, {:int, 1, 5}, {:",", 1}, {:int, 1, -1}, {:"]", 1}]
+      assert module.parse(tokens) == {:ok, [5, 0]}
+      assert otp.parse(tokens) == {:ok, [5, 0]}
+
+      %{files: files, branches: branches} = Cover.Collect.module(module)
+      # The parser yecc generates, with the lines line_coverage counts and
+      # no points.
+      assert files[erl] == otp_line_counts(otp)
+      assert map_size(files[erl]) > 0
+      assert Map.get(branches, erl, []) == []
+      # The case an action wrote, under the .yrl.
+      assert [{8, 15, :case, [{"{int, _, N} when N > 0", 1}, {"{int, _, _}", 1}]}] =
+               points(module, yrl)
     end
   end
 
@@ -634,5 +655,47 @@ defmodule Cover.ErlangTest do
     {:module, ^module} = :code.load_abs(String.to_charlist(Path.join(dir, "#{module}")))
     Cover.Collect.reset_own(module)
     {module, file}
+  end
+
+  # Writes `source` to a leex (`.xrl`) or yecc (`.yrl`) file under
+  # instrumented_root/0, generates its `.erl`, compiles it, instruments its
+  # beam and loads it. The `.erl` is also compiled with line_coverage under
+  # another module name. Returns both modules, the grammar file and the
+  # `.erl`.
+  defp compile_grammar(prefix, ext, source) do
+    dir = instrumented_path("cover_erlang_#{prefix}_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    module = :"cover_erlang_#{prefix}_#{System.unique_integer([:positive])}"
+    grammar = Path.join(dir, "#{module}#{ext}")
+    erl = Path.join(dir, "#{module}.erl")
+    File.write!(grammar, source)
+
+    Mix.ensure_application!(:parsetools)
+
+    {:ok, _} =
+      case ext do
+        ".xrl" -> :leex.file(String.to_charlist(grammar), scannerfile: String.to_charlist(erl))
+        ".yrl" -> :yecc.file(String.to_charlist(grammar), parserfile: String.to_charlist(erl))
+      end
+
+    options = [:return_errors, :debug_info, outdir: String.to_charlist(dir)]
+    {:ok, ^module} = :compile.noenv_file(String.to_charlist(erl), options)
+    :ok = Cover.Transform.erlang_beams(dir)
+    {:module, ^module} = :code.load_abs(String.to_charlist(Path.join(dir, "#{module}")))
+    Cover.Collect.reset_own(module)
+
+    otp = :"#{module}_otp"
+    {:ok, forms} = :epp.parse_file(String.to_charlist(erl), location: {1, 1})
+
+    forms =
+      Enum.map(forms, fn
+        {:attribute, anno, :module, _} -> {:attribute, anno, :module, otp}
+        form -> form
+      end)
+
+    {:ok, ^otp, binary} = :compile.noenv_forms(forms, [:binary, :line_coverage])
+    {:module, ^otp} = :code.load_binary(otp, ~c"#{otp}.erl", binary)
+    {module, otp, grammar, erl}
   end
 end
