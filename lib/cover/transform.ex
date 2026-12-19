@@ -133,12 +133,11 @@ defmodule Cover.Transform do
       forms = instrument_erlang(forms, file)
 
       # The compile_info source, which compile:forms/2 would otherwise set
-      # to the current directory, and the saved options without the ones
-      # that print, as erl_abstract_code compiles them.
+      # to the current directory, and the saved options, which never
+      # include the ones that print.
       options =
         [:binary, :return_errors, {:debug_info, {:erl_abstract_code, metadata}}] ++
-          for({:source, _} = source <- info, do: source) ++
-          Enum.reject(saved, &(&1 in [:report, :report_errors, :report_warnings]))
+          for({:source, _} = source <- info, do: source) ++ saved
 
       case :compile.noenv_forms(forms, options) do
         {:ok, ^module, binary} ->
