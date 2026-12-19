@@ -15,6 +15,8 @@ defmodule Cover.Report do
       * `:lcov`: `<output>/lcov.info` (`Cover.Report.Lcov`)
     * `<output>/cover.etf`, the raw per-line and per-arm counts as
       `%{version: 2, modules: modules}`, each module with `:branches`
+    * `<output>/uncovered.txt`, the lines and branch arms that never ran,
+      per source file (`Cover.Report.Uncovered`)
     * the coverage summary table, unless `summary: false`, with a row per
       source file with lines, its path relative to the current directory
       (the project root), and a `Branches` column when a module has branch
@@ -44,6 +46,7 @@ defmodule Cover.Report do
     )
 
     for format <- formats, do: write_format(format, results, output)
+    Cover.Report.Uncovered.write(results, output)
 
     if summary = Keyword.get(opts, :summary, true) do
       summary(results, summary)
@@ -56,6 +59,8 @@ defmodule Cover.Report do
         "Generated #{format_name(format)} coverage results in #{inspect(output)} directory"
       )
     end
+
+    Mix.shell().info("Generated coverage gaps in #{inspect(Path.join(output, "uncovered.txt"))}")
 
     :ok
   end

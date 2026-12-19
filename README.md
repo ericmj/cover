@@ -198,7 +198,7 @@ older reject it.
 ## Reports
 
 Every run that writes reports writes `cover/cover.etf`, the raw counts in the Erlang external
-term format, and the reports selected by `:format`.
+term format, `cover/uncovered.txt`, and the reports selected by `:format`.
 
 ### Summary
 
@@ -286,6 +286,57 @@ stays the same
 Coveralls includes branches in its total only when the repository setting
 "Branch coverage: include in aggregate %" is on
 ([coveralls-public#1632](https://github.com/lemurheavy/coveralls-public/issues/1632)).
+
+### uncovered.txt
+
+`cover/uncovered.txt` lists the lines and branch arms that never ran, one
+per line, in the `FILE:LINE:` shape of compiler and grep output, so a
+coding agent or a shell pipeline can get the gaps of one file with a
+single `grep`. It's written on every run that writes reports, whatever
+`:format` says, and by `mix cover.report`. The run prints
+`Generated coverage gaps in "cover/uncovered.txt"` after the other
+"Generated" lines.
+
+```
+# Coverage gaps by file, one line per gap:
+#   FILE: totals
+#   FILE:LINE: uncovered: SOURCE   the line never ran
+#   FILE:LINE: partial: SOURCE  # CONSTRUCT: ARM=COUNT ...   the line ran, but an arm with =0 never did
+lib/sample.ex: 3 uncovered lines, 1 partial branches, lines 70.00% (7/10), branches 75.00% (3/4)
+lib/sample.ex:10: partial:   defp negative(0), do: :zero  # def: (0)=1 (_)=0
+lib/sample.ex:11: uncovered:   defp negative(_), do: :negative
+lib/sample.ex:13: uncovered:   def unused do
+lib/sample.ex:22: uncovered: defimpl Sample.Size, for: List do
+```
+
+The file starts with the four lines above. Each source file with a line
+that never ran or a partial branch point follows in a block, sorted by
+path, with paths relative to the project root as in lcov. Files without
+gaps are left out. Lines and branch points are grouped by file as in the
+summary, so a line's count is the sum over every module with code on it.
+
+A block starts with the file's totals,
+`PATH: U uncovered lines, P partial branches, lines X% (c/t)`, followed by
+`, branches Y% (c/t)` when the file has branch points. Then, in line
+order, comes `PATH:LINE: uncovered: SOURCE` for each line with count 0 and
+`PATH:LINE: partial: SOURCE` for each line that ran and has a branch point
+with an arm at 0. A line with such points ends in
+`  # CONSTRUCT: LABEL=COUNT ...`, the points separated by `; `, with the
+arm labels of the text report's Branches section. A point whose arms are
+all 0 on a line that never ran isn't shown, because the line is listed as
+uncovered already.
+
+The source text is read when the report is written and printed as it is
+in the file. A file that can't be read gets its entries without it. In an
+umbrella, the file is written once at the root, with paths such as
+`apps/alpha/lib/alpha.ex`.
+
+The gaps of one file, and only its lines that never ran:
+
+```
+grep '^lib/foo.ex:' cover/uncovered.txt
+grep '^lib/foo.ex:[0-9]*: uncovered:' cover/uncovered.txt
+```
 
 ## Branch coverage
 

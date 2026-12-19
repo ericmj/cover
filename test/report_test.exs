@@ -58,9 +58,13 @@ defmodule Cover.ReportTest do
 
     test "writes text by default", %{dir: dir} do
       assert write(dir, []) ==
-               ["Elixir.Own.Other.txt", "Elixir.Own.txt", "Elixir.Uses.txt", "cover.etf", "lib"]
+               ["Elixir.Own.Other.txt", "Elixir.Own.txt", "Elixir.Uses.txt", "cover.etf"] ++
+                 ["lib", "uncovered.txt"]
 
-      assert generated() == ["text coverage results in #{inspect(dir)} directory"]
+      assert generated() == [
+               "text coverage results in #{inspect(dir)} directory",
+               "coverage gaps in #{inspect(Path.join(dir, "uncovered.txt"))}"
+             ]
     end
 
     test "writes the counts of lines and arms to cover.etf", %{dir: dir} do
@@ -86,13 +90,15 @@ defmodule Cover.ReportTest do
                "cover.js",
                "index.html",
                "lcov.info",
-               "lib"
+               "lib",
+               "uncovered.txt"
              ]
 
       assert generated() == [
                "lcov coverage results in #{inspect(dir)} directory",
                "HTML coverage results in #{inspect(dir)} directory",
-               "text coverage results in #{inspect(dir)} directory"
+               "text coverage results in #{inspect(dir)} directory",
+               "coverage gaps in #{inspect(Path.join(dir, "uncovered.txt"))}"
              ]
     end
 
@@ -100,7 +106,7 @@ defmodule Cover.ReportTest do
     test "writes a single format", %{dir: dir} do
       assert write(dir, format: :html) ==
                ["Elixir.Own.Other.html", "Elixir.Own.html", "Elixir.Uses.html"] ++
-                 ["cover.css", "cover.etf", "cover.js", "index.html", "lib"]
+                 ["cover.css", "cover.etf", "cover.js", "index.html", "lib", "uncovered.txt"]
     end
 
     test "raises on an unknown format before writing anything", %{dir: dir} do
@@ -669,6 +675,177 @@ defmodule Cover.ReportTest do
       assert records["#{dir}/lib/kept.ex"].da == %{3 => 1, 6 => 0}
       assert records["#{dir}/lib/kept.ex"].brda == [{6, 0, 0, 0}, {6, 0, 1, 1}]
       assert records["#{dir}/lib/missing.ex"].da == %{9 => 1}
+    end
+  end
+
+  describe "uncovered.txt" do
+    @legend """
+    # Coverage gaps by file, one line per gap:
+    #   FILE: totals
+    #   FILE:LINE: uncovered: SOURCE   the line never ran
+    #   FILE:LINE: partial: SOURCE  # CONSTRUCT: ARM=COUNT ...   the line ran, but an arm with =0 never did
+    """
+
+    defp uncovered(modules, dir) do
+      Cover.Report.Uncovered.write(modules, dir)
+      File.read!(Path.join(dir, "uncovered.txt"))
+    end
+
+    test "writes a block per file with gaps, sorted by path", %{dir: dir} do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+      uses = Path.expand(Path.join(dir, "lib/uses.ex"))
+
+      # lib/uses.ex has no gaps. lib/kept.ex has no points, so its totals
+      # have no branches part. The points on line 2 of lib/own.ex are joined
+      # in order of column, the one without a column first.
+      modules = %{
+        Own => %{
+          source: own,
+          files: %{own => %{2 => 3, 4 => 0}, kept => %{3 => 1, 5 => 0}},
+          branches: %{
+            own => [point(2, 5, [3, 0], :&&), point(2, nil, [1, 0], :if)],
+            kept => []
+          }
+        },
+        Own.Other => %{
+          source: own,
+          files: %{own => %{8 => 2}},
+          branches: %{own => [point(8, 3, [2, 0, 1])]}
+        },
+        Uses => %{
+          source: uses,
+          files: %{uses => %{2 => 1}, kept => %{3 => 4}},
+          branches: %{uses => [point(2, 3, [1, 1])], kept => []}
+        }
+      }
+
+      assert uncovered(modules, dir) == """
+             #{@legend}\
+             #{dir}/lib/kept.ex: 1 uncovered lines, 0 partial branches, lines 50.00% (1/2)
+             #{dir}/lib/kept.ex:5: uncovered:   # <script>alert(1)</script>
+             #{dir}/lib/own.ex: 1 uncovered lines, 3 partial branches, lines 66.67% (2/3), branches 57.14% (4/7)
+             #{dir}/lib/own.ex:2: partial:   def a(x), do: x <> "<b>&</b>"  # if: a0=1 a1=0; &&: a0=3 a1=0
+             #{dir}/lib/own.ex:4: uncovered:   def b(x) when x < 1, do: x
+             #{dir}/lib/own.ex:8: partial:   def c, do: :c  # case: a0=2 a1=0 a2=1
+             """
+    end
+
+    test "writes the legend alone when nothing has a gap", %{dir: dir} do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      modules = %{Own => %{source: own, files: %{own => %{2 => 1}}, branches: %{own => []}}}
+
+      assert uncovered(modules, dir) == @legend
+    end
+
+    test "leaves out a point whose arms are all 0 on a line that never ran", %{dir: dir} do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+
+      # Line 2 ran, so its point is partial although no arm ran. Line 4
+      # never ran and is listed without its point. Line 5 has no probe and
+      # no arm ran. Line 3 has no probe and an arm ran. Line 8 never ran,
+      # but an arm on another line did.
+      modules = %{
+        Own => %{
+          source: own,
+          files: %{own => %{2 => 1, 4 => 0, 8 => 0}},
+          branches: %{
+            own => [
+              point(2, 3, [0, 0]),
+              point(3, 3, [1, 0]),
+              point(4, 3, [0, 0]),
+              point(5, 3, [0, 0]),
+              point(8, nil, [0, 1], :def)
+            ]
+          }
+        }
+      }
+
+      assert uncovered(modules, dir) == """
+             #{@legend}\
+             #{dir}/lib/own.ex: 2 uncovered lines, 3 partial branches, lines 33.33% (1/3), branches 20.00% (2/10)
+             #{dir}/lib/own.ex:2: partial:   def a(x), do: x <> "<b>&</b>"  # case: a0=0 a1=0
+             #{dir}/lib/own.ex:3: partial:   # 'not' executable  # case: a0=1 a1=0
+             #{dir}/lib/own.ex:4: uncovered:   def b(x) when x < 1, do: x
+             #{dir}/lib/own.ex:8: uncovered:   def c, do: :c  # def: a0=0 a1=1
+             """
+    end
+
+    test "sums the lines and points of every module in a file", %{dir: dir} do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+
+      # A and B are a `defimpl` for two types: line 2 ran in B only, and
+      # the point they share is listed once with its arms summed.
+      modules = %{
+        A => %{
+          source: own,
+          files: %{own => %{2 => 0, 4 => 0}},
+          branches: %{own => [point(2, 3, [0, 0])]}
+        },
+        B => %{
+          source: own,
+          files: %{own => %{2 => 1, 4 => 0}},
+          branches: %{own => [point(2, 3, [1, 0])]}
+        }
+      }
+
+      assert uncovered(modules, dir) == """
+             #{@legend}\
+             #{dir}/lib/own.ex: 1 uncovered lines, 1 partial branches, lines 50.00% (1/2), branches 50.00% (1/2)
+             #{dir}/lib/own.ex:2: partial:   def a(x), do: x <> "<b>&</b>"  # case: a0=1 a1=0
+             #{dir}/lib/own.ex:4: uncovered:   def b(x) when x < 1, do: x
+             """
+    end
+
+    test "drops the lines and points of a kept macro past the end of its file", %{dir: dir} do
+      write_sources(dir)
+      own = Path.expand(Path.join(dir, "lib/own.ex"))
+      kept = Path.expand(Path.join(dir, "lib/kept.ex"))
+      uses = Path.expand(Path.join(dir, "lib/uses.ex"))
+
+      # lib/kept.ex has 6 lines. Caller code that the macro files under its
+      # own file keeps the caller's line numbers, here 9.
+      modules = %{
+        Own => %{
+          source: own,
+          files: %{own => %{2 => 1}, kept => %{3 => 0}},
+          branches: %{own => [], kept => []}
+        },
+        Uses => %{
+          source: uses,
+          files: %{uses => %{2 => 1}, kept => %{3 => 0, 9 => 0}},
+          branches: %{uses => [], kept => [point(9, 3, [1, 0])]}
+        }
+      }
+
+      assert uncovered(modules, dir) == """
+             #{@legend}\
+             #{dir}/lib/kept.ex: 1 uncovered lines, 0 partial branches, lines 0.00% (0/1)
+             #{dir}/lib/kept.ex:3: uncovered:     def k, do: "a" <> "b"
+             """
+    end
+
+    test "writes the entries of a file that can't be read without source", %{dir: dir} do
+      missing = Path.expand(Path.join(dir, "lib/missing.ex"))
+
+      modules = %{
+        Missing => %{
+          source: missing,
+          files: %{missing => %{3 => 0, 9 => 1}},
+          branches: %{missing => [point(9, 3, [1, 0])]}
+        }
+      }
+
+      assert uncovered(modules, dir) == """
+             #{@legend}\
+             #{dir}/lib/missing.ex: 1 uncovered lines, 1 partial branches, lines 50.00% (1/2), branches 50.00% (1/2)
+             #{dir}/lib/missing.ex:3: uncovered:
+             #{dir}/lib/missing.ex:9: partial:  # case: a0=1 a1=0
+             """
     end
   end
 
