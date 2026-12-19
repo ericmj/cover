@@ -29,8 +29,10 @@ defmodule Cover.Report.Uncovered do
   order, `PATH:LINE: uncovered: SOURCE` for each line with count 0 and
   `PATH:LINE: partial: SOURCE` for each other line with a partial point.
   A point is partial when an arm has count 0, except when every arm has
-  count 0 and its line has count 0 or no probe: that line is listed as
-  uncovered already, as lcov writes `-` for such a point. A line with
+  count 0 and its line has count 0 or no probe, as lcov writes `-` for
+  such a point: a line with count 0 is listed as uncovered already, and
+  the lines of a function that never ran, whose clauses are such a point,
+  are listed as uncovered. A line with
   partial points ends in `  # CONSTRUCT: LABEL=COUNT ...` per point,
   separated by `; ` in order of column, a point without one first, with
   the labels of the text report's Branches section.
