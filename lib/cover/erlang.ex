@@ -37,7 +37,11 @@ defmodule Cover.Erlang do
   # Only code the user wrote is a point. The preprocessor gives the tokens a
   # macro expands to the location of the macro call, so a construct is
   # written when its keyword is at its location in the source. Code parsed
-  # without columns has no points.
+  # without columns has no points. In a module leex or yecc generated (one
+  # with a `-file` attribute naming an `.xrl` or `.yrl` file), only the
+  # actions, filed under the grammar file, are written: the scanner or
+  # parser in the generated `.erl` and in OTP's `leexinc.hrl` and
+  # `yeccpre.hrl` has no points.
   #
   # Branch probes are markers that Cover.Transform replaces, as for Elixir
   # modules. They're added after the line probes of the code they're in are
@@ -58,6 +62,7 @@ defmodule Cover.Erlang do
     Process.put({__MODULE__, :branches}, %{count: 0, probes: [], points: [], seq: 0})
     Process.put({__MODULE__, :sources}, %{})
     Process.put({__MODULE__, :vars}, 0)
+    Process.put({__MODULE__, :grammar?}, Enum.any?(forms, &grammar_file?/1))
 
     try do
       {forms, _file} =
@@ -87,7 +92,7 @@ defmodule Cover.Erlang do
 
       {forms, Enum.reverse(probes), %{probes: Enum.reverse(branch_probes), points: points}}
     after
-      for key <- [:probes, :branches, :sources, :vars, :file] do
+      for key <- [:probes, :branches, :sources, :vars, :file, :grammar?] do
         Process.delete({__MODULE__, key})
       end
     end
@@ -106,7 +111,7 @@ defmodule Cover.Erlang do
 
     # A function has no keyword: its clauses are written when they have a
     # column.
-    written? = column(elem(hd(clauses), 1)) != nil
+    written? = column(elem(hd(clauses), 1)) != nil and user_file?()
     munged = clause_arms(seq, elem(hd(clauses), 1), written?, :function, munged, &fun_label/1)
     {:function, anno, name, arity, munged}
   end
@@ -851,7 +856,8 @@ defmodule Cover.Erlang do
   # Whether `keyword` is at the location of `anno` in the source, so the
   # user wrote the construct and a macro didn't generate it.
   defp written?(anno, keyword) do
-    with {line, column} when line != nil and column != nil <- position(anno),
+    with true <- user_file?(),
+         {line, column} when line != nil and column != nil <- position(anno),
          lines when lines != nil <- source(Process.get({__MODULE__, :file})),
          true <- line <= tuple_size(lines) do
       text = lines |> elem(line - 1) |> characters() |> Enum.drop(column - 1)
@@ -865,6 +871,18 @@ defmodule Cover.Erlang do
     else
       _ -> false
     end
+  end
+
+  defp grammar_file?({:attribute, _, :file, {file, _line}}),
+    do: Path.extname(List.to_string(file)) in [".xrl", ".yrl"]
+
+  defp grammar_file?(_form), do: false
+
+  # Whether the user wrote the code of the current file: in a module
+  # generated from a grammar, only the grammar file.
+  defp user_file?() do
+    not Process.get({__MODULE__, :grammar?}) or
+      Path.extname(Process.get({__MODULE__, :file})) in [".xrl", ".yrl"]
   end
 
   defp identifier?(char),

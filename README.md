@@ -390,6 +390,9 @@ a point when its keyword is at its location in the source. A `?LOG_INFO` call,
 which expands to a `case`, has none. Function clauses have no keyword, so
 the clauses of a function a macro defines are a point. Code parsed without
 columns (`erlc_options: [{error_location, line}]`) has no points.
+In a module leex or yecc generated, only the actions, reported under the
+`.xrl` or `.yrl` file, have points: the generated scanner or parser has
+none.
 
 ## Supported versions
 
