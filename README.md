@@ -406,8 +406,9 @@ The abstract code is saved after the module's own parse transforms have
 run, so a transform such as `ms_transform` (`ets:fun2ms/1`) never sees the
 probes, and lines a transform adds or removes are the ones
 `mix test --cover` reports. A module compiled without debug info
-(`erlc_options: [debug_info: false]`) isn't instrumented, and Cover's
-warning lists it.
+(`erlc_options: [debug_info: false]`) or with `:deterministic`, which
+leaves the directory out of the source path, isn't instrumented, and
+Cover's warning lists it.
 
 Line probes go where OTP's `line_coverage` compiler option and its `cover`
 tool put them, so an Erlang module's executable lines and counts are the
