@@ -148,7 +148,7 @@ defmodule Cover.Transform do
 
           if :erlang.module_loaded(module) do
             :code.purge(module)
-            {:module, ^module} = :code.load_binary(module, path, binary)
+            :code.load_binary(module, path, binary)
           end
 
         {:error, errors, _warnings} ->
