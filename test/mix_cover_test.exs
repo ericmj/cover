@@ -209,6 +209,37 @@ defmodule Mix.Tasks.CoverTest.Project do
     refute page =~ ~s(<span class="k">)
   end
 
+  test "writes the gaps of every file to uncovered.txt", %{dir: dir} = context do
+    %{output: output, status: status} = context
+    assert status == 0, output
+    assert output =~ ~s(Generated coverage gaps in "cover/uncovered.txt"\n)
+    uncovered = File.read!(Path.join(dir, "cover/uncovered.txt"))
+    entries = String.split(uncovered, "\n", trim: true)
+
+    assert Enum.filter(entries, &String.starts_with?(&1, "lib/sample.ex")) == [
+             "lib/sample.ex: 3 uncovered lines, 1 partial branches, " <>
+               "lines 70.00% (7/10), branches 75.00% (3/4)",
+             "lib/sample.ex:10: partial:   defp negative(0), do: :zero  # def: (0)=1 (_)=0",
+             "lib/sample.ex:11: uncovered:   defp negative(_), do: :negative",
+             "lib/sample.ex:13: uncovered:   def unused do",
+             "lib/sample.ex:22: uncovered: defimpl Sample.Size, for: List do"
+           ]
+
+    # The lines that never ran are those with count 0 in lcov.
+    records = Cover.TestHelpers.parse_lcov(File.read!(Path.join(dir, "cover/lcov.info")))
+
+    lcov =
+      for {file, %{da: da}} <- records, {line, 0} <- da, do: "#{file}:#{line}"
+
+    listed =
+      for entry <- entries,
+          [location] <- [Regex.run(~r/^[^:]+:\d+(?=: uncovered:)/, entry)],
+          do: location
+
+    assert Enum.sort(listed) == Enum.sort(lcov)
+    assert "lib/kept.ex:8" in listed
+  end
+
   test "collects branch counts", %{dir: dir} = context do
     assert context.status == 0, context.output
 
@@ -531,6 +562,17 @@ defmodule Mix.Tasks.CoverTest.Partitions do
     # negative(_), partition 2 both `if` arms and negative(0).
     assert sample_arm_counts(dir) == [[1, 2], [1, 1]]
 
+    # uncovered.txt has the merged counts.
+    uncovered = File.read!(Path.join(dir, "cover/uncovered.txt"))
+    assert output =~ ~s(Generated coverage gaps in "cover/uncovered.txt"\n)
+
+    assert uncovered |> String.split("\n") |> Enum.filter(&(&1 =~ ~r/^lib\/sample.ex/)) == [
+             "lib/sample.ex: 2 uncovered lines, 0 partial branches, " <>
+               "lines 80.00% (8/10), branches 100.00% (4/4)",
+             "lib/sample.ex:13: uncovered:   def unused do",
+             "lib/sample.ex:22: uncovered: defimpl Sample.Size, for: List do"
+           ]
+
     # mix cover.report passes counts: false from mix.exs to the merge.
     set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0], counts: false]")
     {output, status} = mix(dir, ["cover.report"])
@@ -791,10 +833,16 @@ defmodule Mix.Tasks.CoverTest.Umbrella do
                "Elixir.Alpha.Shape.Integer.txt",
                "Elixir.Alpha.Shape.txt",
                "Elixir.Alpha.txt",
-               "Elixir.Beta.txt"
+               "Elixir.Beta.txt",
+               "uncovered.txt"
              ]
 
     assert Path.wildcard(Path.join(dir, "apps/*/cover")) == []
+
+    # uncovered.txt is written once, with paths relative to the root.
+    uncovered = File.read!(Path.join(dir, "cover/uncovered.txt"))
+    assert uncovered =~ ~r/^apps\/alpha\/lib\/alpha.ex: \d+ uncovered lines/m
+    assert uncovered =~ ~r/^apps\/beta\/lib\/beta.ex: \d+ uncovered lines/m
 
     # Each app's modules are counted by that app's tests only: beta's tests
     # call Alpha.unused/0 and dispatch through Alpha.Shape.
