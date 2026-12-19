@@ -1089,15 +1089,6 @@ defmodule Cover.ReportTest do
 
   defp text(html), do: unescape(Regex.replace(~r/<[^>]*>/, html, ""))
 
-  defp escape(text) do
-    text
-    |> String.replace("&", "&amp;")
-    |> String.replace("<", "&lt;")
-    |> String.replace(">", "&gt;")
-    |> String.replace("\"", "&quot;")
-    |> String.replace("'", "&#39;")
-  end
-
   defp unescape(html) do
     html
     |> String.replace("&lt;", "<")
