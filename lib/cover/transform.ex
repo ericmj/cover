@@ -111,8 +111,10 @@ defmodule Cover.Transform do
     end
   end
 
-  # The source in compile_info, absent from deterministic builds, skips
-  # Elixir modules without decoding their debug info.
+  # The source in compile_info skips Elixir modules without decoding their
+  # debug info. A deterministic build has no source, and its `-file`
+  # attribute names the file without its directory, so its modules aren't
+  # instrumented.
   defp erlang_beam(beam) do
     path = String.to_charlist(beam)
 
@@ -156,7 +158,7 @@ defmodule Cover.Transform do
     end
   end
 
-  defp erl_source?(nil), do: true
+  defp erl_source?(nil), do: false
   defp erl_source?(source), do: Path.extname(List.to_string(source)) == ".erl"
 
   defp instrument_erlang(forms, file) do
