@@ -111,6 +111,7 @@ defmodule Cover.Instrument do
       Process.delete({__MODULE__, :removed})
       Process.delete({__MODULE__, :branches})
       Process.delete({__MODULE__, :file})
+      Process.delete({__MODULE__, :meta_file})
       Process.delete({__MODULE__, :sources})
     end
   end
@@ -710,7 +711,14 @@ defmodule Cover.Instrument do
     {count, probes} = Process.get({__MODULE__, :probes})
     id = count + 1
     Process.put({__MODULE__, :probes}, {id, [{id, file, line} | probes]})
-    {{{:., [], [@marker, :hit]}, [line: line], [id]}, Map.put(seen, key, {:seen, [id]})}
+
+    meta =
+      case Process.get({__MODULE__, :meta_file}) do
+        nil -> [line: line]
+        meta_file -> [line: line, file: meta_file]
+      end
+
+    {{{:., [], [@marker, :hit]}, meta, [id]}, Map.put(seen, key, {:seen, [id]})}
   end
 
   # The `seen` a branch starts with. Probes in a branch don't replace probes
@@ -1214,16 +1222,22 @@ defmodule Cover.Instrument do
   # In a definition from a `location: :keep` macro, Elixir sets :file on
   # code from another file than the definition's (the code the caller gave
   # the macro) and on the code macros generate for it.
+  # The line probes in it get the :file too, so the Erlang compiler gives
+  # their executable_line forms that file when it keeps the file of an
+  # expression.
   defp in_file({_, meta, _}, fun) when is_list(meta) do
     case Keyword.get(meta, :file) do
       file when is_binary(file) ->
         previous = Process.get({__MODULE__, :file})
+        previous_meta = Process.get({__MODULE__, :meta_file})
         Process.put({__MODULE__, :file}, Path.expand(file))
+        Process.put({__MODULE__, :meta_file}, file)
 
         try do
           fun.()
         after
           Process.put({__MODULE__, :file}, previous)
+          Process.put({__MODULE__, :meta_file}, previous_meta)
         end
 
       _ ->
