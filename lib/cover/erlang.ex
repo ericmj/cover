@@ -16,7 +16,7 @@ defmodule Cover.Erlang do
   # probes, so code from a project `.hrl` and the actions of a leex or yecc
   # file are reported under those files.
   #
-  # Branch points (design-m2.md 1) are, with the arms of each:
+  # Branch points are, with the arms of each:
   #
   #   * `:function`: each clause of a function with two or more clauses
   #   * `:case`: each clause

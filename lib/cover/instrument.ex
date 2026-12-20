@@ -26,9 +26,8 @@ defmodule Cover.Instrument do
   # metadata, so a `->` clause's literal body is counted on the line its body
   # starts on in the source (see "Source" below), and other literal bodies
   # on the enclosing clause's line.
-  # TODO: put literal branches on their own line once Elixir records positions for keywords and operands (design.md 7.3)
   #
-  # Branch probes (design-m2.md 1) are calls to `:cover_probe.branch(id)` or
+  # Branch probes are calls to `:cover_probe.branch(id)` or
   # `:cover_probe.branch(id, expr)`, numbered apart from line probes. They're
   # placed after the line probes of the code around them, never skipped and
   # never removed, so line probes are the same with and without them. A
@@ -158,7 +157,6 @@ defmodule Cover.Instrument do
 
   # A private macro is only expanded in its own module, from the module's
   # in-memory definitions, so its probes would never count.
-  # TODO: instrument it once Elixir can instrument definitions before local evaluation (design.md 7.4)
   defp definition({_tuple, :defmacrop, _meta, _clauses} = definition, _file, _include?),
     do: definition
 
@@ -743,7 +741,6 @@ defmodule Cover.Instrument do
       cond do
         Keyword.get(meta, :generated) == true -> []
         kind == :case and written?(meta) -> case_specs(clauses)
-        # TODO: check the macro call's position once Elixir records it (design.md 7.7)
         not written_within?(subject) -> []
         true -> kernel_specs(kind, meta, clauses)
       end

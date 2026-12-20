@@ -161,7 +161,7 @@ defmodule Cover.GoldenTest do
   end
 
   # Columns are compared where Cover has one: Kernel's constructs and
-  # literal bodies have none in the expanded AST (design-m2.md 2).
+  # literal bodies have none in the expanded AST.
   defp same_points?(oracle, cover) do
     length(oracle) == length(cover) and
       Enum.all?(Enum.zip(oracle, cover), fn {o, c} ->

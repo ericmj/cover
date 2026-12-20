@@ -1,4 +1,4 @@
-# Golden fixture for branch points (design-m2.md 1). `# br:` annotations list
+# Golden fixture for branch points. `# br:` annotations list
 # the arm counts of each point that starts on the line, in the order the
 # constructs start (outer first), and must agree with the AST oracle.
 # `# br <1.20: none` says the line has no points before Elixir 1.20.

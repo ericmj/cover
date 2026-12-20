@@ -6,7 +6,7 @@
 		line_only_in_cover_tool Decimal:244 :cover=nil Cover=15333  quote bind_quoted: binding() do
 		count_differs Decimal:713 :cover=8779 Cover=13072  coef_adjustment = coef_length(coef)
 		count_differs Decimal:714 :cover=8779 Cover=13072  exp + coef_adjustment - 1
-7	macro body or code a macro generates with its own line (Cover doesn't instrument macros, design.md 6 M3)	(line_only_in_otp 7)
+7	macro body or code a macro generates with its own line (Cover instruments macros only with --compile-time)	(line_only_in_otp 7)
 		line_only_in_otp Decimal:304 :cover=9 Cover=nil  defmacro is_decimal(term) do
 		line_only_in_otp Decimal:305 :cover=9 Cover=nil  case __CALLER__.context do
 		line_only_in_otp Decimal:307 :cover=8 Cover=nil  quote generated: true do

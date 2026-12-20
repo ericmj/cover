@@ -18,7 +18,7 @@ defmodule Cover.GenerativeTest do
   #     region on a line runs more often than the one that entered the line.
   #     A line whose regions are all literals is exempt when Cover has no
   #     probe there: literals have no position in the expanded AST, so their
-  #     count goes to the enclosing clause's line (design.md 3.2). That line
+  #     count goes to the enclosing clause's line. That line
   #     (a `->` written on the line before the literal) may then have a count
   #     without a region, if it equals the literal's count. In every build,
   #     and with `counts: false` the oracle's count capped at 1.

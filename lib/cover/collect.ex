@@ -14,7 +14,7 @@ defmodule Cover.Collect do
   is `%{file => [point]}` with every file of `files`, each point
   `%{line: line, column: column, construct: construct, arms: arms}` and each
   arm `%{label: label, line: line, column: column, count: count}`, in the
-  order of the probe table (design-m2.md 3.5). A module that was reloaded
+  order of the probe table. A module that was reloaded
   without its probe table (a test recompiling it, or loading it from another
   build path) lost its counts, and the table in its beam gives its lines and
   arms, each with count 0. `not_instrumented` is `[{module, reason}]` for the
@@ -54,7 +54,7 @@ defmodule Cover.Collect do
   @doc """
   Sets the counters of every loaded, instrumented module whose beam is in
   `compile_path` to zero, creates (or sets to zero) the own counters of
-  every instrumented module there (design-m2.md 3.2), and then loads the
+  every instrumented module there, and then loads the
   instrumented modules that aren't loaded. With `reset?` false, the
   counters keep their counts and only missing own counters are created.
 

@@ -6,7 +6,7 @@
 		count_differs Ecto.Queryable:1 :cover=2369 Cover=2380  defprotocol Ecto.Queryable do
 		count_differs Ecto.Type:985 :cover=1 Cover=2  defp same_map(term) when is_map(term), do: {:ok, term}
 		count_differs Ecto.Type:986 :cover=1 Cover=2  defp same_map(_), do: :error
-110	macro body or code a macro generates with its own line (Cover doesn't instrument macros, design.md 6 M3)	(line_only_in_otp 110)
+110	macro body or code a macro generates with its own line (Cover instruments macros only with --compile-time)	(line_only_in_otp 110)
 		line_only_in_otp Ecto.ParameterizedType:208 :cover=11 Cover=nil  quote location: :keep do
 		line_only_in_otp Ecto.Query:770 :cover=145 Cover=nil  defmacro dynamic(binding \\ [], expr) do
 		line_only_in_otp Ecto.Query:771 :cover=126 Cover=nil  Builder.Dynamic.build(binding, expr, __CALLER__)

@@ -15,7 +15,7 @@
 # line than its left operand starts counts on its own line once the left
 # operand is evaluated.
 #
-# Branch arms (design-m2.md 5): each branch point, in the order the
+# Branch arms: each branch point, in the order the
 # constructs start in the source (outer first), with a counter per arm in
 # the table under `{:arm, point_id, arm_index}`. Clause bodies get a counter
 # first; `if`/`unless` always get an `else`; `&&`/`||`/`and`/`or` are

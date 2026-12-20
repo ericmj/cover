@@ -4,7 +4,7 @@ defmodule Cover.CountersTest do
   import Cover.TestHelpers
 
   # Branch probes on a line with other probes share their counter in the
-  # VM, so they use counters of the module's own (design-m2.md 3.1).
+  # VM, so they use counters of the module's own.
   @source """
   defmodule NAME do
     def f(x), do: if(x, do: id(:yes), else: id(:no))

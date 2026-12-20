@@ -7,8 +7,8 @@ defmodule Cover.InstrumentTest do
   # definitions from the debug info and instruments them with
   # Cover.Instrument.definitions/3. assert_probes/1 compares the lines that
   # get probes with the lines marked `# probe` (or `# probes: N` for N
-  # probes) in the source. The rules are in design.md 3.2 and NOTES.md
-  # "Line counting as built".
+  # probes) in the source. The rules are in the comments at the top of
+  # Cover.Instrument.
 
   describe "statements" do
     test "every statement of a body gets a probe on its first line" do
@@ -59,7 +59,7 @@ defmodule Cover.InstrumentTest do
 
     test "a literal body is counted on its clause's line, or a -> clause's on its own line" do
       # Literals carry no line. A `->` clause's body starts on a line in the
-      # source; a `def` body uses the clause's line (design.md 7.3).
+      # source; a `def` body uses the clause's line.
       assert_probes("""
       def f(:a), do: :ok # probe
 

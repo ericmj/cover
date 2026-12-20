@@ -115,8 +115,6 @@ defmodule Mix.Tasks.Cover do
   `mix cover.report` at the umbrella root.
   """
 
-  # TODO: remove the child VM and separate build path once Mix lets a test_coverage tool declare compile-time instrumentation (design.md 7.2)
-
   @impl true
   def run(args) do
     config = Mix.Project.config()
@@ -138,7 +136,6 @@ defmodule Mix.Tasks.Cover do
 
     # Mix prunes ERL_LIBS from the code path before compiling, so the
     # transform is loaded when the VM starts.
-    # TODO: remove once Mix lets a test_coverage tool set the coverage mode before compiling (design.md 7.2)
     {flag_args, flag_env} = erl_flags(["+JPcover", mode, "-s", "cover_transform", "config"])
     {executable, mix_args} = mix_command()
 
@@ -251,7 +248,6 @@ defmodule Mix.Tasks.Cover do
   # Instrumented beams depend on Cover's version, the coverage mode and
   # whether macros get probes (`inputs`), so the project's own apps are
   # recompiled when one of them changes, and on every run with `recompile?`.
-  # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
   defp prepare_build(build, config, inputs, recompile?) do
     libs = Path.join(build, "cover_transform")
     ebin = Path.join([libs, "cover_transform", "ebin"])

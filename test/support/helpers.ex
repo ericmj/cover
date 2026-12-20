@@ -10,7 +10,6 @@ defmodule Cover.TestHelpers do
   # module is instrumented when its file is under instrumented_root/0, which
   # is a directory no other code in the test VM is compiled from.
   # test/mix_cover_test.exs covers the environment variable path end to end.
-  # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 
   @doc """
   Compiles `cover_transform` from priv into a temporary directory, loads it

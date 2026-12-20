@@ -5,10 +5,8 @@ defmodule Cover.Transform do
   # forms and its expanded Elixir definitions. Probes are placed on the Elixir
   # definitions, which are translated to Erlang again, and the probe markers
   # become `executable_line` forms that the JIT counts, or calls to the
-  # module's own counters (design-m2.md 3). Erlang modules are instrumented
+  # module's own counters. Erlang modules are instrumented
   # after they're compiled, from their beams (erlang_beams/1).
-  #
-  # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 
   @compile {:no_warn_undefined, :cover_transform}
 
@@ -195,7 +193,6 @@ defmodule Cover.Transform do
     # The documented debug_info backend runs the same translation as
     # elixir_erl:compile/2, so the function forms match the original ones
     # except for the probes.
-    # TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
     {:ok, forms} = :elixir_erl.debug_info(:erlang_v1, module, {:elixir_v1, map, specs}, [])
 
     {functions, found} =
@@ -329,6 +326,9 @@ defmodule Cover.Transform do
     before ++ [module, {:attribute, anno, @attribute, table} | rest]
   end
 
+  # Appends '__cover_hit__'/1, which own probes call to add 1 to their
+  # counter, as abstract forms. As Erlang source it reads:
+  #
   # '__cover_hit__'(I) ->
   #     case persistent_term:get({'Elixir.Cover', Module, Hash}, undefined) of
   #         undefined -> ok;

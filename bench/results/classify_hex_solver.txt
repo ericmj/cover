@@ -2,7 +2,7 @@
 		line_only_in_otp HexSolver.Constraint:347 :cover=3369 Cover=nil  true ->
 		line_only_in_cover_tool HexSolver.Constraint:348 :cover=nil Cover=3369  list
 		line_only_in_cover_tool HexSolver.Constraint:350 :cover=nil Cover=3369  |> Enum.reduce([], fn constraint, acc ->
-1	macro body or code a macro generates with its own line (Cover doesn't instrument macros, design.md 6 M3)	(line_only_in_otp 1)
+1	macro body or code a macro generates with its own line (Cover instruments macros only with --compile-time)	(line_only_in_otp 1)
 		line_only_in_otp HexSolver.Case:8 :cover=12 Cover=nil  using do
 12	clause generated for default arguments (Cover skips it)	(line_only_in_otp 12)
 		line_only_in_otp HexSolver:61 :cover=3 Cover=nil  def run(registry, dependencies, locked, overrides, opts \\ []) do

@@ -10,8 +10,6 @@
 %% and hands the work to 'Elixir.Cover.Transform'. It is written in Erlang and
 %% has no Elixir dependency so it can be loaded by every VM that inherits
 %% ERL_COMPILER_OPTIONS, including rebar3 processes that compile Erlang deps.
-%%
-%% TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
 -module(cover_transform).
 -export([parse_transform/2, included/1, config/0, compile_time/0]).
 
@@ -23,7 +21,6 @@ parse_transform(Forms, Opts) ->
             %% Elixir runs the transform twice per module, the second time on
             %% the output of the first. The side table attribute marks forms
             %% that were already instrumented.
-            %% TODO: remove once Elixir has a supported instrumentation hook (design.md 7.1)
             case instrumented(Forms) orelse not included(File) of
                 true -> Forms;
                 false -> 'Elixir.Cover.Transform':transform(Forms, Map, Specs)

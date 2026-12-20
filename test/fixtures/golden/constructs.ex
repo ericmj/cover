@@ -1,4 +1,4 @@
-# Golden fixture for the constructs in design.md 3.2. `# cov:` annotations are
+# Golden fixture for Cover's constructs. `# cov:` annotations are
 # region counts as in basics.ex and must agree with the AST oracle. `# line: N`
 # is the line count Cover reports where line-level counting deliberately
 # differs from the line's first region (for example a `cond` condition is
