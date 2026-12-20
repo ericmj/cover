@@ -239,7 +239,6 @@ defmodule Cover.Collect do
     probe_count = fn id ->
       case elem(probes, id - 1) do
         {:line, _file_index, line} -> native_count.(id, line)
-        {:line, _file_index, _line, k} -> elem(own, k - 1)
         {:branch, :native} -> native_count.(id, nil)
         {:branch, k} -> elem(own, k - 1)
       end
@@ -253,9 +252,6 @@ defmodule Cover.Collect do
       |> Enum.with_index(1)
       |> Enum.reduce(empty, fn
         {{:line, file_index, line}, id}, acc ->
-          update_in(acc, [elem(files, file_index - 1), line], &add.(&1 || 0, probe_count.(id)))
-
-        {{:line, file_index, line, _k}, id}, acc ->
           update_in(acc, [elem(files, file_index - 1), line], &add.(&1 || 0, probe_count.(id)))
 
         {{:branch, _}, _id}, acc ->
