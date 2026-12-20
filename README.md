@@ -2,9 +2,10 @@
 
 Line and branch coverage for Elixir test suites.
 
-Cover places its probes on the expanded Elixir code of each module, from a
-parse transform, and the VM counts them with its native line counters
-(`+JPcover line_counters`, Erlang/OTP 27 and later). A line's count is the
+Cover places its probes on the expanded Elixir code of each module, which
+it reads from the debug info in the module's beam when the tests start, and
+the VM counts them with its native line counters (the `line_counters`
+coverage mode, Erlang/OTP 27 and later). A line's count is the
 number of times execution entered it. A branch point is a decision in code
 you wrote, such as a `case` or an `if`, and each of its arms has its own
 count. Cover writes text, HTML and lcov reports, and prints a summary with
@@ -57,8 +58,9 @@ mix cover
 mix cover test/my_app/accounts_test.exs --seed 0
 ```
 
-The first run compiles the project and its dependencies again into
-`_build/test/cover`. A module is instrumented when its source file is under
+Instrumented modules are kept in `_build/test/cover/cache` and
+instrumented again only when their beams change. A module is instrumented
+when its source file is under
 the project root, outside `deps`, the build directory and the directories
 of path dependencies, and isn't an `.exs` file. For an Erlang module the
 source file is the `.erl` file Mix compiles. Code a module takes from
@@ -115,7 +117,7 @@ of all children, and `mix cover.report` runs at the root.
 
 ### Compile-time coverage
 
-By default Cover sets the counters to zero before the tests run, so calls
+By default Cover instruments the modules when the tests start, so calls
 made while the project compiled (module bodies, module attributes, macros)
 aren't counted, and macros get no probes, so their lines aren't executable.
 `--compile-time` counts them:
@@ -176,13 +178,13 @@ Cover reads these options from `test_coverage` in `mix.exs`:
   * `:branch_threshold`: the same for branch coverage. Not set by default,
     and not checked when no module has branch points.
 
-* `:counts`: `false` runs the child VM in `line` coverage mode
-  (`+JPcover line`) instead of `line_counters`. The reports then count 1 for
+* `:counts`: `false` loads the instrumented modules in `line` coverage mode
+  instead of `line_counters`. The reports then count 1 for
   each module that ran a line or arm and 0 for one that didn't run. Each probe sets a
   byte instead of incrementing a counter that all processes running the
   line share, which makes CPU-bound code that many processes run at once
-  faster. Defaults to `true`. Changing it recompiles the project's own
-  apps.
+  faster. Defaults to `true`. With `--compile-time`, changing it recompiles
+  the project's own apps.
 
 * `:ignore_modules`: modules to leave out of the reports, the totals and
   the warning about modules that aren't instrumented. Each entry is a
@@ -522,18 +524,19 @@ condition the caller passed in, are also points before Elixir 1.20. An
   dependency, which Cover doesn't instrument. Mix's own tool keeps the
   counts with meck and Mimic, which export `:cover` data before they
   replace a module.
-* The child VM inherits `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`,
-  `ELIXIR_ERL_OPTIONS` (on Windows, `ERL_AFLAGS` with your
-  `ELIXIR_ERL_OPTIONS`) and `COVER_*`. A test that starts `mix` or `elixir`
+* With `--compile-time`, the tests run in a child VM, which inherits
+  `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS` (on
+  Windows, `ERL_AFLAGS` with your `ELIXIR_ERL_OPTIONS`) and `COVER_*`. A test that starts `mix` or `elixir`
   in a subprocess, or builds another project with
   `Mix.Project.in_project/4`, gets them too, and tests that hard-code
   `_build/test` paths fail because the build is `_build/test/cover`.
-* On Windows, `mix cover` passes `ELIXIR_ERL_OPTIONS` to the child in
-  `ERL_AFLAGS`, where erl reads an unquoted `\` as an escape character.
-  Write paths in it with `/` or in double quotes.
-* A project that sets `applications:` in `def application` fails to
-  compile under `mix cover`, because Mix removes Cover from the code path
-  before compiling. Use `extra_applications:` instead.
+* On Windows, `mix cover --compile-time` passes `ELIXIR_ERL_OPTIONS` to the
+  child in `ERL_AFLAGS`, where erl reads an unquoted `\` as an escape
+  character. Write paths in it with `/` or in double quotes.
+* With `applications:` set in `def application`, Mix removes Cover's code
+  path before the tests start, and `mix cover` fails. Setting
+  `prune_code_paths: false` in `def project`, or listing `:cover` in
+  `applications:`, keeps it.
 
 ## License
 

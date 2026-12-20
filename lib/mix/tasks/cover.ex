@@ -50,8 +50,8 @@ defmodule Mix.Tasks.Cover do
 
   ## Counts
 
-  With `test_coverage: [counts: false]`, the child VM runs in `line`
-  coverage mode instead of `line_counters`: each probe sets a byte instead
+  With `test_coverage: [counts: false]`, the instrumented modules are
+  loaded in `line` coverage mode instead of `line_counters`: each probe sets a byte instead
   of incrementing a counter that every process running the line shares,
   which slows CPU-bound code run by many processes at once. The reports
   show 1 for a covered line and 0 for a line that didn't run. The VM
@@ -70,7 +70,7 @@ defmodule Mix.Tasks.Cover do
 
   ## Compile-time coverage
 
-  By default the counters are set to zero before the tests run, so calls
+  By default the modules are instrumented when the tests start, so calls
   made while the project compiled (module bodies, module attributes, macros)
   aren't counted, and macros get no probes, so their lines aren't
   executable.
