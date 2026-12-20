@@ -167,7 +167,7 @@ defmodule Mix.Tasks.Cover do
     # which CPU-bound code run by many processes at once contends on.
     mode = if Keyword.get(opts, :counts, true), do: "line_counters", else: "line"
     build = Path.join(Mix.Project.build_path(), "cover")
-    libs = prepare_build(build, config, [mode], true)
+    libs = prepare_build(build, config, [mode])
     export = if Mix.Project.umbrella?(config), do: Path.join(build, "cover_export")
 
     if export do
@@ -285,10 +285,10 @@ defmodule Mix.Tasks.Cover do
   # The transform is compiled into its own library directory, which the
   # child VM gets in ERL_LIBS, and copied into the build's lib directory,
   # which Mix passes as ERL_LIBS to rebar3 when it compiles Erlang deps.
-  # Instrumented beams depend on Cover's version, the coverage mode and
-  # whether macros get probes (`inputs`), so the project's own apps are
-  # recompiled when one of them changes, and on every run with `recompile?`.
-  defp prepare_build(build, config, inputs, recompile?) do
+  # The transform is compiled again when Cover's version or the coverage
+  # mode (`inputs`) changes. The project's own apps are compiled again on
+  # every run.
+  defp prepare_build(build, config, inputs) do
     libs = Path.join(build, "cover_transform")
     ebin = Path.join([libs, "cover_transform", "ebin"])
     build_ebin = Path.join([build, "lib", "cover_transform", "ebin"])
@@ -297,9 +297,7 @@ defmodule Mix.Tasks.Cover do
     digest = digest(source, inputs)
     stale? = File.read(stamp) != {:ok, digest}
 
-    if stale? or recompile? do
-      for app <- project_apps(config), do: File.rm_rf!(Path.join([build, "lib", to_string(app)]))
-    end
+    for app <- project_apps(config), do: File.rm_rf!(Path.join([build, "lib", to_string(app)]))
 
     if stale? do
       for dir <- [libs, Path.dirname(build_ebin)], do: File.rm_rf!(dir)

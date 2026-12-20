@@ -58,11 +58,12 @@ mix cover
 mix cover test/my_app/accounts_test.exs --seed 0
 ```
 
-Instrumented modules are kept in `_build/test/cover/cache` and
-instrumented again only when their beams change. A module is instrumented
-when its source file is under
-the project root, outside `deps`, the build directory and the directories
-of path dependencies, and isn't an `.exs` file. For an Erlang module the
+Instrumented modules are kept in `_build/test/cover/cache`. A module is
+instrumented again when its beam changes, and every module is when Cover,
+the project root, the dependencies or the coverage mode change. A module is
+instrumented when its source file is under the project root, outside
+`deps`, the build directory and the directories of path dependencies, and
+isn't an `.exs` file. For an Erlang module the
 source file is the `.erl` file Mix compiles. Code a module takes from
 other files, such as an EEx template from `EEx.function_from_file/5`, a
 `location: :keep` macro or an Erlang `-include` file, is reported under

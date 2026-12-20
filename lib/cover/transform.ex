@@ -143,14 +143,12 @@ defmodule Cover.Transform do
   in memory, without debug info, docs or the other chunks of `beam`.
 
   Returns `{:ok, module, binary, table}` or `:skip` when the module isn't
-  instrumented (no Elixir debug info, its file excluded, or it already has
-  a probe table).
+  instrumented (no Elixir debug info or its file excluded).
   """
   def elixir_beam(beam, included) do
     with {:ok, {module, [debug_info: {:debug_info_v1, backend, {:elixir_v1, map, specs}}]}} <-
            :beam_lib.chunks(beam, [:debug_info]),
-         %{file: file, definitions: definitions, attributes: attributes} = map,
-         false <- Keyword.has_key?(attributes, @attribute),
+         %{file: file, definitions: definitions} = map,
          true <- included.(file) do
       # Elixir drops unreachable private functions from the forms, so they
       # get no probes and their lines are not executable.
