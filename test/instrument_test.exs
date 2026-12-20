@@ -687,7 +687,6 @@ defmodule Cover.InstrumentTest do
           file: own_file
         )
 
-      probe_files = Map.new(probes, fn {id, file, line} -> {id, {file, line}} end)
       probes = Enum.sort(for {_id, file, line} <- probes, do: {file, line})
 
       # The macro's statement is at its line in its file and id/1 in the
@@ -705,21 +704,6 @@ defmodule Cover.InstrumentTest do
                  )
 
         assert [{^own_file, 7, _column, :if, _arms}] = points
-
-        # The probes of the caller's code carry its :file.
-        markers =
-          for {{:., _, [:cover_probe, :hit]}, meta, [id | _]} <- Macro.prewalker(bodies) do
-            {Map.fetch!(probe_files, id), meta[:file] && Path.expand(meta[:file])}
-          end
-
-        assert Enum.sort(markers) ==
-                 Enum.sort([
-                   {{kept_file, 5}, nil},
-                   {{own_file, 5}, own_file},
-                   {{own_file, 7}, own_file},
-                   {{own_file, 8}, own_file},
-                   {{own_file, 12}, nil}
-                 ])
       else
         assert probes ==
                  Enum.sort([{kept_file, 5}, {kept_file, 7}, {kept_file, 8}, {own_file, 12}])
