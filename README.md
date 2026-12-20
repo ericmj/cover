@@ -145,6 +145,13 @@ probes. `Record.defrecord/2` defines public macros on its own line, so a
 record used only in the module that defines it adds a line that is
 executable and stays at 0.
 
+On Elixir versions with the `:instrument` compiler option, Cover also
+instruments the definitions Elixir runs from a module's definitions in
+memory, so those expansions are counted. A macro expanded in its own
+module and the local functions it calls then add their counts to the
+lines and arms of the module's compiled code, and `defmacrop` gets probes
+that count its expansions.
+
 The project's Erlang modules are instrumented before Mix compiles its
 Elixir files, so module bodies, module attributes and macros that call
 them are counted. Erlang code that runs while Mix compiles the Erlang
@@ -475,8 +482,9 @@ condition the caller passed in, are also points before Elixir 1.20. An
 * Default-argument clauses, unreachable private functions and
   `__struct__/0,1` get no probes, so a `defstruct` line isn't executable.
   Macros get no probes and code that runs at compile time isn't counted
-  unless you pass `--compile-time`. With it, a macro expanded in its own
-  module isn't counted, and `defmacrop` gets no probes.
+  unless you pass `--compile-time`. With it, on Elixir versions without the
+  `:instrument` compiler option, a macro expanded in its own module isn't
+  counted, and `defmacrop` gets no probes.
 * A literal `if` or `unless` body (`else: :default`), a literal operand
   of `&&` or `||` and a literal `def` body are counted on the line of the
   `if`, the operator or the `def`.

@@ -31,7 +31,7 @@ defmodule Cover.CountersTest do
 
   test "branch probes on lines with other probes have counters of their own" do
     module = compile_and_run("Own")
-    {_version, _files, probes, _points, own_count, _hash} = table(module)
+    {_version, _files, probes, _points, own_count, _hash, _locals} = table(module)
 
     # The arms of h/1 are alone on their lines.
     assert own_count == 4

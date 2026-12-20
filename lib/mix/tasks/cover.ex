@@ -86,6 +86,12 @@ defmodule Mix.Tasks.Cover do
   other modules. `defmacrop` can only be expanded in its own module and
   gets no probes.
 
+  On Elixir versions with the `:instrument` compiler option, those
+  expansions are counted: a macro expanded in its own module and the local
+  functions it calls add their counts to the lines and arms of the
+  module's compiled code, and `defmacrop` gets probes that count its
+  expansions.
+
   Calls to the project's Erlang modules while the Elixir files compile are
   counted, except in an umbrella's children, whose Erlang modules are
   instrumented only before their tests run.
@@ -134,6 +140,20 @@ defmodule Mix.Tasks.Cover do
   end
 
   defp run_tests(config, args) do
+    {compile_time?, args} = {"--compile-time" in args, List.delete(args, "--compile-time")}
+
+    # Cover.instrument/1 reads COVER_COMPILE_TIME, and Cover.start/2
+    # COVER_COMPILE_COUNTS. With `--compile-time`, `--force` compiles the
+    # project's own apps on every run.
+    System.put_env("COVER_COMPILE_TIME", to_string(compile_time?))
+
+    System.put_env(
+      "COVER_COMPILE_COUNTS",
+      to_string(compile_time? and partition(args) in [false, nil, "1"])
+    )
+
+    force = if compile_time?, do: ["--force"], else: []
+
     export =
       if Mix.Project.umbrella?(config) do
         Path.join(Mix.Project.build_path(), "cover_export")
@@ -147,7 +167,7 @@ defmodule Mix.Tasks.Cover do
       System.put_env("COVER_EXPORT", export)
     end
 
-    Mix.Task.run("test", ["--cover" | args])
+    Mix.Task.run("test", ["--cover" | force ++ args])
 
     if export do
       write_umbrella_report(export, config, args)

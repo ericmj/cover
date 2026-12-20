@@ -17,13 +17,13 @@ defmodule Cover.Transform do
   @compile {:no_warn_undefined, :cover_transform}
 
   @attribute :cover_probes
-  @version 2
+  @version 3
   @hit :__cover_hit__
 
   @doc """
   The name of the module attribute that holds the probe table.
 
-  Its value is `{version, files, probes, points, own_count, hash}`:
+  Its value is `{version, files, probes, points, own_count, hash, locals}`:
 
     * `files` is a tuple of source paths, the module's own file first
     * element `id` of the tuple `probes` is `{:line, file_index, line}` for a
@@ -34,8 +34,15 @@ defmodule Cover.Transform do
       where each arm is `{label, line, column, source}` and `source` is
       `{:probe, id}` or `{:derived, reach_id, [id]}`
     * `own_count` is the number of own counters and `hash` the
-      `:erlang.phash2/1` of the other elements, which keys the counters in
-      `:persistent_term` as `{Cover, module, hash}`
+      `:erlang.phash2/1` of `{files, probes, points, own_count}`, which keys
+      the counters in `:persistent_term` as `{Cover, module, hash}`
+    * `locals` is a list of `{key, lines, arms}` for the counters of
+      `Cover.Local` that counted the module's definitions while the module
+      compiled. `lines` is `[{index, file_index, line}]`: counter `index`
+      adds to the line. `arms` is `[{point_index, arm_index, source}]`:
+      `source`, as an arm's source with counter indexes, adds to arm
+      `arm_index` of point `point_index` in `points`. Both only name lines and
+      arms that `probes` and `points` have.
   """
   def attribute, do: @attribute
 
@@ -57,19 +64,39 @@ defmodule Cover.Transform do
   end
 
   @doc """
-  The `:instrument` compiler hook. `config` is `%{root: root, excludes: dirs}`
-  plus inputs that only decide when instrumented modules are stale (see
-  `Cover.instrument/1`).
+  The `:instrument` compiler hook. `config` is `%{root: root, excludes: dirs}`,
+  with `compile_time: true` for `mix cover --compile-time`, plus inputs that
+  only decide when instrumented modules are stale (see `Cover.instrument/1`).
+
+  With `compile_time: true`, macros get probes. A private macro is only
+  expanded in its own module and Elixir leaves it out of the compiled
+  module, so its lines and arms count only through instrument_local/6.
   """
   def instrument(%{module: module, file: file, definitions: definitions} = map, config) do
     if included?(file, config) do
+      compile_time? = Map.get(config, :compile_time, false)
       unreachable = Map.get(map, :unreachable, [])
+
+      {unreachable, macros} =
+        if compile_time? do
+          private = for {tuple, :defmacrop, _, _} <- definitions, do: tuple
+          {unreachable -- private, [:defmacro, :defmacrop]}
+        else
+          {unreachable, []}
+        end
+
       include? = fn tuple, file -> tuple not in unreachable and included?(file, config) end
 
       {definitions, probes, branches} =
-        Cover.Instrument.definitions(definitions, file, include?, false)
+        Cover.Instrument.definitions(definitions, file, include?, macros)
 
       {table, markers} = table(file, probes, branches, native_branches())
+      table = put_elem(table, 6, locals(table, Cover.Local.take(module)))
+
+      # The own counters exist before the module is loaded, so they count the
+      # calls made while compiling, which `mix cover --compile-time` keeps.
+      {_version, _files, _probes, _points, own_count, hash, _locals} = table
+      Cover.Collect.reset_own(module, %{own_count: own_count, hash: hash}, false)
 
       definitions =
         Enum.map(definitions, fn {tuple, kind, meta, clauses} ->
@@ -90,6 +117,65 @@ defmodule Cover.Transform do
       map
     end
   end
+
+  @doc """
+  The `:instrument` hook for a definition Elixir evaluates while its module
+  compiles (see `Cover.Local`). Only with `compile_time: true`.
+  """
+  def instrument_local(module, file, kind, tuple, clauses, %{compile_time: true} = config) do
+    if included?(file, config) do
+      include? = fn _tuple, file -> included?(file, config) end
+      Cover.Local.instrument(module, file, kind, tuple, clauses, include?)
+    else
+      clauses
+    end
+  end
+
+  def instrument_local(_module, _file, _kind, _tuple, clauses, _config), do: clauses
+
+  # Maps the local counters registered for the module onto its probe table:
+  # a line probe onto the table's line with the same file and line, a branch
+  # point onto the table's point with the same position, construct and arms.
+  # Lines and points the module's own definitions don't have (the clauses
+  # were overridden after they were evaluated) are dropped.
+  defp locals({_, files, probes, points, _, _, _}, registered) do
+    index = files |> Tuple.to_list() |> Enum.with_index(1) |> Map.new()
+
+    lines =
+      for {:line, file_index, line} <- Tuple.to_list(probes),
+          into: MapSet.new(),
+          do: {file_index, line}
+
+    point_index =
+      points
+      |> Enum.with_index(1)
+      |> Enum.reverse()
+      |> Map.new(fn {{file_index, line, column, construct, arms}, i} ->
+        {{file_index, line, column, construct, arm_positions(arms)}, i}
+      end)
+
+    registered
+    |> Enum.map(fn {key, local_lines, local_points} ->
+      line_targets =
+        for {id, file, line} <- local_lines,
+            file_index = Map.get(index, file),
+            MapSet.member?(lines, {file_index, line}),
+            do: {id, file_index, line}
+
+      arm_targets =
+        for {file, line, column, construct, arms} <- local_points,
+            point = {Map.get(index, file), line, column, construct, arm_positions(arms)},
+            i = Map.get(point_index, point),
+            {{_label, _line, _column, source}, arm_index} <- Enum.with_index(arms, 1),
+            do: {i, arm_index, source}
+
+      {key, line_targets, arm_targets}
+    end)
+    |> Enum.reject(&match?({_key, [], []}, &1))
+  end
+
+  defp arm_positions(arms),
+    do: for({label, line, column, _source} <- arms, do: {label, line, column})
 
   @doc """
   Whether `file` is instrumented: it is under `root`, outside every directory
@@ -137,9 +223,9 @@ defmodule Cover.Transform do
   #     end
   #
   # add_hit_function/3 adds the same function to Erlang forms.
-  defp hit_definition(_module, {_, _, _, _, 0, _}), do: []
+  defp hit_definition(_module, {_, _, _, _, 0, _, _}), do: []
 
-  defp hit_definition(module, {_, _, _, _, _own_count, hash}) do
+  defp hit_definition(module, {_, _, _, _, _own_count, hash, _}) do
     meta = [generated: true]
     i = {:i, [version: 0], Cover}
     ref = {:ref, [version: 1], Cover}
@@ -160,15 +246,19 @@ defmodule Cover.Transform do
     include? = fn tuple, file -> tuple not in unreachable and :cover_transform.included(file) end
     compile_time? = :cover_transform.compile_time()
 
+    # A private macro is only expanded in its own module, from the module's
+    # in-memory definitions, so its probes would never count.
+    macros = if compile_time?, do: [:defmacro], else: []
+
     {definitions, probes, branches} =
-      Cover.Instrument.definitions(definitions, file, include?, compile_time?)
+      Cover.Instrument.definitions(definitions, file, include?, macros)
 
     native = native_branches()
     {table, markers} = table(file, probes, branches, native)
 
     # The own counters exist before the module is loaded, so they count the
     # calls made while compiling, which `mix cover --compile-time` keeps.
-    {_version, _files, _probes, _points, own_count, hash} = table
+    {_version, _files, _probes, _points, own_count, hash, _locals} = table
     Cover.Collect.reset_own(module, %{own_count: own_count, hash: hash}, false)
 
     functions =
@@ -271,7 +361,7 @@ defmodule Cover.Transform do
     {forms, probes, branches} = Cover.Erlang.forms(forms, included)
     {table, markers} = table(file, probes, branches, native_branches())
 
-    {_version, _files, _probes, _points, own_count, hash} = table
+    {_version, _files, _probes, _points, own_count, hash, _locals} = table
     Cover.Collect.reset_own(module, %{own_count: own_count, hash: hash}, false)
 
     # Line probes are executable_line forms already, and only branch markers
@@ -424,7 +514,7 @@ defmodule Cover.Transform do
     files = List.to_tuple(files)
     probes = List.to_tuple(line_entries ++ branch_entries)
     hash = :erlang.phash2({files, probes, points, own_count})
-    table = {@version, files, probes, points, own_count, hash}
+    table = {@version, files, probes, points, own_count, hash, []}
     {table, Map.merge(line_markers, branch_markers)}
   end
 
@@ -452,9 +542,9 @@ defmodule Cover.Transform do
   # transform/3 creates the counters when it compiles the module, and
   # Cover.start/2 when they're missing. Until then, and when the module was
   # recompiled with a different table, hits are dropped.
-  defp add_hit_function(forms, _module, {_, _, _, _, 0, _}), do: forms
+  defp add_hit_function(forms, _module, {_, _, _, _, 0, _, _}), do: forms
 
-  defp add_hit_function(forms, module, {_, _, _, _, _own_count, hash}) do
+  defp add_hit_function(forms, module, {_, _, _, _, _own_count, hash, _}) do
     anno = :erl_anno.set_generated(true, 0)
     i = {:var, anno, :I}
     ref = {:var, anno, :Ref}
