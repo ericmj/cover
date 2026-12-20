@@ -1,5 +1,3 @@
-# Ported from coverage-research/verification/oracle/ast_oracle.exs.
-#
 # AST-level line oracle: re-parses Elixir source with columns and literal
 # positions (`literal_encoder`), inserts a counter in the ETS table `table`
 # (from new_table/0) at the start of every statement, branch body, `->` clause

@@ -1,4 +1,4 @@
-# Golden fixture, ported from coverage-research/verification/golden/fixture.ex.
+# Golden fixture for line counting.
 # `# cov: N` is the number of times the region that starts on that line ran
 # for the calls in Golden.BasicsCalls.run/0. Several regions on one line are
 # listed in column order, as in `# cov: 1 0`. A line without an annotation has

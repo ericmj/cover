@@ -1,5 +1,5 @@
 defmodule Cover.GenerativeTest do
-  # Adapted from coverage-research/verification/generative/gen.exs. Random
+  # Random
   # functions built from nested if/case/||/&&/and/or/cond/with/pipelines/fn/
   # try/receive/for are compiled plain, with Cover's transform and with the
   # AST oracle, and run on every input pair.

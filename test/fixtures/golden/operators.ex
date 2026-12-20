@@ -1,6 +1,6 @@
-# Golden fixture for multi-line && and ||, from
-# coverage-research/verification/generative/minimal_repro.ex and the
-# generative test. A line holding an operator counts each time the operator
+# Golden fixture for multi-line && and ||, including cases the
+# generative test found.
+# A line holding an operator counts each time the operator
 # runs, so `end || id(x)` counts although id(x) doesn't run.
 defmodule Golden.Operators do
   def g(x) do
