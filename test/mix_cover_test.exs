@@ -546,6 +546,36 @@ defmodule Mix.Tasks.CoverTest.PathDependency do
   end
 end
 
+defmodule Mix.Tasks.CoverTest.Unloaded do
+  use Cover.MixCase, async: true
+
+  test "reports a module a test unloaded with zero counts" do
+    dir = copy_project()
+    File.write!(Path.join(dir, "lib/gone.ex"), "defmodule Gone, do: def(hello, do: :world)\n")
+
+    File.write!(Path.join(dir, "test/gone_tests.exs"), """
+    defmodule GoneTest do
+      use ExUnit.Case
+
+      test "unloads Gone" do
+        assert Gone.hello() == :world
+        :code.purge(Gone)
+        true = :code.delete(Gone)
+        :code.purge(Gone)
+        refute :erlang.module_loaded(Gone)
+      end
+    end
+    """)
+
+    {output, status} = mix(dir, ["cover", "test/gone_tests.exs"])
+    assert status == 0, output
+    refute output =~ "* Gone ("
+    %{source: source, files: files} = etf_modules(dir)[Gone]
+    assert Path.basename(source) == "gone.ex"
+    assert files == %{source => %{1 => 0}}
+  end
+end
+
 defmodule Mix.Tasks.CoverTest.PlainBuildOnCodePath do
   use Cover.MixCase, async: true
 

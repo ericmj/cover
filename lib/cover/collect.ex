@@ -16,8 +16,8 @@ defmodule Cover.Collect do
   arm `%{label: label, line: line, column: column, count: count}`, in the
   order of the probe table. A module that was reloaded
   without its probe table (a test recompiling it, or loading it from another
-  build path) lost its counts, and the table in its beam gives its lines and
-  arms, each with count 0. `not_instrumented` is `[{module, reason}]` for the
+  build path) or unloaded lost its counts, and the table Cover.Load kept (or
+  the one in its beam) gives its lines and arms, each with count 0. `not_instrumented` is `[{module, reason}]` for the
   modules without a probe table, except those whose source file is in one of
   `dependency_dirs` (the mocks `Mox.defmock/2` defines, for example), where
   `reason` is `:no_debug_info` or `:excluded` (its source file isn't
@@ -33,7 +33,7 @@ defmodule Cover.Collect do
             {Map.put(modules, module, results(module, table)), not_instrumented}
 
           :error ->
-            case :erlang.module_loaded(module) and stored_table(module, beam) do
+            case stored_table(module, beam) do
               {:ok, table} ->
                 zeros = List.duplicate(0, table.own_count)
 
