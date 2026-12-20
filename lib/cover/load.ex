@@ -15,8 +15,10 @@ defmodule Cover.Load do
   set a line mode, so a module that's already loaded is loaded again.
 
   The result for each beam is kept in `cache_dir` under the MD5 of the
-  beam's contents, Cover's own modules, `mode`, `root` and `excludes`. A
-  module's older entries are removed.
+  beam's contents, Cover's own modules, `mode`, `root` and `excludes`, in
+  a directory for each coverage mode and counter layout, so switching
+  `counts:` keeps both. A module's older entries in that directory are
+  removed.
   """
   def start(compile_path, consolidation_path, mode, {root, excludes}, cache_dir) do
     if :code.set_coverage_mode(mode) == :not_supported do
@@ -24,11 +26,11 @@ defmodule Cover.Load do
     end
 
     included = Cover.Transform.included(root, excludes)
+    native = Cover.Transform.native_branches()
+    cache_dir = Path.join(cache_dir, "#{mode}-#{native}")
     File.mkdir_p!(cache_dir)
     cover = Enum.map([Cover.Transform, Cover.Instrument, Cover.Erlang], & &1.module_info(:md5))
-
-    base =
-      :erlang.term_to_binary({cover, mode, Cover.Transform.native_branches(), root, excludes})
+    base = :erlang.term_to_binary({cover, mode, native, root, excludes})
 
     results =
       compile_path

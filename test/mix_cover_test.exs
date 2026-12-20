@@ -447,7 +447,7 @@ defmodule Mix.Tasks.CoverTest.Cache do
 
   test "keeps one instrumented binary per module and reuses it" do
     dir = copy_project()
-    cache = Path.join(dir, "_build/test/cover/cache")
+    cache = Path.join(dir, "_build/test/cover/cache/line_counters-unique_lines")
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
     entries = File.ls!(cache)
