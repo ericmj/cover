@@ -140,6 +140,16 @@ defmodule Mix.Tasks.Cover do
   # modules from their beams and loads them before the tests run. `mix test`
   # sets the exit status with System.at_exit/1.
   defp run_test(config, args) do
+    # Mix removes the code paths of dependencies the project's application
+    # doesn't depend on (`applications:` without :cover) before the tests
+    # start, which would leave Cover.start/2 undefined. Loaded modules stay.
+    case Application.load(:cover) do
+      :ok -> :ok
+      {:error, {:already_loaded, :cover}} -> :ok
+    end
+
+    Code.ensure_all_loaded!(Application.spec(:cover, :modules))
+
     if Mix.Project.umbrella?(config) do
       export = Path.join([Mix.Project.build_path(), "cover", "cover_export"])
       File.rm_rf!(export)
