@@ -73,7 +73,11 @@ defmodule Cover.Load do
 
       {:error, _} ->
         result = instrument(contents, included)
-        File.write!(cache, :erlang.term_to_binary(result))
+        # Written whole under another name first, so an interrupted run or
+        # another OS process using the same build never reads part of it.
+        tmp = "#{cache}.#{System.pid()}"
+        File.write!(tmp, :erlang.term_to_binary(result))
+        File.rename!(tmp, cache)
         {cache, result}
     end
   end
