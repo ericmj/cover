@@ -26,7 +26,9 @@ defmodule Cover.Load do
     included = Cover.Transform.included(root, excludes)
     File.mkdir_p!(cache_dir)
     cover = Enum.map([Cover.Transform, Cover.Instrument, Cover.Erlang], & &1.module_info(:md5))
-    base = :erlang.term_to_binary({cover, mode, root, excludes})
+
+    base =
+      :erlang.term_to_binary({cover, mode, Cover.Transform.native_branches(), root, excludes})
 
     results =
       compile_path

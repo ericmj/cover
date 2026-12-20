@@ -23,9 +23,10 @@ defmodule Cover.Transform do
 
     * `files` is a tuple of source paths, the module's own file first
     * element `id` of the tuple `probes` is `{:line, file_index, line}` for a
-      line probe, `{:branch, :native}` for a branch probe counted by the VM
-      and `{:branch, k}` for one counted by index `k` of the module's own
-      counters. Line probes come first.
+      line probe counted by the VM, `{:line, file_index, line, k}` for one
+      counted by index `k` of the module's own counters, `{:branch, :native}`
+      for a branch probe counted by the VM and `{:branch, k}` for one counted
+      by index `k` of the module's own counters. Line probes come first.
     * `points` is a list of `{file_index, line, column, construct, arms}`,
       where each arm is `{label, line, column, source}` and `source` is
       `{:probe, id}` or `{:derived, reach_id, [id]}`
@@ -43,10 +44,12 @@ defmodule Cover.Transform do
   @doc """
   Whether a module's branch probe can be counted by the VM: only in
   `line_counters` mode, and only when no earlier probe of the module has the
-  same line number.
+  same line number. With COVER_OWN_COUNTERS=true, every probe of an Elixir
+  module, line probes too, counts with the module's own counters (`:own`).
   """
   def native_branches do
     cond do
+      System.get_env("COVER_OWN_COUNTERS") == "true" -> :own
       :code.get_coverage_mode() != :line_counters -> :none
       true -> :unique_lines
     end
@@ -263,7 +266,10 @@ defmodule Cover.Transform do
   defp instrument_erlang(forms, file, included) do
     [module] = for {:attribute, _, :module, module} <- forms, do: module
     {forms, probes, branches} = Cover.Erlang.forms(forms, included)
-    {table, markers} = table(file, probes, branches, native_branches())
+
+    # Line probes of Erlang modules are executable_line forms.
+    native = with :own <- native_branches(), do: :none
+    {table, markers} = table(file, probes, branches, native)
 
     {_version, _files, _probes, _points, own_count, hash} = table
     Cover.Collect.reset_own(module, %{own_count: own_count, hash: hash}, false)
@@ -385,17 +391,25 @@ defmodule Cover.Transform do
     index = files |> Enum.with_index(1) |> Map.new()
     offset = length(probes)
 
-    line_entries = for {_id, file, line} <- probes, do: {:line, Map.fetch!(index, file), line}
+    line_entries =
+      for {id, file, line} <- probes do
+        if native == :own,
+          do: {:line, Map.fetch!(index, file), line, id},
+          else: {:line, Map.fetch!(index, file), line}
+      end
 
     line_markers =
-      for {id, file, line} <- probes,
-          into: %{},
-          do: {{:hit, id}, {{:native, id}, "#{file}:#{line}"}}
+      for {id, file, line} <- probes, into: %{} do
+        counter = if native == :own, do: {:own, id}, else: {:native, id}
+        {{:hit, id}, {counter, "#{file}:#{line}"}}
+      end
 
     taken = MapSet.new(probes, fn {_id, _file, line} -> line end)
+    first_own = if native == :own, do: offset, else: 0
 
     {branch_entries, {branch_markers, _taken, own_count}} =
-      Enum.map_reduce(branch_probes, {%{}, taken, 0}, fn {id, line}, {markers, taken, own} ->
+      Enum.map_reduce(branch_probes, {%{}, taken, first_own}, fn {id, line},
+                                                                 {markers, taken, own} ->
         where = "#{file}:#{line}"
 
         if native == :unique_lines and line not in taken do
