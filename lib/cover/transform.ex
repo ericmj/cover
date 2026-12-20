@@ -101,7 +101,8 @@ defmodule Cover.Transform do
     for file <- File.ls!(compile_path), Path.extname(file) == ".beam" do
       beam = Path.join(compile_path, file)
 
-      with {:ok, module, binary, _table} <- erlang_beam(beam, &:cover_transform.included/1) do
+      with {:ok, module, binary, _table} <-
+             erlang_beam(File.read!(beam), &:cover_transform.included/1) do
         %File.Stat{mtime: mtime} = File.stat!(beam, time: :posix)
         File.write!(beam, binary)
         File.touch!(beam, mtime)
@@ -136,20 +137,18 @@ defmodule Cover.Transform do
   defp under?(file, dir), do: String.starts_with?(file, dir <> "/")
 
   @doc """
-  Instruments the compiled Elixir module in `beam` from the `elixir_v1`
-  debug info in it. Its source file and the files of its definitions must
-  pass `included`. The instrumented module is compiled in memory, without
-  debug info, docs or the other chunks of `beam`, which stays unchanged.
+  Instruments the compiled Elixir module whose beam is the binary `beam`
+  from the `elixir_v1` debug info in it. Its source file and the files of
+  its definitions must pass `included`. The instrumented module is compiled
+  in memory, without debug info, docs or the other chunks of `beam`.
 
   Returns `{:ok, module, binary, table}` or `:skip` when the module isn't
   instrumented (no Elixir debug info, its file excluded, or it already has
   a probe table).
   """
   def elixir_beam(beam, included) do
-    path = String.to_charlist(beam)
-
     with {:ok, {module, [debug_info: {:debug_info_v1, backend, {:elixir_v1, map, specs}}]}} <-
-           :beam_lib.chunks(path, [:debug_info]),
+           :beam_lib.chunks(beam, [:debug_info]),
          %{file: file, definitions: definitions, attributes: attributes} = map,
          false <- Keyword.has_key?(attributes, @attribute),
          true <- included.(file) do
@@ -215,7 +214,8 @@ defmodule Cover.Transform do
   # attribute names the file without its directory, so its modules aren't
   # instrumented.
   @doc """
-  Instruments the Erlang module in `beam` when its source file is an `.erl`
+  Instruments the Erlang module whose beam is the binary `beam` when its
+  source file is an `.erl`
   file that passes `included`, it has no probe table yet and it was
   compiled with debug info. The new binary keeps the debug info of the old
   one.
@@ -223,14 +223,12 @@ defmodule Cover.Transform do
   Returns `{:ok, module, binary, table}` or `:skip`.
   """
   def erlang_beam(beam, included) do
-    path = String.to_charlist(beam)
-
     with {:ok, {module, [compile_info: info, attributes: attributes]}} <-
-           :beam_lib.chunks(path, [:compile_info, :attributes]),
+           :beam_lib.chunks(beam, [:compile_info, :attributes]),
          true <- erl_source?(info[:source]),
          false <- Keyword.has_key?(attributes, @attribute),
          {:ok, {^module, [debug_info: {:debug_info_v1, :erl_abstract_code, metadata}]}} <-
-           :beam_lib.chunks(path, [:debug_info]),
+           :beam_lib.chunks(beam, [:debug_info]),
          {[_ | _] = forms, saved} <- metadata,
          [{:attribute, _, :file, {file, _}} | _] <-
            Enum.filter(forms, &match?({:attribute, _, :file, _}, &1)),

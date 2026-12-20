@@ -113,22 +113,14 @@ defmodule Cover.TestHelpers do
   table of each module.
   """
   def load_after_compile(binaries) do
-    dir = Path.join(System.tmp_dir!(), "cover_beams_#{System.unique_integer([:positive])}")
-    File.mkdir_p!(dir)
     included = Cover.Transform.included(instrumented_root(), [])
 
-    try do
-      for {module, binary} <- binaries, into: %{} do
-        beam = Path.join(dir, "#{module}.beam")
-        File.write!(beam, binary)
-        {:ok, ^module, instrumented, table} = Cover.Transform.elixir_beam(beam, included)
-        Cover.Collect.reset_own(module, Cover.Collect.table_map(table), true)
-        :code.purge(module)
-        {:module, ^module} = :code.load_binary(module, String.to_charlist(beam), instrumented)
-        {module, table}
-      end
-    after
-      File.rm_rf!(dir)
+    for {module, binary} <- binaries, into: %{} do
+      {:ok, ^module, instrumented, table} = Cover.Transform.elixir_beam(binary, included)
+      Cover.Collect.reset_own(module, Cover.Collect.table_map(table), true)
+      :code.purge(module)
+      {:module, ^module} = :code.load_binary(module, ~c"#{module}.beam", instrumented)
+      {module, table}
     end
   end
 

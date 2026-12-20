@@ -50,7 +50,7 @@ defmodule Mix.Tasks.CoverTest.Project do
     beam = Path.join(dir, "_build/test/lib/sample/ebin/Elixir.Sample.beam")
     {:ok, {Sample, [attributes: attributes]}} = :beam_lib.chunks(~c"#{beam}", [:attributes])
     refute Keyword.has_key?(attributes, Cover.Transform.attribute())
-    refute File.exists?(Path.join(dir, "_build/test/cover"))
+    refute File.exists?(Path.join(dir, "_build/test/cover/lib"))
   end
 
   test "reports consolidated protocols and their implementations", %{dir: dir} = context do
@@ -439,6 +439,40 @@ defmodule Mix.Tasks.CoverTest.Project do
     # attribute, while compiling.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.Helper.txt"))
     assert source_lines(report, 3..3) == ["     0..|      x * 2"]
+  end
+end
+
+defmodule Mix.Tasks.CoverTest.Cache do
+  use Cover.MixCase, async: true
+
+  test "keeps one instrumented binary per module and reuses it" do
+    dir = copy_project()
+    cache = Path.join(dir, "_build/test/cover/cache")
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    entries = File.ls!(cache)
+    [sample] = Enum.filter(entries, &String.starts_with?(&1, "Elixir.Sample-"))
+    %{mtime: mtime} = File.stat!(Path.join(cache, sample), time: :posix)
+
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    assert output =~ sample_row("70.00", "75.00")
+    # Mix can consolidate the protocols again, so only Sample's entry is
+    # checked to be the same.
+    assert length(File.ls!(cache)) == length(entries)
+    assert File.stat!(Path.join(cache, sample), time: :posix).mtime == mtime
+
+    sample_ex = Path.join(dir, "lib/sample.ex")
+
+    File.write!(
+      sample_ex,
+      String.replace(File.read!(sample_ex), "def unused do", "def unused2 do")
+    )
+
+    {output, status} = mix(dir, ["cover", "--exclude", "fail"])
+    assert status == 0, output
+    assert [new] = Enum.filter(File.ls!(cache), &String.starts_with?(&1, "Elixir.Sample-"))
+    assert new != sample
   end
 end
 

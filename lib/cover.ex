@@ -33,9 +33,10 @@ defmodule Cover do
       start_compiled(compile_path, consolidation_path)
     else
       mode = if Keyword.get(opts, :counts, true), do: :line_counters, else: :line
-      excludes = Mix.Tasks.Cover.excludes(Mix.Project.build_path(), Mix.Project.config())
-      included = Cover.Transform.included(File.cwd!(), excludes)
-      Cover.Load.start(compile_path, consolidation_path, mode, included)
+      build = Mix.Project.build_path()
+      excludes = Mix.Tasks.Cover.excludes(build, Mix.Project.config())
+      cache = Path.join([build, "cover", "cache"])
+      Cover.Load.start(compile_path, consolidation_path, mode, {File.cwd!(), excludes}, cache)
     end
 
     # In an umbrella, `mix cover` sets COVER_EXPORT and writes one report (or
