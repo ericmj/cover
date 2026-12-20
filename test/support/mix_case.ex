@@ -96,20 +96,28 @@ defmodule Cover.MixCase do
   """
   def sample_points(count) do
     # Before Elixir 1.20, an `if` on a boolean is a `case` (see AstOracle).
-    # The truthy arm's body is a literal, reported on the `if` line; the
-    # falsy arm's starts on line 6.
+    # The truthy arm's body is a literal, reported on its own line when the
+    # parser records it and on the `if` line otherwise; the falsy arm's
+    # starts on line 6. The `if` has its column when Kernel gives its case
+    # the column of the call.
+    truthy = if Cover.TestHelpers.literal_positions?(), do: {4, 7}, else: {3, nil}
+    column = if Cover.TestHelpers.call_columns?(), do: 5
+
     {construct, arms} =
       if Version.match?(System.version(), "< 1.20.0"),
-        do: {:case, [{"false", 6}, {"true", 3}]},
-        else: {:if, [{"truthy", 3}, {"falsy", 6}]}
+        do: {:case, [{"false", {6, nil}}, {"true", truthy}]},
+        else: {:if, [{"truthy", truthy}, {"falsy", {6, nil}}]}
 
     [
       %{
         line: 3,
-        column: nil,
+        column: column,
         construct: construct,
         arms:
-          for({label, line} <- arms, do: %{label: label, line: line, column: nil, count: count})
+          for(
+            {label, {line, arm_column}} <- arms,
+            do: %{label: label, line: line, column: arm_column, count: count}
+          )
       },
       %{
         line: 10,
@@ -121,6 +129,31 @@ defmodule Cover.MixCase do
         ]
       }
     ]
+  end
+
+  @doc """
+  The line percentage of lib/sample.ex, for `sample_row/2`, when `covered`
+  of its 10 lines ran. When the parser records the positions of literals,
+  `:positive` and `:never` are lines of their own instead of being counted
+  on the `if` and `def` lines, and `:positive` ran in every run the tests
+  check.
+  """
+  def sample_lines(covered) do
+    {covered, total} =
+      if Cover.TestHelpers.literal_positions?(), do: {covered + 1, 11}, else: {covered, 10}
+
+    :erlang.float_to_binary(covered / total * 100, decimals: 2)
+  end
+
+  @doc """
+  A report line for `:positive`, line 4 of lib/sample.ex, which runs `count`
+  times: a line of its own when the parser records the positions of
+  literals, otherwise counted on the `if` line.
+  """
+  def positive_line(count) do
+    if Cover.TestHelpers.literal_positions?(),
+      do: String.pad_leading("#{count}", 6) <> "..|        :positive",
+      else: "        |        :positive"
   end
 
   @doc """

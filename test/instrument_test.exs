@@ -1,7 +1,7 @@
 defmodule Cover.InstrumentTest do
   use ExUnit.Case, async: true
 
-  import Cover.TestHelpers, only: [compile_string: 2, purge: 1]
+  import Cover.TestHelpers, only: [compile_string: 2, literal_positions?: 0, purge: 1]
 
   # Each test compiles a module in the test VM, reads its expanded
   # definitions from the debug info and instruments them with
@@ -59,14 +59,17 @@ defmodule Cover.InstrumentTest do
 
     test "a literal body is counted on its clause's line, or a -> clause's on its own line" do
       # Literals carry no line. A `->` clause's body starts on a line in the
-      # source; a `def` body uses the clause's line.
+      # source; a `def` body uses the line the parser recorded for it, or the
+      # clause's line.
+      {head, body} = if literal_positions?(), do: {"", " # probe"}, else: {" # probe", ""}
+
       assert_probes("""
       def f(:a), do: :ok # probe
 
-      def f(x) # probe
+      def f(x)#{head}
           when is_integer(x) and
                  x > 0 do
-        :positive
+        :positive#{body}
       end
 
       def g(x) do
@@ -85,13 +88,16 @@ defmodule Cover.InstrumentTest do
 
     test "a -> clause's literal body is counted on its clause's line when its file can't be read" do
       # `@file` files the clause under a file that doesn't exist, with the
-      # lines of the module's own file.
+      # lines of the module's own file. The line the parser recorded for the
+      # literal doesn't need the file.
+      {clause, body} = if literal_positions?(), do: {"", " # probe"}, else: {" # probe", ""}
+
       assert_probes("""
       @file #{inspect(unit_path("missing.ex"))}
       def g(x) do
         case x do # probe
-          1 -> # probe
-            :one
+          1 ->#{clause}
+            :one#{body}
         end
       end
       """)
@@ -653,7 +659,7 @@ defmodule Cover.InstrumentTest do
   end
 
   describe "branch arms" do
-    test "a Kernel operator's arm is on the line its body starts on, a literal body's on the operator's" do
+    test "a Kernel operator's arm is on the line its body starts on, a literal body's on its own line or the operator's" do
       {_source, _definitions, _probes, %{points: points}} =
         instrument_all(
           """
@@ -698,8 +704,11 @@ defmodule Cover.InstrumentTest do
         for {_file, line, _column, construct, arms} <- points,
             do: {line, construct, for({label, arm_line, _, _} <- arms, do: {label, arm_line})}
 
+      # The parser records the line of the literal `:else`.
+      falsy = if literal_positions?(), do: 6, else: 3
+
       assert Enum.sort(arms) == [
-               {3, :if, [{"truthy", 4}, {"falsy", 3}]},
+               {3, :if, [{"truthy", 4}, {"falsy", falsy}]},
                {11, :if, [{"truthy", 11}, {"falsy", 12}]},
                {17, :&&, [{"right operand", 18}, {"short-circuit", 17}]},
                {22, :||, [{"right operand", 23}, {"short-circuit", 22}]},

@@ -23,9 +23,13 @@ defmodule Cover.Instrument do
   # probe in an earlier branch may have counted (a pipeline stage inside an
   # `&&` operand, on the line of the next `&&`), the earlier probe is removed,
   # so the line isn't counted twice in one evaluation. Literal bodies carry no
-  # metadata, so a `->` clause's literal body is counted on the line its body
-  # starts on in the source (see "Source" below), and other literal bodies
-  # on the enclosing clause's line.
+  # metadata. When the parser records their positions (`:literals`), a
+  # literal body is counted on its own line: a `->` or `def` clause's from
+  # the clause's metadata, and a literal branch of Kernel's `if`, `unless`, `&&`, `||`, `and` and `or`
+  # from the clause Kernel generates for it, which then has the literal's
+  # position. Otherwise a `->` clause's literal body is counted on the line
+  # its body starts on in the source (see "Source" below), and other literal
+  # bodies on the enclosing clause's line.
   #
   # Branch probes are calls to `:cover_probe.branch(id)` or
   # `:cover_probe.branch(id, expr)`, numbered apart from line probes. They're
@@ -63,6 +67,17 @@ defmodule Cover.Instrument do
   # labelled with its expanded code.
 
   @marker :cover_probe
+
+  # Whether Kernel's `if`, `unless`, `&&`, `||`, `and` and `or` give the
+  # case they expand to the column of their call.
+  @call_columns (case Macro.Env.expand_import(__ENV__, [line: 1, column: 1], :if, 2) do
+                   {:macro, Kernel, expand} ->
+                     {:case, meta, _} = expand.([line: 1], [true, [do: 1]])
+                     Keyword.has_key?(meta, :column)
+
+                   _ ->
+                     false
+                 end)
 
   @doc """
   Instruments `definitions` (the `definitions` of an `elixir_v1` debug info
@@ -255,8 +270,16 @@ defmodule Cover.Instrument do
   # clause's line.
   defp instrument_def_clause({meta, args, guards, body}) do
     floor = if Keyword.has_key?(meta, :file), do: nil, else: line(meta)
-    {body, _seen} = body(body, clause_line(meta), %{}, floor)
+    {body, _seen} = body(body, def_body_line(meta), %{}, floor)
     {meta, args, guards, body}
+  end
+
+  # The line a literal body of a `def` clause is counted on: the line the
+  # parser recorded for it, or the clause's line.
+  defp def_body_line(meta) do
+    if Keyword.has_key?(meta, :file),
+      do: clause_line(meta),
+      else: literal_line(meta, :do) || clause_line(meta)
   end
 
   defp clause_position(meta) do
@@ -729,11 +752,14 @@ defmodule Cover.Instrument do
   # recognised by the shape of their clauses, or by `optimize_boolean`, which
   # only Kernel sets, when a boolean condition made them a false/true case.
   # `!` and `!!` aren't points. A case with a column is written by the user
-  # and a point. Kernel's cases have no column; they're points when the user
-  # wrote what they branch on (the condition, the left operand), which then
-  # has a column somewhere, and a macro didn't generate them, which Elixir
-  # marks with `generated: true` (from 1.20 on for Kernel's cases). Other
-  # cases without a column come from a macro and aren't points.
+  # and a point. When Kernel gives its case the column of the call
+  # (`@call_columns`), Kernel's case is a point when it has a column, so
+  # the user wrote the `if` or operator. Otherwise Kernel's cases have no
+  # column; they're points when the user wrote what they branch on (the
+  # condition, the left operand), which then has a column somewhere, and a
+  # macro didn't generate them, which Elixir marks with `generated: true`
+  # (from 1.20 on for Kernel's cases). Other cases without a column come
+  # from a macro and aren't points.
   defp case_arms(seq, meta, subject, original, clauses) do
     kind = case_kind(meta, original)
 
@@ -741,6 +767,7 @@ defmodule Cover.Instrument do
       cond do
         Keyword.get(meta, :generated) == true -> []
         kind == :case and written?(meta) -> case_specs(clauses)
+        @call_columns and kind not in [:case, :none] -> called_specs(kind, meta, clauses)
         not written_within?(subject) -> []
         true -> kernel_specs(kind, meta, clauses)
       end
@@ -748,6 +775,9 @@ defmodule Cover.Instrument do
     construct = with :none <- kind, do: :case
     add_clause_arms(seq, position(meta), construct, clauses, specs)
   end
+
+  defp called_specs(kind, meta, clauses),
+    do: if(written?(meta), do: kernel_specs(kind, meta, clauses), else: [])
 
   defp case_specs(clauses),
     do: for({clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)})
@@ -1036,8 +1066,10 @@ defmodule Cover.Instrument do
 
   # A clause the parser produced has the position of its `->`. A clause
   # Kernel generates for `if`, `unless`, `&&`, `||`, `and` and `or` has the
-  # caller's line and no column, so its arm has the line its body starts on,
-  # or the clause's line when the body has none (a literal).
+  # position of its body when the body is a literal whose position the parser
+  # recorded. Otherwise it has the caller's line and no column, so its arm
+  # has the line its body starts on, or the clause's line when the body has
+  # none (a literal).
   defp arm_position(meta, body) do
     if written?(meta), do: position(meta), else: {start_line(body) || line(meta), nil}
   end
@@ -1155,10 +1187,20 @@ defmodule Cover.Instrument do
   end
 
   # The line a statement without a line (a literal) in the body of the
-  # `->` clause with `meta` and `head` is counted on: the line the written
-  # body starts on, or the clause's line. A literal the encoder wrapped
-  # starts on its own line, such as a list's `[`, not its first element's.
+  # `->` clause with `meta` and `head` is counted on: the line the parser
+  # recorded for the body's first statement when it is a literal. When the
+  # parser doesn't record literals, it's the line the written body starts on,
+  # or the clause's line. A literal the encoder wrapped starts on its own
+  # line, such as a list's `[`, not its first element's.
   defp body_line(meta, head) do
+    cond do
+      line = literal_line(meta, :right) -> line
+      literal_positions?() -> line(meta)
+      true -> source_body_line(meta, head)
+    end
+  end
+
+  defp source_body_line(meta, head) do
     case source_clause(meta, head) do
       {_source_head, {:__block__, block_meta, [_]} = source_body} ->
         min_line(line(block_meta), start_line(source_body)) || line(meta)
@@ -1183,6 +1225,23 @@ defmodule Cover.Instrument do
   end
 
   ## Positions
+
+  # The line the parser recorded for the literal `key` of the node with
+  # `meta`: a block's body (`:do`) or an operand (`:right`).
+  defp literal_line(meta, key) do
+    with literals when is_list(literals) <- Keyword.get(meta, :literals),
+         position when is_list(position) <- Keyword.get(literals, key) do
+      line(position)
+    else
+      _ -> nil
+    end
+  end
+
+  # Whether the parser records the positions of literals in the code being
+  # compiled.
+  defp literal_positions? do
+    :parser_options |> Code.get_compiler_option() |> Keyword.get(:literal_positions, false)
+  end
 
   # Nodes from the parser have a column and nodes from `quote` don't, so a
   # construct without one comes from a macro.

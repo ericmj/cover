@@ -185,10 +185,12 @@ defmodule Cover.CollectTest do
       assert called.run(1) == 2
       results = Cover.Collect.collect(paths.compile_path, paths.consolidation_path, [])
       file = instrumented_path("#{inspect(called)}.ex")
+      # `:unused` is counted on its own line when the parser records it.
+      unused = if literal_positions?(), do: 7, else: 6
 
       assert results.modules[called] == %{
                source: file,
-               files: %{file => %{3 => 1, 6 => 0}},
+               files: %{file => %{3 => 1, unused => 0}},
                branches: %{file => []}
              }
 
