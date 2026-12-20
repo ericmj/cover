@@ -813,6 +813,7 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
   # Cover.InstrumentTest which macros get probes.
   test "counts macros and calls made while compiling with --compile-time" do
     dir = copy_project()
+    add_local_expansion(dir)
     {output, status} = mix(dir, ["cover", "--compile-time", "--exclude", "fail"])
     assert status == 0, output
     assert_compile_time_counts(dir)
@@ -842,6 +843,7 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
 
   test "counts the calls made while compiling once in a partitioned run" do
     dir = copy_project()
+    add_local_expansion(dir)
     # A second test file, so that partition 2 runs tests and exports.
     add_negative_test(dir)
 
@@ -882,30 +884,103 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
                   ]
               end)
 
-    # The expansion of triple/1 in its own module and the private macro run
-    # from the module's in-memory definitions, never the instrumented beam.
-    assert source_lines(report(dir, Sample.LocalMacros), 8..18) == [
-             "        |    defmacro triple(x) do",
-             "     1..|      tripled = quote(do: unquote(x) * 3)",
-             "     1..|      if is_integer(x), do: x * 3, else: tripled",
-             "        |    end",
-             "        |  ",
-             "        |    defmacrop halve(x) do",
-             "        |      quote do: div(unquote(x), 2)",
-             "        |    end",
-             "        |  ",
-             "     0..|    def sixfold(x), do: triple(x) * 2",
-             "     0..|    def half(x), do: halve(x)"
-           ]
+    if Cover.TestHelpers.instrument_option?() do
+      # Elixir's instrument_local/2 hook counts the expansion of triple/1 in
+      # its own module, added to the expansion in Sample.UsesMacros, and the
+      # expansion of the private macro.
+      assert source_lines(report(dir, Sample.LocalMacros), 8..18) == [
+               "        |    defmacro triple(x) do",
+               "     2..|      tripled = quote(do: unquote(x) * 3)",
+               "     2..|      if is_integer(x), do: x * 3, else: tripled",
+               "        |    end",
+               "        |  ",
+               "        |    defmacrop halve(x) do",
+               "     1..|      quote do: div(unquote(x), 2)",
+               "        |    end",
+               "        |  ",
+               "     0..|    def sixfold(x), do: triple(x) * 2",
+               "     0..|    def half(x), do: halve(x)"
+             ]
 
-    # Arms are counted while compiling too: Sample.UsesMacros passes a
-    # variable.
-    assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == [[0, 1]]
+      # Both expansions pass a variable.
+      assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == [[0, 2]]
+
+      assert_local_expansion_counts(dir)
+    else
+      # The expansion of triple/1 in its own module and the private macro run
+      # from the module's in-memory definitions, never the instrumented beam.
+      assert source_lines(report(dir, Sample.LocalMacros), 8..18) == [
+               "        |    defmacro triple(x) do",
+               "     1..|      tripled = quote(do: unquote(x) * 3)",
+               "     1..|      if is_integer(x), do: x * 3, else: tripled",
+               "        |    end",
+               "        |  ",
+               "        |    defmacrop halve(x) do",
+               "        |      quote do: div(unquote(x), 2)",
+               "        |    end",
+               "        |  ",
+               "     0..|    def sixfold(x), do: triple(x) * 2",
+               "     0..|    def half(x), do: halve(x)"
+             ]
+
+      # Arms are counted while compiling too: Sample.UsesMacros passes a
+      # variable.
+      assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == [[0, 1]]
+    end
 
     # Sample.Constants calls Sample.Helper.double/1 and the Erlang
     # :sample_erl.one/0 to compute module attributes.
     assert source_lines(report(dir, Sample.Helper), 3..3) == ["     1..|      x * 2"]
     assert source_lines(report(dir, :sample_erl), 5..5) == ["     1..|  one() -> 1."]
+  end
+
+  # A private macro, a public macro used in its own module and in another
+  # one, and a private function the public macro calls when it expands.
+  defp add_local_expansion(dir) do
+    File.write!(Path.join(dir, "lib/local_expansion.ex"), """
+    defmodule Sample.LocalExpansion do
+      defmacrop negate(x) do
+        quote do: -unquote(x)
+      end
+
+      defmacro add_one(x) do
+        one = one()
+        quote do: unquote(x) + unquote(one)
+      end
+
+      defp one, do: 1
+
+      def minus_two, do: negate(2)
+      def minus_three, do: negate(3)
+      def two, do: add_one(1)
+    end
+
+    defmodule Sample.UsesLocalExpansion do
+      require Sample.LocalExpansion
+
+      def four, do: Sample.LocalExpansion.add_one(3)
+      def five, do: Sample.LocalExpansion.add_one(4)
+    end
+    """)
+  end
+
+  defp assert_local_expansion_counts(dir) do
+    # negate/1 is expanded twice, in its own module. add_one/1 is expanded
+    # once in its own module and twice in Sample.UsesLocalExpansion, and
+    # one/0 runs in each expansion: from the module's definitions in memory
+    # in the first, from the compiled module in the others.
+    assert source_lines(report(dir, Sample.LocalExpansion), 2..11) == [
+             "        |    defmacrop negate(x) do",
+             "     2..|      quote do: -unquote(x)",
+             "        |    end",
+             "        |  ",
+             "        |    defmacro add_one(x) do",
+             "     3..|      one = one()",
+             "     3..|      quote do: unquote(x) + unquote(one)",
+             "        |    end",
+             "        |  ",
+             "     3..|    defp one, do: 1"
+           ]
   end
 
   defp report(dir, module), do: File.read!(Path.join(dir, "cover/#{module}.txt"))

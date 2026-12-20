@@ -454,9 +454,9 @@ defmodule Cover.InstrumentTest do
       """)
     end
 
-    test "private macros, also with macros: true" do
-      # With macros: true, public macros get probes like functions, with a
-      # branch point for their clauses.
+    test "private macros, also with public macros instrumented" do
+      # With macros: [:defmacro], public macros get probes like functions,
+      # with a branch point for their clauses.
       body = """
       defmacro m(:double, x) do
         Macro.to_string(x) # probe
@@ -474,11 +474,25 @@ defmodule Cover.InstrumentTest do
       def f(x), do: p(x) # probe
       """
 
-      assert_probes(body, macros: true)
-      {_source, _definitions, _probes, branches} = instrument_all(body, macros: true)
+      assert_probes(body, macros: [:defmacro])
+      {_source, _definitions, _probes, branches} = instrument_all(body, macros: [:defmacro])
 
       assert [{_file, 2, 10, :def, [{"(:double, x)", 2, 10, _}, {"(:triple, x)", 6, 10, _}]}] =
                branches.points
+    end
+
+    test "private macros with macros: [:defmacro, :defmacrop]" do
+      assert_probes(
+        """
+        defmacrop p(x) do
+          y = x # probe
+          quote do: unquote(y) * 2 # probe
+        end
+
+        def f(x), do: p(x) # probe
+        """,
+        macros: [:defmacro, :defmacrop]
+      )
     end
 
     test "the clauses of an overridden function" do
@@ -827,7 +841,7 @@ defmodule Cover.InstrumentTest do
       backend.debug_info(:elixir_v1, name, data, [])
 
     {definitions, probes, branches} =
-      Cover.Instrument.definitions(definitions, file, include?, Keyword.get(opts, :macros, false))
+      Cover.Instrument.definitions(definitions, file, include?, Keyword.get(opts, :macros, []))
 
     {source, definitions, probes, branches}
   end

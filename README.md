@@ -124,8 +124,18 @@ aren't counted, and macros get no probes, so their lines aren't executable.
 mix cover --compile-time
 ```
 
-`mix cover` then runs the tests in a child VM that compiles the project
-with a parse transform into `_build/test/cover`. Public macros
+On Elixir versions with the `:instrument` compiler option, `mix cover`
+then runs `mix test --cover --force` and gives the project's
+`:elixirc_options` Cover's hook: every definition of the project's modules
+counts the calls made while the project compiles with counters of Cover's
+own, outside the compiled modules. When the tests start, Cover instruments
+the compiled modules from their beams as without the flag and adds those
+counts to their lines and arms, so the tests run code the VM counts
+natively. Macros, `defmacrop` included, get probes, and a macro expanded
+in its own module and the local functions it calls are counted too.
+
+On older versions, `mix cover` runs the tests in a child VM that compiles
+the project with a parse transform into `_build/test/cover`. Public macros
 (`defmacro`) get probes, and the counts include every call the child VM
 makes before the tests start: while compiling (macros, and
 the functions that module bodies, module attributes and macros call), and
@@ -137,8 +147,9 @@ compile in another OS process, such as a `test` alias that builds an escript wit
 `Mix.shell().cmd("mix escript.build", ...)`, counts in that process, and its
 counts are lost; the child VM then finds nothing left to compile.
 
-A macro expanded in the module that defines it runs from that module's
-definitions in memory, not from the instrumented module, so that expansion
+On those versions, a macro expanded in the module that defines it runs
+from that module's definitions in memory, not from the instrumented
+module, so that expansion
 and the local functions it calls aren't counted. A public macro used both
 in its own module and in others counts only the expansions in other
 modules. `defmacrop` can only be expanded in its own module and gets no
@@ -476,8 +487,9 @@ condition the caller passed in, are also points before Elixir 1.20. An
 * Default-argument clauses, unreachable private functions and
   `__struct__/0,1` get no probes, so a `defstruct` line isn't executable.
   Macros get no probes and code that runs at compile time isn't counted
-  unless you pass `--compile-time`. With it, a macro expanded in its own
-  module isn't counted, and `defmacrop` gets no probes.
+  unless you pass `--compile-time`. With it, on Elixir versions without the
+  `:instrument` compiler option, a macro expanded in its own module isn't
+  counted, and `defmacrop` gets no probes.
 * A literal `if` or `unless` body (`else: :default`), a literal operand
   of `&&` or `||` and a literal `def` body are counted on the line of the
   `if`, the operator or the `def`.

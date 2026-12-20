@@ -12,6 +12,11 @@ defmodule Cover.TestHelpers do
   # test/mix_cover_test.exs covers the environment variable path end to end.
 
   @doc """
+  Whether the running Elixir has the `:instrument` compiler option.
+  """
+  def instrument_option?, do: :instrument in Code.available_compiler_options()
+
+  @doc """
   Compiles `cover_transform` from priv into a temporary directory, loads it
   and makes every module compiled from a file under `instrumented_root/0` go
   through it.

@@ -22,21 +22,74 @@ defmodule Cover do
   """
 
   @doc false
+  # Called by `mix test --cover` before compiling, on Elixir versions with the
+  # `:instrument` compiler option. Mix merges the options it returns into the
+  # project's `:elixirc_options`, so the project recompiles when they change.
+  #
+  # `mix cover --compile-time` sets COVER_COMPILE_TIME. The hook then counts
+  # the code that runs while the project compiles with the counters of
+  # Cover.Local, and start/2 instruments the compiled modules as without the
+  # flag and adds those counts. Without the flag, the modules compile as
+  # they would without Cover.
+  def elixirc_options(opts) do
+    if System.get_env("COVER_COMPILE_TIME") == "true" do
+      # Mix prunes the code paths of apps a project doesn't list in
+      # `applications:` before compiling, so Cover's modules are loaded first.
+      _ = Application.load(:cover)
+      :ok = :code.ensure_modules_loaded(Application.spec(:cover, :modules))
+
+      mode = coverage_mode(opts)
+      {root, excludes} = instrumented_files()
+      cache = cache_dir()
+
+      # The local counters are kept by this process, which runs the tests.
+      Cover.Local.setup()
+
+      # The project's Erlang modules are instrumented and loaded once Mix
+      # compiled them, before it compiles the Elixir files, so the calls
+      # Elixir code makes to them while it compiles run instrumented code.
+      Mix.Task.Compiler.after_compiler(:erlang, fn
+        {:error, _diagnostics} = result ->
+          result
+
+        result ->
+          Cover.Load.erlang(Mix.Project.compile_path(), mode, {root, excludes}, cache)
+          result
+      end)
+
+      [instrument: {Cover.Transform, %{root: root, excludes: excludes}}]
+    else
+      []
+    end
+  end
+
+  @doc false
   # Called by `mix test --cover` through `test_coverage: [tool: Cover]`.
   def start(compile_path, opts) do
     consolidation_path = Mix.Project.consolidation_path()
     dependency_dirs = dependency_dirs(Mix.Project.deps_paths(), File.cwd!())
+    compile_time? = System.get_env("COVER_COMPILE_TIME") == "true"
 
-    # `mix cover --compile-time` sets COVER_COMPILE_TIME in the child VM whose
-    # parse transform instrumented the modules while they compiled.
-    if System.get_env("COVER_COMPILE_TIME") == "true" do
+    # Without the `:instrument` compiler option, `mix cover --compile-time`
+    # sets COVER_COMPILE_TIME in the child VM whose parse transform
+    # instrumented the modules while they compiled.
+    if compile_time? and :instrument not in Code.available_compiler_options() do
       start_compiled(compile_path, consolidation_path)
     else
-      mode = if Keyword.get(opts, :counts, true), do: :line_counters, else: :line
-      build = Mix.Project.build_path()
-      excludes = Mix.Tasks.Cover.excludes(build, Mix.Project.config())
-      cache = Path.join([build, "cover", "cache"])
-      Cover.Load.start(compile_path, consolidation_path, mode, {File.cwd!(), excludes}, cache)
+      # Counts from compiling depend on which files this run recompiled, so
+      # they're reset, unless `mix cover --compile-time` recompiled every
+      # file to count them and this is the only or first partition.
+      reset? = System.get_env("COVER_COMPILE_COUNTS") != "true"
+
+      Cover.Load.start(
+        compile_path,
+        consolidation_path,
+        coverage_mode(opts),
+        instrumented_files(),
+        cache_dir(),
+        compile_time: compile_time?,
+        reset: reset?
+      )
     end
 
     # In an umbrella, `mix cover` sets COVER_EXPORT and writes one report (or
@@ -84,6 +137,21 @@ defmodule Cover do
     reset? = System.get_env("COVER_COMPILE_COUNTS") != "true"
     Cover.Collect.start(compile_path, consolidation_path, reset?)
   end
+
+  @doc false
+  # `counts: false` stores one byte per probe instead of a shared counter,
+  # which CPU-bound code run by many processes at once contends on.
+  def coverage_mode(opts) do
+    if Keyword.get(opts, :counts, true), do: :line_counters, else: :line
+  end
+
+  # The project's root and the directories under it whose files aren't
+  # instrumented (see Cover.Transform.included/2).
+  defp instrumented_files do
+    {File.cwd!(), Mix.Tasks.Cover.excludes(Mix.Project.build_path(), Mix.Project.config())}
+  end
+
+  defp cache_dir, do: Path.join([Mix.Project.build_path(), "cover", "cache"])
 
   @doc false
   # Writes `<output>/<name>.cover` for `mix cover.report`, with the messages
