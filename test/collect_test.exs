@@ -40,6 +40,23 @@ defmodule Cover.CollectTest do
              }
     end
 
+    test "reads a line probe counted by the module's own counters" do
+      # Probe 4 is on line 5 of kept.ex, which probe 3 has in own.ex.
+      table = %{
+        @table
+        | probes: {{:line, 1, 3}, {:line, 1, 3}, {:line, 1, 5}, {:line, 2, 5, 1}, {:line, 2, 7}},
+          own_count: 1
+      }
+
+      coverage = {:line_counters, [{1, 2}, {2, 1}, {3, 3}, {5, 1}]}
+
+      assert Cover.Collect.table_results(table, coverage, [4]) == %{
+               source: "/own.ex",
+               files: %{"/own.ex" => %{3 => 3, 5 => 3}, "/kept.ex" => %{5 => 4, 7 => 1}},
+               branches: @empty
+             }
+    end
+
     test "counts 0 for every line of a module that isn't loaded" do
       assert Cover.Collect.table_results(@table, :not_loaded, []) == %{
                source: "/own.ex",

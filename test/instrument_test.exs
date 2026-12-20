@@ -650,6 +650,67 @@ defmodule Cover.InstrumentTest do
       assert Enum.sort(for {_id, file, line} <- probes, do: {file, line}) ==
                Enum.sort([{other_file, 20}, {other_file, 10}, {own_file, 13}])
     end
+
+    test "code a location: :keep macro takes from the caller is in the caller's file" do
+      kept_file = unit_path("kept.ex")
+
+      kept =
+        compile_module(
+          """
+          defmacro defcheck(name, do: body) do
+            quote location: :keep do
+              def unquote(name)(var!(x)) do
+                id(var!(x))
+                unquote(body)
+              end
+            end
+          end
+          """,
+          kept_file
+        )
+
+      own_file = unit_path("own.ex")
+
+      {_source, definitions, probes, %{points: points}} =
+        instrument_all(
+          """
+          require #{inspect(kept)}
+
+          #{inspect(kept)}.defcheck :check do
+            y = id(x)
+
+            if y do
+              id(:yes)
+            end
+          end
+          """,
+          file: own_file
+        )
+
+      probes = Enum.sort(for {_id, file, line} <- probes, do: {file, line})
+
+      # The macro's statement is at its line in its file and id/1 in the
+      # module's own file. When Elixir sets :file on the caller's code, its
+      # statements and its `if` are at their lines in the caller's file.
+      # Otherwise they're at the caller's lines in the macro's file, where
+      # the caller's line 5 is the macro statement's line.
+      bodies = for {_, _, _, clauses} <- definitions, {_, _, _, body} <- clauses, do: body
+
+      if Enum.any?(Macro.prewalker(bodies), &other_file?/1) do
+        assert probes ==
+                 Enum.sort(
+                   [{kept_file, 5}, {own_file, 5}, {own_file, 7}, {own_file, 8}] ++
+                     [{own_file, 12}]
+                 )
+
+        assert [{^own_file, 7, _column, :if, _arms}] = points
+      else
+        assert probes ==
+                 Enum.sort([{kept_file, 5}, {kept_file, 7}, {kept_file, 8}, {own_file, 12}])
+
+        assert [{^kept_file, 7, _column, :if, _arms}] = points
+      end
+    end
   end
 
   describe "branch arms" do
@@ -780,6 +841,9 @@ defmodule Cover.InstrumentTest do
       assert label == "y when :erlang.\"/=\"(y, :ok)"
     end
   end
+
+  defp other_file?({_, meta, _}) when is_list(meta), do: is_binary(Keyword.get(meta, :file))
+  defp other_file?(_ast), do: false
 
   ## Helpers
 

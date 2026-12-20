@@ -38,12 +38,69 @@ defmodule Cover.TransformTest do
 
     # The module's own file comes first, also without probes, and each
     # line probe is {:line, file index, line}.
-    assert [{2, {^own_file, ^kept_file}, {{:line, 2, 5}}, [], 0, _hash}] =
+    assert [{3, {^own_file, ^kept_file}, {{:line, 2, 5}}, [], 0, _hash}] =
              own.module_info(:attributes)[Cover.Transform.attribute()]
 
     # Each probe became an executable_line counted under its id.
     assert own.kept(1) == 2
     assert :code.get_coverage(:cover_id_line, own) == [{1, 1}]
+  end
+
+  test "counts caller code on a kept macro's line number in its own file" do
+    kept_file = instrumented_path("kept_#{System.unique_integer([:positive])}.ex")
+    kept = name("Kept")
+    own = name("Own")
+
+    compile(
+      """
+      defmodule #{inspect(kept)} do
+        defmacro defcheck(name, do: body) do
+          quote location: :keep do
+            def unquote(name)(var!(x)) do
+              :erlang.iolist_size([])
+              unquote(body)
+            end
+          end
+        end
+      end
+      """,
+      kept_file
+    )
+
+    [^own] =
+      compile_string_instrumented(
+        """
+        defmodule #{inspect(own)} do
+          require #{inspect(kept)}
+
+          #{inspect(kept)}.defcheck :run do
+            x + 1
+          end
+        end
+        """,
+        "own_#{System.unique_integer([:positive])}.ex"
+      )
+
+    on_exit(fn -> purge([own]) end)
+
+    assert own.run(1) == 2
+    %{source: own_file, files: files} = Cover.Collect.module(own)
+
+    # The macro's statement and the caller's are both on line 5, of their
+    # own files. The compiler drops the macro's statement, which puts the
+    # two probes next to each other, so the caller's is counted by the
+    # module's own counters. Without :file from Elixir, the caller's
+    # statement is the macro's line 5.
+    [{3, _files, probes, [], _own_count, _hash}] =
+      own.module_info(:attributes)[Cover.Transform.attribute()]
+
+    case probes do
+      {{:line, _, 5}} ->
+        assert files == %{own_file => %{}, kept_file => %{5 => 1}}
+
+      {{:line, _, 5}, {:line, 1, 5, 1}} ->
+        assert files == %{own_file => %{5 => 1}, kept_file => %{5 => 1}}
+    end
   end
 
   test "doesn't instrument clauses from files outside the root" do
@@ -76,7 +133,7 @@ defmodule Cover.TransformTest do
       file
     )
 
-    assert [{2, {^file}, {{:line, 1, 3}}, [], 0, _hash}] =
+    assert [{3, {^file}, {{:line, 1, 3}}, [], 0, _hash}] =
              own.module_info(:attributes)[Cover.Transform.attribute()]
   end
 
@@ -99,7 +156,7 @@ defmodule Cover.TransformTest do
       file
     )
 
-    assert [{2, {^file}, {{:line, 1, 2}}, [], 0, _hash}] =
+    assert [{3, {^file}, {{:line, 1, 2}}, [], 0, _hash}] =
              own.module_info(:attributes)[Cover.Transform.attribute()]
   end
 
@@ -116,7 +173,7 @@ defmodule Cover.TransformTest do
       file
     )
 
-    assert [{2, {^file}, {}, [], 0, _hash}] =
+    assert [{3, {^file}, {}, [], 0, _hash}] =
              own.module_info(:attributes)[Cover.Transform.attribute()]
   end
 
@@ -270,7 +327,7 @@ defmodule Cover.TransformTest do
   end
 
   defp points(module) do
-    [{2, _files, _probes, points, _own_count, _hash}] =
+    [{3, _files, _probes, points, _own_count, _hash}] =
       module.module_info(:attributes)[Cover.Transform.attribute()]
 
     points
