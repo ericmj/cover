@@ -841,6 +841,21 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
     assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == []
   end
 
+  test "counts the calls made while compiling with an empty cache and a compiled project" do
+    dir = copy_project()
+    add_local_expansion(dir)
+    {output, status} = mix(dir, ["cover", "--compile-time", "--exclude", "fail"])
+    assert status == 0, output
+
+    # The project compiles to the same beams again, which are on disk
+    # before the Elixir files compile.
+    File.rm_rf!(Path.join(dir, "_build/test/cover/cache"))
+    {output, status} = mix(dir, ["cover", "--compile-time", "--exclude", "fail"])
+    assert status == 0, output
+    refute output =~ "source file outside the instrumented directories", output
+    assert_compile_time_counts(dir)
+  end
+
   test "counts the calls made while compiling with a test alias that compiles first" do
     dir = copy_project()
     add_local_expansion(dir)

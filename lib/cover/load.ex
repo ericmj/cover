@@ -38,7 +38,7 @@ defmodule Cover.Load do
     {instrumented, cache_dir, results} =
       compile_path
       |> Cover.Collect.beams(consolidation_path)
-      |> instrument(mode, {root, excludes}, cache_dir, compile_time?, :all)
+      |> instrument(mode, {root, excludes}, cache_dir, compile_time?)
 
     prune(cache_dir, results)
 
@@ -77,6 +77,10 @@ defmodule Cover.Load do
   then keeps them loaded. `mix cover --compile-time` calls it once Mix
   compiled the Erlang modules, before the Elixir files, so the calls Elixir
   code makes to them while it compiles are counted.
+
+  The beams of Elixir modules in `compile_path` are the ones of the last
+  compile, which the Elixir files may compile to again, so they're left to
+  start/6.
   """
   def erlang(compile_path, mode, {root, excludes}, cache_dir) do
     set_mode!(mode)
@@ -84,12 +88,21 @@ defmodule Cover.Load do
     beams =
       for file <- File.ls!(compile_path),
           Path.extname(file) == ".beam",
-          do: {file |> Path.rootname() |> String.to_atom(), Path.join(compile_path, file)}
+          beam = Path.join(compile_path, file),
+          erl_source?(beam),
+          do: {file |> Path.rootname() |> String.to_atom(), beam}
 
     {instrumented, _cache_dir, _results} =
-      instrument(beams, mode, {root, excludes}, cache_dir, true, :erlang)
+      instrument(beams, mode, {root, excludes}, cache_dir, true)
 
     load(instrumented)
+  end
+
+  defp erl_source?(beam) do
+    case :beam_lib.chunks(String.to_charlist(beam), [:compile_info]) do
+      {:ok, {_, [compile_info: info]}} -> Path.extname(to_string(info[:source])) == ".erl"
+      {:error, _, _} -> false
+    end
   end
 
   defp set_mode!(mode) do
@@ -100,8 +113,7 @@ defmodule Cover.Load do
 
   # Returns `{module, beam, binary, table}` for each instrumented module,
   # the cache directory and the cache entry and result for each beam.
-  # `kinds` is `:all`, or `:erlang` to instrument only Erlang modules.
-  defp instrument(beams, mode, {root, excludes}, cache_dir, compile_time?, kinds) do
+  defp instrument(beams, mode, {root, excludes}, cache_dir, compile_time?) do
     included = Cover.Transform.included(root, excludes)
     native = Cover.Transform.native_branches()
     dir = if compile_time?, do: "#{mode}-#{native}-compile_time", else: "#{mode}-#{native}"
@@ -115,7 +127,7 @@ defmodule Cover.Load do
       |> Task.async_stream(
         fn {module, beam} ->
           {module, beam,
-           cached(beam, base, cache_dir, &instrument_beam(&1, included, compile_time?, kinds))}
+           cached(beam, base, cache_dir, &instrument_beam(&1, included, compile_time?))}
         end,
         ordered: false,
         timeout: :infinity
@@ -145,10 +157,7 @@ defmodule Cover.Load do
     end
   end
 
-  defp instrument_beam(beam, included, _compile_time?, :erlang),
-    do: Cover.Transform.erlang_beam(beam, included)
-
-  defp instrument_beam(beam, included, compile_time?, :all) do
+  defp instrument_beam(beam, included, compile_time?) do
     case Cover.Transform.elixir_beam(beam, included, compile_time?) do
       :skip -> Cover.Transform.erlang_beam(beam, included)
       result -> result
