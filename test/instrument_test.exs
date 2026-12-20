@@ -486,7 +486,7 @@ defmodule Cover.InstrumentTest do
         """
         defmacrop p(x) do
           y = x # probe
-          quote do: unquote(y) * 2 # probe
+          Macro.to_string(y) # probe
         end
 
         def f(x), do: p(x) # probe
