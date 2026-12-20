@@ -161,8 +161,8 @@ defmodule Cover.MixCase do
   `opts[:env]` set. Returns `{output, exit_status}`.
   """
   def mix(dir, args, opts \\ []) do
-    # As `mix cover` starts its child, so that on Windows the arguments
-    # don't go through cmd.exe here either.
+    # As `mix cover --compile-time` starts its child, so that on Windows the
+    # arguments don't go through cmd.exe here either.
     {executable, mix_args} = Mix.Tasks.Cover.mix_command()
 
     System.cmd(executable, mix_args ++ args,
@@ -175,8 +175,24 @@ defmodule Cover.MixCase do
         {"MIX_TEST_PARTITION", opts[:partition]},
         # The test VM sets it for its own compiles on Elixir 1.17.
         {"ERL_COMPILER_OPTIONS", Cover.TestHelpers.erl_compiler_options()}
-        | Keyword.get(opts, :env, [])
+        | erl_options_env(Keyword.get(opts, :env, []))
       ]
     )
+  end
+
+  # elixir.bat passes ELIXIR_ERL_OPTIONS to erl.exe as arguments. On Windows
+  # mix_command/0 starts erl.exe without elixir.bat, so the options go in
+  # ERL_AFLAGS, which erl reads before its arguments.
+  defp erl_options_env(env) do
+    case {:os.type(), List.keyfind(env, "ELIXIR_ERL_OPTIONS", 0)} do
+      {{:win32, _}, {_, options}} ->
+        aflags =
+          Enum.join(Enum.reject([System.get_env("ERL_AFLAGS"), options], &(&1 in [nil, ""])), " ")
+
+        List.keystore(env, "ERL_AFLAGS", 0, {"ERL_AFLAGS", aflags})
+
+      _ ->
+        env
+    end
   end
 end
