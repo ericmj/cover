@@ -66,11 +66,11 @@ defmodule Cover.Transform do
   @doc """
   The `:instrument` compiler hook. `config` is `%{root: root, excludes: dirs}`,
   with `compile_time: true` for `mix cover --compile-time`, plus inputs that
-  only decide when instrumented modules are stale (see `Cover.instrument/1`).
+  only decide when instrumented modules are stale (see `Cover.elixirc_options/1`).
 
   With `compile_time: true`, macros get probes. A private macro is only
   expanded in its own module and Elixir leaves it out of the compiled
-  module, so its lines and arms count only through instrument_local/6.
+  module, so its lines and arms count only through instrument_local/2.
   """
   def instrument(%{module: module, file: file, definitions: definitions} = map, config) do
     if included?(file, config) do
@@ -120,9 +120,13 @@ defmodule Cover.Transform do
 
   @doc """
   The `:instrument` hook for a definition Elixir evaluates while its module
-  compiles (see `Cover.Local`). Only with `compile_time: true`.
+  compiles (see `Cover.Local`), returning its clauses. Only with
+  `compile_time: true`.
   """
-  def instrument_local(module, file, kind, tuple, clauses, %{compile_time: true} = config) do
+  def instrument_local(
+        %{module: module, file: file, definitions: [{tuple, kind, _meta, clauses}]},
+        %{compile_time: true} = config
+      ) do
     if included?(file, config) do
       include? = fn _tuple, file -> included?(file, config) end
       Cover.Local.instrument(module, file, kind, tuple, clauses, include?)
@@ -131,7 +135,7 @@ defmodule Cover.Transform do
     end
   end
 
-  def instrument_local(_module, _file, _kind, _tuple, clauses, _config), do: clauses
+  def instrument_local(%{definitions: [{_tuple, _kind, _meta, clauses}]}, _config), do: clauses
 
   # Maps the local counters registered for the module onto its probe table:
   # a line probe onto the table's line with the same file and line, a branch
@@ -298,12 +302,17 @@ defmodule Cover.Transform do
     :ok
   end
 
-  # Whether a file is instrumented, from the `:instrument` compiler option
-  # when Cover set it, else from the transform's configuration.
+  @doc """
+  Stores the configuration of the `:instrument` hook for erlang_beams/1.
+  """
+  def put_config(config), do: :persistent_term.put({__MODULE__, :config}, config)
+
+  # Whether a file is instrumented, from the configuration of the
+  # `:instrument` hook when Cover set it, else from the transform's.
   defp included do
-    case Code.compiler_options() do
-      %{instrument: {__MODULE__, config}} -> &included?(&1, config)
-      %{} -> &:cover_transform.included/1
+    case :persistent_term.get({__MODULE__, :config}, nil) do
+      nil -> &:cover_transform.included/1
+      config -> &included?(&1, config)
     end
   end
 

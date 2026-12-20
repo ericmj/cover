@@ -3,8 +3,8 @@ defmodule Cover.Local do
 
   # Counters for definitions the compiler evaluates while their module is
   # still compiling: a macro expanded in the module that defines it, and the
-  # local functions it calls. Elixir calls `instrument_local/6` of the
-  # `:instrument` hook with the clauses of such a definition and evaluates
+  # local functions it calls. Elixir calls `instrument_local/2` of the
+  # `:instrument` hook with such a definition and evaluates
   # the clauses it returns with `:erl_eval`, so the probes are remote calls
   # to hit/2 instead of `executable_line` forms or the module's own
   # '__cover_hit__'/1, which doesn't exist yet.

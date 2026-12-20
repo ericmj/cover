@@ -31,6 +31,7 @@ defmodule Cover.TestHelpers do
 
     if instrument_option?() do
       config = %{root: instrumented_root(), excludes: []}
+      Cover.Transform.put_config(config)
       Code.put_compiler_option(:instrument, {Cover.Transform, config})
     else
       setup_parse_transform()

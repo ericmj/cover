@@ -12,11 +12,11 @@ defmodule Mix.Tasks.Cover do
   project must use Cover as its coverage tool
   (`test_coverage: [tool: Cover]`).
 
-  On Elixir versions with the `:instrument` compiler option, `mix test`
-  compiles the project with Cover's instrumentation and sets the coverage
-  mode itself, and this task runs `mix test --cover` in its own VM. Mix
-  recompiles the project's own apps when switching between `mix test` and
-  `mix test --cover`.
+  On Elixir versions with the `:instrument` compiler option, this task runs
+  `mix test --cover` in its own VM, and Cover adds its instrumentation to
+  the project's `:elixirc_options` and sets the coverage mode before Mix
+  compiles the project. Mix recompiles the project's own apps when
+  switching between `mix test` and `mix test --cover`.
 
   On older versions, the tests run in a child OS process with:
 
@@ -142,7 +142,7 @@ defmodule Mix.Tasks.Cover do
   defp run_tests(config, args) do
     {compile_time?, args} = {"--compile-time" in args, List.delete(args, "--compile-time")}
 
-    # Cover.instrument/1 reads COVER_COMPILE_TIME, and Cover.start/2
+    # Cover.elixirc_options/1 reads COVER_COMPILE_TIME, and Cover.start/2
     # COVER_COMPILE_COUNTS. With `--compile-time`, `--force` compiles the
     # project's own apps on every run.
     System.put_env("COVER_COMPILE_TIME", to_string(compile_time?))

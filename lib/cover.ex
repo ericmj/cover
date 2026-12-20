@@ -26,10 +26,10 @@ defmodule Cover do
 
   @doc false
   # Called by `mix test --cover` before compiling, on Elixir versions with the
-  # `:instrument` compiler option. Mix puts the option in the compile cache
-  # key, so the project recompiles when Cover, the coverage mode, the
-  # instrumented directories or `--compile-time` change.
-  def instrument(opts) do
+  # `:instrument` compiler option. Mix merges the options it returns into the
+  # project's `:elixirc_options`, so the project recompiles when Cover, the
+  # coverage mode, the instrumented directories or `--compile-time` change.
+  def elixirc_options(opts) do
     # Mix prunes the code paths of apps a project doesn't list in
     # `applications:` before compiling, so Cover's modules are loaded first.
     _ = Application.load(:cover)
@@ -47,8 +47,13 @@ defmodule Cover do
       digest: Enum.map(modules, & &1.module_info(:md5))
     }
 
-    # The local counters are kept by this process, which runs the tests.
+    # Mix restores the compiler options once the Elixir files are compiled,
+    # so the Erlang modules are instrumented with a configuration of their
+    # own. The local counters are kept by this process, which runs the
+    # tests. Modules are loaded in `mode` from here on.
+    Cover.Transform.put_config(config)
     Cover.Local.setup()
+    :code.set_coverage_mode(mode)
 
     # The project's Erlang modules are instrumented once Mix compiled them,
     # before it compiles the Elixir files, so the calls Elixir code makes to
@@ -62,7 +67,7 @@ defmodule Cover do
         result
     end)
 
-    [instrument: {Cover.Transform, config}, coverage_mode: mode]
+    [instrument: {Cover.Transform, config}]
   end
 
   @doc false

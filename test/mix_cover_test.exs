@@ -861,7 +861,7 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
               end)
 
     if Cover.TestHelpers.instrument_option?() do
-      # Elixir's instrument_local/6 hook counts the expansion of triple/1 in
+      # Elixir's instrument_local/2 hook counts the expansion of triple/1 in
       # its own module, added to the expansion in Sample.UsesMacros, and the
       # expansion of the private macro.
       assert source_lines(report(dir, Sample.LocalMacros), 8..18) == [
