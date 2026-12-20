@@ -151,6 +151,11 @@ defmodule Mix.Tasks.Cover do
   # COVER_COMPILE_TIME and gives the project the `:instrument` hook, and
   # Cover.start/2 reads both variables. `--force` compiles the project's own
   # apps on every run.
+  #
+  # Mix runs `compile` once per VM and asks the coverage tool for compiler
+  # options only when `compile` gets `--cover`, so the project is compiled
+  # here first: a `test` alias that runs a task that compiles before `test`
+  # (`ecto.migrate`) would compile it without the hook.
   defp run_compile_time(config, args) do
     System.put_env(%{
       "COVER_COMPILE_TIME" => "true",
@@ -158,6 +163,7 @@ defmodule Mix.Tasks.Cover do
     })
 
     try do
+      Mix.Task.run("compile", ["--cover", "--force"])
       run_test(config, ["--force" | args])
     after
       System.delete_env("COVER_COMPILE_TIME")

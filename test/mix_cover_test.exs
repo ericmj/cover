@@ -841,6 +841,21 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
     assert arm_counts(etf_modules(dir)[Sample.LocalMacros]) == []
   end
 
+  test "counts the calls made while compiling with a test alias that compiles first" do
+    dir = copy_project()
+    add_local_expansion(dir)
+    mix_exs = Path.join(dir, "mix.exs")
+    source = File.read!(mix_exs)
+    alias = "app: :sample,\n      aliases: [test: [\"compile\", \"test\"]],"
+    replaced = String.replace(source, "app: :sample,", alias)
+    assert replaced != source
+    File.write!(mix_exs, replaced)
+
+    {output, status} = mix(dir, ["cover", "--compile-time", "--exclude", "fail"])
+    assert status == 0, output
+    assert_compile_time_counts(dir)
+  end
+
   test "counts the calls made while compiling once in a partitioned run" do
     dir = copy_project()
     add_local_expansion(dir)
