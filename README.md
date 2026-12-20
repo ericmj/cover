@@ -12,9 +12,9 @@ one row per source file. The project's own Erlang modules get line probes
 where Mix's `mix test --cover` places them, and branch points of their own
 (see "Erlang modules").
 
-`mix cover` runs `mix test --cover` in a child VM that compiles the project
-with the transform into `_build/test/cover`, so the instrumented modules
-never mix with the ones in `_build/test/lib`.
+`mix cover` runs `mix test --cover`. When the tests start, Cover
+instruments the compiled modules from the debug info in their beams and
+loads them in memory, so the beams in `_build/test/lib` don't change.
 
 ## Installation
 
@@ -71,9 +71,8 @@ When the tests have run, Cover prints the summary, writes the reports to
 with the status of `mix test`, or with status 3 when the coverage is below
 the threshold (see `:summary` below), also when tests failed.
 
-`mix test --cover` can't run Cover, because the modules have to be compiled
-with the transform before the VM loads them. With `tool: Cover` it stops
-with an error that points to `mix cover`.
+Outside an umbrella, `mix test --cover` with `tool: Cover` gives the same
+results as `mix cover`.
 
 ### Partitioned test runs
 
@@ -125,8 +124,10 @@ aren't counted, and macros get no probes, so their lines aren't executable.
 mix cover --compile-time
 ```
 
-Public macros (`defmacro`) then get probes, and the counts include every
-call the child VM makes before the tests start: while compiling (macros, and
+`mix cover` then runs the tests in a child VM that compiles the project
+with a parse transform into `_build/test/cover`. Public macros
+(`defmacro`) get probes, and the counts include every call the child VM
+makes before the tests start: while compiling (macros, and
 the functions that module bodies, module attributes and macros call), and
 in tasks the `test` alias runs first, such as `ecto.migrate`. `mix cover`
 compiles the project's own apps again on every run with the flag, so the

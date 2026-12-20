@@ -43,11 +43,22 @@ defmodule Cover.GoldenTest do
 
       # The fixture's module names are compiled twice, by the oracle and
       # with the transform, one after the other: no other test uses them.
-      modules = compile_string_instrumented(source, Path.basename(@fixture))
+      binaries = compile_string_instrumented_binaries(source, Path.basename(@fixture))
+      modules = Enum.map(binaries, &elem(&1, 0))
       {drivers, checked} = Enum.split_with(modules, &String.ends_with?(inspect(&1), "Calls"))
       Enum.each(drivers, & &1.run())
       actual = line_counts(checked)
       cover_points = branch_points(checked)
+
+      tables =
+        Map.new(modules, &{&1, hd(&1.module_info(:attributes)[Cover.Transform.attribute()])})
+
+      # Instrumented from their beams after compile, as `mix test --cover`
+      # does, the modules have the same probe tables and count the same.
+      assert load_after_compile(binaries) == tables
+      Enum.each(drivers, & &1.run())
+      assert line_counts(checked) == actual
+      assert branch_points(checked) == cover_points
       purge(modules)
 
       known = known(@fixture)

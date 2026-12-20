@@ -17,35 +17,26 @@ defmodule Cover do
         [{:cover, "~> 0.1", only: :test, runtime: false}]
       end
 
-  `mix test --cover` can't drive Cover, because the modules have to be
-  compiled with instrumentation before the VM loads them. See `Mix.Tasks.Cover`.
+  `mix cover` runs `mix test --cover`, which instruments the compiled
+  modules when the tests start. See `Mix.Tasks.Cover`.
   """
 
   @doc false
   # Called by `mix test --cover` through `test_coverage: [tool: Cover]`.
   def start(compile_path, opts) do
-    if :code.get_coverage_mode() not in [:line_counters, :line] do
-      Mix.raise(
-        "Cover needs the VM to run in line_counters or line coverage mode. " <>
-          "Run the tests with \"mix cover\" instead of \"mix test --cover\""
-      )
-    end
-
     consolidation_path = Mix.Project.consolidation_path()
     dependency_dirs = dependency_dirs(Mix.Project.deps_paths(), File.cwd!())
 
-    # `mix cover.erlang` instruments the Erlang modules once Mix compiled
-    # them, except an umbrella child's, whose project Mix compiles without
-    # the hook. Beams that have a probe table are skipped.
-    Cover.Transform.erlang_beams(compile_path)
-
-    # Counts from compiling (macros, module attributes, module bodies) depend
-    # on which files this run recompiled, so they're reset, unless
-    # `mix cover --compile-time` recompiled every file to count them and this
-    # is the only or first partition. The instrumented modules are then
-    # loaded, running their `@on_load`, before the tests.
-    reset? = System.get_env("COVER_COMPILE_COUNTS") != "true"
-    Cover.Collect.start(compile_path, consolidation_path, reset?)
+    # `mix cover --compile-time` sets COVER_COMPILE_TIME in the child VM whose
+    # parse transform instrumented the modules while they compiled.
+    if System.get_env("COVER_COMPILE_TIME") == "true" do
+      start_compiled(compile_path, consolidation_path)
+    else
+      mode = if Keyword.get(opts, :counts, true), do: :line_counters, else: :line
+      excludes = Mix.Tasks.Cover.excludes(Mix.Project.build_path(), Mix.Project.config())
+      included = Cover.Transform.included(File.cwd!(), excludes)
+      Cover.Load.start(compile_path, consolidation_path, mode, included)
+    end
 
     # In an umbrella, `mix cover` sets COVER_EXPORT and writes one report (or
     # export) for all children once their tests have run. `mix test` sets
@@ -72,6 +63,25 @@ defmodule Cover do
           Cover.Report.write(results, opts)
         end
     end
+  end
+
+  defp start_compiled(compile_path, consolidation_path) do
+    if :code.get_coverage_mode() not in [:line_counters, :line] do
+      Mix.raise("Cover needs the VM to run in line_counters or line coverage mode")
+    end
+
+    # `mix cover.erlang` instruments the Erlang modules once Mix compiled
+    # them, except an umbrella child's, whose project Mix compiles without
+    # the hook. Beams that have a probe table are skipped.
+    Cover.Transform.erlang_beams(compile_path)
+
+    # Counts from compiling (macros, module attributes, module bodies) depend
+    # on which files this run recompiled, so they're reset, unless
+    # `mix cover --compile-time` recompiled every file to count them and this
+    # is the only or first partition. The instrumented modules are then
+    # loaded, running their `@on_load`, before the tests.
+    reset? = System.get_env("COVER_COMPILE_COUNTS") != "true"
+    Cover.Collect.start(compile_path, consolidation_path, reset?)
   end
 
   @doc false

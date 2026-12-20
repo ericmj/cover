@@ -1,12 +1,14 @@
 defmodule Cover.Transform do
   @moduledoc false
 
-  # Called by the `cover_transform` parse transform with a module's Erlang
-  # forms and its expanded Elixir definitions. Probes are placed on the Elixir
-  # definitions, which are translated to Erlang again, and the probe markers
-  # become `executable_line` forms that the JIT counts, or calls to the
-  # module's own counters. Erlang modules are instrumented
-  # after they're compiled, from their beams (erlang_beams/1).
+  # Probes are placed on a module's expanded Elixir definitions, which are
+  # translated to Erlang again, and the probe markers become
+  # `executable_line` forms that the JIT counts, or calls to the module's own
+  # counters. `mix test --cover` instruments the compiled modules from the
+  # debug info in their beams and loads them (elixir_beam/2, erlang_beam/2).
+  # `mix cover --compile-time` runs transform/3 from the `cover_transform`
+  # parse transform while modules compile instead, and instruments Erlang
+  # modules' beams on disk (erlang_beams/1).
 
   @compile {:no_warn_undefined, :cover_transform}
 
@@ -97,17 +99,130 @@ defmodule Cover.Transform do
   """
   def erlang_beams(compile_path) do
     for file <- File.ls!(compile_path), Path.extname(file) == ".beam" do
-      erlang_beam(Path.join(compile_path, file))
+      beam = Path.join(compile_path, file)
+
+      with {:ok, module, binary, _table} <- erlang_beam(beam, &:cover_transform.included/1) do
+        %File.Stat{mtime: mtime} = File.stat!(beam, time: :posix)
+        File.write!(beam, binary)
+        File.touch!(beam, mtime)
+
+        if :erlang.module_loaded(module) do
+          :code.purge(module)
+          :code.load_binary(module, String.to_charlist(beam), binary)
+        end
+      end
     end
 
     :ok
+  end
+
+  @doc """
+  Returns a function that tells whether a source file is instrumented: when
+  it's under `root`, outside every directory of `excludes` and isn't an
+  `.exs` script. priv/cover_transform.erl decides the same for the parse
+  transform.
+  """
+  def included(root, excludes) do
+    root = trim(root)
+    excludes = Enum.map(excludes, &trim/1)
+
+    fn file ->
+      under?(file, root) and not Enum.any?(excludes, &under?(file, &1)) and
+        Path.extname(file) != ".exs"
+    end
+  end
+
+  defp trim(path), do: path |> Path.expand() |> String.trim_trailing("/")
+  defp under?(file, dir), do: String.starts_with?(file, dir <> "/")
+
+  @doc """
+  Instruments the compiled Elixir module in `beam` from the `elixir_v1`
+  debug info in it. Its source file and the files of its definitions must
+  pass `included`. The instrumented module is compiled in memory, without
+  debug info, docs or the other chunks of `beam`, which stays unchanged.
+
+  Returns `{:ok, module, binary, table}` or `:skip` when the module isn't
+  instrumented (no Elixir debug info, its file excluded, or it already has
+  a probe table).
+  """
+  def elixir_beam(beam, included) do
+    path = String.to_charlist(beam)
+
+    with {:ok, {module, [debug_info: {:debug_info_v1, backend, {:elixir_v1, map, specs}}]}} <-
+           :beam_lib.chunks(path, [:debug_info]),
+         %{file: file, definitions: definitions, attributes: attributes} = map,
+         false <- Keyword.has_key?(attributes, @attribute),
+         true <- included.(file) do
+      # Elixir drops unreachable private functions from the forms, so they
+      # get no probes and their lines are not executable.
+      unreachable = Map.get(map, :unreachable, [])
+      include? = fn tuple, file -> tuple not in unreachable and included.(file) end
+
+      {definitions, probes, branches} =
+        Cover.Instrument.definitions(definitions, file, include?, false)
+
+      {table, markers} = table(file, probes, branches, native_branches())
+      map = %{map | definitions: definitions}
+      {:ok, forms} = backend.debug_info(:erlang_v1, module, {:elixir_v1, map, specs}, [])
+      forms = forms |> replace_markers(module, markers) |> insert_attribute(table)
+      forms = add_hit_function(forms, module, table)
+
+      # The options elixir_erl compiles with, from the module's @compile
+      # attributes, without debug info. Elixir checked the code already,
+      # and skips erl_lint too.
+      options =
+        [:binary, :return_errors, :no_spawn_compiler_process, :no_lint, :no_auto_import] ++
+          [{:source, String.to_charlist(file)}] ++
+          Enum.reject(map.compile_opts, &(match?({:debug_info, _}, &1) or &1 == :debug_info))
+
+      case :compile.noenv_forms(forms, options) do
+        {:ok, ^module, binary} ->
+          {:ok, module, binary, table}
+
+        {:error, errors, _warnings} ->
+          raise "Cover: could not compile the instrumented #{inspect(module)}: " <>
+                  inspect(errors)
+      end
+    else
+      _ -> :skip
+    end
+  end
+
+  defp replace_markers(forms, module, markers) do
+    {forms, found} =
+      Enum.map_reduce(forms, MapSet.new(), fn
+        {:function, _, _, _, _} = form, found ->
+          {form, {_, found}} = replace(form, {markers, found})
+          {form, found}
+
+        form, found ->
+          {form, found}
+      end)
+
+    missing =
+      for {marker, {_counter, where}} <- markers, marker not in found, do: where
+
+    if missing != [] do
+      raise "Cover: probes of #{inspect(module)} were lost in translation at " <>
+              Enum.join(missing, ", ")
+    end
+
+    forms
   end
 
   # The source in compile_info skips Elixir modules without decoding their
   # debug info. A deterministic build has no source, and its `-file`
   # attribute names the file without its directory, so its modules aren't
   # instrumented.
-  defp erlang_beam(beam) do
+  @doc """
+  Instruments the Erlang module in `beam` when its source file is an `.erl`
+  file that passes `included`, it has no probe table yet and it was
+  compiled with debug info. The new binary keeps the debug info of the old
+  one.
+
+  Returns `{:ok, module, binary, table}` or `:skip`.
+  """
+  def erlang_beam(beam, included) do
     path = String.to_charlist(beam)
 
     with {:ok, {module, [compile_info: info, attributes: attributes]}} <-
@@ -121,8 +236,8 @@ defmodule Cover.Transform do
            Enum.filter(forms, &match?({:attribute, _, :file, _}, &1)),
          file = Path.expand(List.to_string(file)),
          ".erl" <- Path.extname(file),
-         true <- :cover_transform.included(file) do
-      forms = instrument_erlang(forms, file)
+         true <- included.(file) do
+      {forms, table} = instrument_erlang(forms, file, included)
 
       # The compile_info source, which compile:forms/2 would otherwise set
       # to the current directory, and the saved options, which never
@@ -133,28 +248,23 @@ defmodule Cover.Transform do
 
       case :compile.noenv_forms(forms, options) do
         {:ok, ^module, binary} ->
-          %File.Stat{mtime: mtime} = File.stat!(beam, time: :posix)
-          File.write!(beam, binary)
-          File.touch!(beam, mtime)
-
-          if :erlang.module_loaded(module) do
-            :code.purge(module)
-            :code.load_binary(module, path, binary)
-          end
+          {:ok, module, binary, table}
 
         {:error, errors, _warnings} ->
           raise "Cover: could not compile the instrumented #{inspect(module)}: " <>
                   inspect(errors)
       end
+    else
+      _ -> :skip
     end
   end
 
   defp erl_source?(nil), do: false
   defp erl_source?(source), do: Path.extname(List.to_string(source)) == ".erl"
 
-  defp instrument_erlang(forms, file) do
+  defp instrument_erlang(forms, file, included) do
     [module] = for {:attribute, _, :module, module} <- forms, do: module
-    {forms, probes, branches} = Cover.Erlang.forms(forms, &:cover_transform.included/1)
+    {forms, probes, branches} = Cover.Erlang.forms(forms, included)
     {table, markers} = table(file, probes, branches, native_branches())
 
     {_version, _files, _probes, _points, own_count, hash} = table
@@ -181,9 +291,12 @@ defmodule Cover.Transform do
       raise "Cover: probes of #{inspect(module)} were lost at " <> Enum.join(missing, ", ")
     end
 
-    forms
-    |> insert_attribute(table)
-    |> add_hit_function(module, table)
+    forms =
+      forms
+      |> insert_attribute(table)
+      |> add_hit_function(module, table)
+
+    {forms, table}
   end
 
   defp instrumented_functions(_module, _map, _specs, markers) when map_size(markers) == 0,

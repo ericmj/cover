@@ -33,7 +33,7 @@ defmodule Cover.Collect do
             {Map.put(modules, module, results(module, table)), not_instrumented}
 
           :error ->
-            case :erlang.module_loaded(module) and beam_table(beam) do
+            case :erlang.module_loaded(module) and stored_table(module, beam) do
               {:ok, table} ->
                 zeros = List.duplicate(0, table.own_count)
 
@@ -123,7 +123,25 @@ defmodule Cover.Collect do
     results(module, table)
   end
 
-  defp beams(compile_path, consolidation_path) do
+  @doc """
+  Keeps the probe tables of the modules Cover.Load instrumented, whose beams
+  on disk have none, for collect/3 to report a module that was reloaded
+  without its table.
+  """
+  def put_tables(tables), do: :persistent_term.put({Cover, :tables}, tables)
+
+  defp stored_table(module, beam) do
+    case :persistent_term.get({Cover, :tables}, %{}) do
+      %{^module => table} -> {:ok, table}
+      %{} -> beam_table(beam)
+    end
+  end
+
+  @doc """
+  The beams in `compile_path` as `%{module => path}`, a protocol's from
+  `consolidation_path` when it was consolidated.
+  """
+  def beams(compile_path, consolidation_path) do
     consolidated = ls(consolidation_path)
 
     for file <- ls(compile_path), Path.extname(file) == ".beam", into: %{} do
@@ -158,13 +176,19 @@ defmodule Cover.Collect do
     version = Cover.Transform.version()
 
     case Keyword.fetch(attributes, Cover.Transform.attribute()) do
-      {:ok, [{^version, files, probes, points, own_count, hash}]} ->
-        {:ok, %{files: files, probes: probes, points: points, own_count: own_count, hash: hash}}
+      {:ok, [{^version, _files, _probes, _points, _own_count, _hash} = table]} ->
+        {:ok, table_map(table)}
 
       _ ->
         :error
     end
   end
+
+  @doc """
+  A probe table attribute's value as a map.
+  """
+  def table_map({_version, files, probes, points, own_count, hash}),
+    do: %{files: files, probes: probes, points: points, own_count: own_count, hash: hash}
 
   defp dependency?(beam, dirs) do
     with {:ok, {_, [compile_info: info]}} <-

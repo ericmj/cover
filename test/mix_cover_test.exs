@@ -45,9 +45,12 @@ defmodule Mix.Tasks.CoverTest.Project do
              "     0..|    def unused do"
            ]
 
-    # Instrumented beams live in their own build path.
-    assert File.exists?(Path.join(dir, "_build/test/cover/lib/sample/ebin/Elixir.Sample.beam"))
-    refute File.exists?(Path.join(dir, "_build/test/lib/sample"))
+    # The modules are instrumented in memory, and the beams Mix compiled in
+    # its build path have no probe table.
+    beam = Path.join(dir, "_build/test/lib/sample/ebin/Elixir.Sample.beam")
+    {:ok, {Sample, [attributes: attributes]}} = :beam_lib.chunks(~c"#{beam}", [:attributes])
+    refute Keyword.has_key?(attributes, Cover.Transform.attribute())
+    refute File.exists?(Path.join(dir, "_build/test/cover"))
   end
 
   test "reports consolidated protocols and their implementations", %{dir: dir} = context do
@@ -452,7 +455,7 @@ end
 defmodule Mix.Tasks.CoverTest.Arguments do
   use Cover.MixCase, async: true
 
-  test "passes arguments and ELIXIR_ERL_OPTIONS to the child unchanged" do
+  test "passes arguments and ELIXIR_ERL_OPTIONS unchanged" do
     # Through mix.bat, cmd.exe would interpret `&`, `^` and `%` in the
     # arguments.
     dir = copy_project()
@@ -731,12 +734,13 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
     assert status == 0, output
     assert sample_arm_counts(dir) == [[1, 3], [0, 1]]
 
-    # Every branch probe has its own counter in line mode, so switching the
-    # option recompiles the project.
+    # Every branch probe has its own counter in line mode. The modules are
+    # instrumented when the tests start, so switching the option doesn't
+    # recompile the project.
     set_test_coverage(dir, "[tool: Cover, summary: [threshold: 0], counts: false]")
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
-    assert output =~ ~r/Compiling \d+ files \(\.ex\)/
+    refute output =~ ~r/Compiling \d+ files \(\.ex\)/
     assert output =~ sample_row("70.00", "75.00")
 
     # The `if` line runs twice.
@@ -932,8 +936,8 @@ defmodule Mix.Tasks.CoverTest.Umbrella do
              "     0..|    def area(shape)"
            ]
 
-    # Every module of the apps is instrumented, in the cover build path.
-    assert File.exists?(Path.join(dir, "_build/test/cover/lib/beta/ebin/Elixir.Beta.beam"))
+    # Every module of the apps is instrumented.
+    assert File.exists?(Path.join(dir, "_build/test/lib/beta/ebin/Elixir.Beta.beam"))
     refute output =~ "aren't instrumented"
   end
 end

@@ -305,13 +305,29 @@ defmodule Cover.GenerativeTest do
     instrumented = :"Elixir.GenC#{i}#{variant}"
     source = Gen.source(inspect(instrumented), body)
 
-    [^instrumented] =
-      compile_quiet(fn -> compile_string_instrumented(source, "gen_#{i}_#{variant}.ex") end)
+    {[{^instrumented, _binary}] = binaries, _diagnostics} =
+      Code.with_diagnostics(fn ->
+        compile_string_instrumented_binaries(source, "gen_#{i}_#{variant}.ex")
+      end)
 
     actual = for {x, y} <- @inputs, do: outcome(fn -> instrumented.f(x, y) end)
     counts = line_counts([instrumented])
     %{source: file, branches: branches} = Cover.Collect.module(instrumented)
+    [table] = instrumented.module_info(:attributes)[Cover.Transform.attribute()]
+
+    # Instrumented from its beam after compile, as `mix test --cover` does,
+    # the module has the same probe table and counts the same.
+    after_compile_table = load_after_compile(binaries)
+    after_compile_actual = for {x, y} <- @inputs, do: outcome(fn -> instrumented.f(x, y) end)
+    after_compile_counts = line_counts([instrumented])
+    after_compile_module = Cover.Collect.module(instrumented)
     purge([instrumented])
+
+    after_compile =
+      if after_compile_table == %{instrumented => table} and after_compile_actual == actual and
+           after_compile_counts == counts and after_compile_module.branches == branches,
+         do: [],
+         else: [{:after_compile, source, variant: variant}]
 
     lines = String.split(source, "\n")
     last = Enum.find_index(lines, &(&1 =~ "defp id")) + 1
@@ -342,7 +358,7 @@ defmodule Cover.GenerativeTest do
 
     count_violations = count_violations(source, regions, hits, counts, in_f?, cap)
 
-    semantic ++ arm_violations ++ count_violations
+    semantic ++ after_compile ++ arm_violations ++ count_violations
   end
 
   defp count_violations(source, regions, hits, counts, in_f?, cap) do

@@ -12,7 +12,19 @@ defmodule Mix.Tasks.Cover do
   project must use Cover as its coverage tool
   (`test_coverage: [tool: Cover]`).
 
-  The tests run in a child OS process with:
+  The task runs `mix test --cover` in the same VM. When the tests start,
+  Cover reads the expanded Elixir definitions from the debug info in each
+  compiled beam (the abstract code for Erlang modules), adds probes,
+  compiles the module again in memory and loads it, after setting the VM's
+  coverage mode with `:code.set_coverage_mode/1` (`line_counters`, or
+  `line` with `counts: false`, see below). The beams Mix compiled don't
+  change, so `mix test --cover` gives the same results.
+
+  A module is instrumented when its source file is under the project root,
+  outside the build directory and the directories of dependencies, and
+  isn't an `.exs` file.
+
+  With `--compile-time`, the tests run in a child OS process with:
 
     * `MIX_BUILD_PATH` set to `_build/test/cover`, so instrumented beams never
       mix with the ones in `_build/test/lib`
@@ -22,14 +34,10 @@ defmodule Mix.Tasks.Cover do
     * `mix cover.erlang` run before `mix test`, which instruments the
       project's Erlang modules from their beams once Mix has compiled them,
       before it compiles the Elixir files
-    * the emulator flag `+JPcover line_counters`, so the VM counts
-      `executable_line` probes natively (`+JPcover line` with
-      `counts: false`, see below)
+    * the emulator flag `+JPcover line_counters` (`+JPcover line` with
+      `counts: false`)
 
-  A module is instrumented when its source file is under the project root,
-  outside the build directory and the directories of dependencies, and
-  isn't an `.exs` file. The child exits with the status of `mix test`, and
-  so does this task.
+  The child exits with the status of `mix test`, and so does this task.
 
   ## Threshold
 
@@ -51,8 +59,8 @@ defmodule Mix.Tasks.Cover do
   from several files (`location: :keep`, EEx templates) and a line number
   ran in one of them, that line is covered in each of those files that has
   a probe on it. Branch arms are counted by counters of the module's own in
-  this mode and also reported as 1 or 0. Switching the option recompiles
-  the project's own apps, not its deps.
+  this mode and also reported as 1 or 0. With `--compile-time`, switching
+  the option recompiles the project's own apps, not its deps.
 
   ## Branch counters
 
@@ -119,15 +127,47 @@ defmodule Mix.Tasks.Cover do
   def run(args) do
     config = Mix.Project.config()
     check_tool!(config)
+    {compile_time?, args} = {"--compile-time" in args, List.delete(args, "--compile-time")}
 
+    if compile_time? do
+      run_child(config, args)
+    else
+      run_test(config, args)
+    end
+  end
+
+  # `mix test --cover` in this VM: Cover.start/2 instruments the compiled
+  # modules from their beams and loads them before the tests run. `mix test`
+  # sets the exit status with System.at_exit/1.
+  defp run_test(config, args) do
+    if Mix.Project.umbrella?(config) do
+      export = Path.join([Mix.Project.build_path(), "cover", "cover_export"])
+      File.rm_rf!(export)
+      # Each child exports its results to COVER_EXPORT with paths relative
+      # to COVER_ROOT (see Cover.Report.export/2).
+      System.put_env(%{"COVER_EXPORT" => export, "COVER_ROOT" => File.cwd!()})
+
+      try do
+        Mix.Task.run("test", ["--cover" | args])
+      after
+        System.delete_env("COVER_EXPORT")
+        System.delete_env("COVER_ROOT")
+      end
+
+      write_umbrella_report(export, config, args)
+    else
+      Mix.Task.run("test", ["--cover" | args])
+    end
+  end
+
+  defp run_child(config, args) do
     root = File.cwd!()
     opts = config[:test_coverage] || []
-    {compile_time?, args} = {"--compile-time" in args, List.delete(args, "--compile-time")}
     # `counts: false` stores one byte per probe instead of a shared counter,
     # which CPU-bound code run by many processes at once contends on.
     mode = if Keyword.get(opts, :counts, true), do: "line_counters", else: "line"
     build = Path.join(Mix.Project.build_path(), "cover")
-    libs = prepare_build(build, config, [mode, to_string(compile_time?)], compile_time?)
+    libs = prepare_build(build, config, [mode], true)
     export = if Mix.Project.umbrella?(config), do: Path.join(build, "cover_export")
 
     if export do
@@ -147,8 +187,8 @@ defmodule Mix.Tasks.Cover do
       {"COVER_ROOT", root},
       {"COVER_EXCLUDE", Enum.join(excludes(build, config), path_separator())},
       {"COVER_EXPORT", export},
-      {"COVER_COMPILE_TIME", to_string(compile_time?)},
-      {"COVER_COMPILE_COUNTS", to_string(compile_time? and partition(args) in [false, nil, "1"])}
+      {"COVER_COMPILE_TIME", "true"},
+      {"COVER_COMPILE_COUNTS", to_string(partition(args) in [false, nil, "1"])}
       | flag_env
     ]
 
@@ -299,7 +339,8 @@ defmodule Mix.Tasks.Cover do
   # Dependencies outside the deps path (path dependencies inside the
   # project) are compiled as their own projects, without Cover on the code
   # path. Umbrella children are the project's own apps.
-  defp excludes(build, config) do
+  @doc false
+  def excludes(build, config) do
     deps =
       Mix.Project.deps_paths()
       |> Map.drop(project_apps(config))

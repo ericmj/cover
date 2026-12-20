@@ -118,7 +118,7 @@ defmodule Cover.Report do
     File.write!(path, :erlang.term_to_binary(export))
   end
 
-  # `mix cover` sets COVER_ROOT to the project root for the child VM, where an
+  # `mix cover` sets COVER_ROOT to the project root, where an
   # umbrella child's exports are written from the child's directory.
   # `mix cover.report` and the umbrella parent run at the root.
   defp root, do: System.get_env("COVER_ROOT") || File.cwd!()
