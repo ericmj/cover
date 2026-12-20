@@ -576,6 +576,52 @@ defmodule Mix.Tasks.CoverTest.Unloaded do
   end
 end
 
+defmodule Mix.Tasks.CoverTest.LoadedWhileCompiling do
+  use Cover.MixCase, async: true
+
+  test "instruments a module loaded while compiling whose @on_load refuses an upgrade" do
+    # UsesExclusive calls Exclusive while it compiles, which loads it in the
+    # VM that runs the tests. Exclusive's @on_load fails while another
+    # instance of it is current, as a NIF library without an upgrade
+    # callback does.
+    dir = copy_project()
+
+    File.write!(Path.join(dir, "lib/exclusive.ex"), """
+    defmodule Exclusive do
+      @on_load :init
+
+      def init do
+        if :erlang.module_loaded(__MODULE__), do: :refused, else: :ok
+      end
+
+      def value(x) do
+        x + 1
+      end
+    end
+    """)
+
+    File.write!(Path.join(dir, "lib/uses_exclusive.ex"), """
+    defmodule UsesExclusive do
+      @two Exclusive.value(1)
+      def two, do: @two
+    end
+    """)
+
+    File.write!(Path.join(dir, "test/exclusive_tests.exs"), """
+    defmodule ExclusiveTest do
+      use ExUnit.Case
+      test "calls Exclusive", do: assert(Exclusive.value(2) == 3)
+    end
+    """)
+
+    {output, status} = mix(dir, ["cover", "test/exclusive_tests.exs"])
+    assert status == 0, output
+    %{source: source, files: files} = etf_modules(dir)[Exclusive]
+    assert Path.basename(source) == "exclusive.ex"
+    assert files == %{source => %{5 => 1, 9 => 1}}
+  end
+end
+
 defmodule Mix.Tasks.CoverTest.PlainBuildOnCodePath do
   use Cover.MixCase, async: true
 
