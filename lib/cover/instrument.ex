@@ -1139,8 +1139,10 @@ defmodule Cover.Instrument do
   defp same_arity?([_written], [:throw, _expanded]), do: true
   defp same_arity?(written, expanded), do: length(written) == length(expanded)
 
-  # The line a literal body of the `kind` clause with `meta` and `args` is
-  # counted on: the line its written body starts on, or the clause's line.
+  # The line a body of the `kind` clause with `meta` and `args` whose first
+  # statement has no line (a literal, or `alias`, `require` and `import`,
+  # which expand to atoms) is counted on: the line its written body starts
+  # on, or the clause's line.
   # A clause has the line of its `def` and the column of its head, which
   # find the written definition of the same kind and arity in its file. A
   # clause under `location: :keep` or `@file` has the line of its caller.
@@ -1191,10 +1193,10 @@ defmodule Cover.Instrument do
   # The written code of the current file, parsed at most once per module:
   #
   #   * `{line, column}` of a `->` gives the clause, as `{head, body}`
-  #   * `{kind, line, column}` of a `def`, `defp`, `defmacro` or `defmacrop`
-  #     with a `do` body, where `column` is its head's, gives its arguments
-  #     and `do` body as `{args, body}`, or `:ambiguous` when definitions of
-  #     the same kind on one line have heads in the same column
+  #   * `{kind, line, column}` of a `def`, `defp` or `defmacro` with a `do`
+  #     body, where `column` is its head's, gives its arguments and `do` body
+  #     as `{args, body}`, or `:ambiguous` when definitions of the same kind
+  #     on one line have heads in the same column
   #   * `{name, line, column}` of a local call to `if` or `unless` with a
   #     `do` gives its `do` and `else` bodies as `%{do: body, else: body}`,
   #     and of `&&`, `||`, `and` or `or` with two operands its right operand
@@ -1236,7 +1238,7 @@ defmodule Cover.Instrument do
           Map.put(index, position(meta), {head, body})
 
         {kind, meta, [head, [{{:__block__, _, [:do]}, body} | _]]}, index
-        when kind in [:def, :defp, :defmacro, :defmacrop] ->
+        when kind in [:def, :defp, :defmacro] ->
           case def_head(head) do
             {head_meta, args} ->
               key = {kind, line(meta), column(head_meta)}
@@ -1269,10 +1271,8 @@ defmodule Cover.Instrument do
 
   # The metadata and arguments of a written definition's head, which Elixir
   # takes the clause's column from: the call before `when`, or a name
-  # without parentheses. A head that is a whole `unquote` comes from
-  # elsewhere.
+  # without parentheses.
   defp def_head({:when, _, [call | _]}), do: def_head(call)
-  defp def_head({name, _, _}) when name in [:unquote, :unquote_splicing], do: nil
   defp def_head({_name, meta, args}) when is_list(args), do: {meta, args}
   defp def_head({name, meta, context}) when is_atom(name) and is_atom(context), do: {meta, []}
   defp def_head(_head), do: nil

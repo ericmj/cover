@@ -103,6 +103,22 @@ defmodule Cover.InstrumentTest do
       )
     end
 
+    test "a definition body that starts with alias or require is counted on that line" do
+      # `alias`, `require` and `import` expand to atoms, without a line.
+      assert_probes("""
+      def f(x) do
+        alias String.Chars # probe
+        Chars.to_string(x) # probe
+      end
+
+      def g(x)
+          when is_integer(x) do
+        require Integer # probe
+        id(x) # probe
+      end
+      """)
+    end
+
     test "a literal definition body is counted on its clause's line when no written definition has its position" do
       # A definition's clause has the line of its `def` and the column of
       # its head. The macro's `def` is on the line of the macro's call, so
