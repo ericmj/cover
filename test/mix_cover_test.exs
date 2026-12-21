@@ -1060,6 +1060,18 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
       def four, do: Sample.LocalExpansion.add_one(3)
       def five, do: Sample.LocalExpansion.add_one(4)
     end
+
+    defmodule Sample.PrivateHelper do
+      defmacrop clamp(x) do
+        bound(x)
+      end
+
+      defp bound(x) do
+        if x > 10, do: 10, else: x
+      end
+
+      def eleven, do: clamp(11)
+    end
     """)
   end
 
@@ -1080,6 +1092,23 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
              "        |  ",
              "     3..|    defp one, do: 1"
            ]
+
+    # bound/1 runs only while clamp/1 expands. Its compile-time counts are
+    # reported: the `if` is true for 11.
+    assert source_lines(report(dir, Sample.PrivateHelper), 25..34) == [
+             "        |  defmodule Sample.PrivateHelper do",
+             "        |    defmacrop clamp(x) do",
+             "     1..|      bound(x)",
+             "        |    end",
+             "        |  ",
+             "        |    defp bound(x) do",
+             "     1..|      if x > 10, do: 10, else: x",
+             "        |    end",
+             "        |  ",
+             "     0..|    def eleven, do: clamp(11)"
+           ]
+
+    assert arm_counts(etf_modules(dir)[Sample.PrivateHelper]) == [[0, 1]]
   end
 
   defp report(dir, module), do: File.read!(Path.join(dir, "cover/#{module}.txt"))
