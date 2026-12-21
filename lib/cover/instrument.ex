@@ -1193,10 +1193,8 @@ defmodule Cover.Instrument do
 
   # The metadata and arguments of a written definition's head, which Elixir
   # takes the clause's column from: the call before `when`, or a name
-  # without parentheses. A head that is a whole `unquote` comes from
-  # elsewhere.
+  # without parentheses.
   defp def_head({:when, _, [call | _]}), do: def_head(call)
-  defp def_head({name, _, _}) when name in [:unquote, :unquote_splicing], do: nil
   defp def_head({_name, meta, args}) when is_list(args), do: {meta, args}
   defp def_head({name, meta, context}) when is_atom(name) and is_atom(context), do: {meta, []}
   defp def_head(_head), do: nil
