@@ -247,6 +247,14 @@ defmodule Cover.Instrument do
 
     if include?.(tuple, file) and not default_clause?(clause) do
       Process.put({__MODULE__, :file}, file)
+      # The lines and columns of a clause from another file (`location: :keep`,
+      # `@file`) aren't positions in that file, so its code isn't looked up
+      # in the source.
+      Process.put(
+        {__MODULE__, :source_file},
+        if(Keyword.has_key?(meta, :file), do: nil, else: file)
+      )
+
       {instrument_def_clause(clause, kind), file}
     else
       {clause, nil}
@@ -1144,13 +1152,11 @@ defmodule Cover.Instrument do
   # which expand to atoms) is counted on: the line its written body starts
   # on, or the clause's line.
   # A clause has the line of its `def` and the column of its head, which
-  # find the written definition of the same kind and arity in its file. A
-  # clause under `location: :keep` or `@file` has the line of its caller.
+  # find the written definition of the same kind and arity in its file.
   defp def_body_line(kind, meta, args, body) do
     first = with {:__block__, _, [first | _]} <- body, do: first
 
     with nil <- start_line(first),
-         false <- Keyword.has_key?(meta, :file),
          {line, column} when line != nil and column != nil <- position(meta),
          %{{^kind, ^line, ^column} => {source_args, source_body}} <- source_index(),
          true <- length(source_args) == length(args) do
@@ -1164,7 +1170,7 @@ defmodule Cover.Instrument do
   # `and` or `or` start on, by the index of the clause of Kernel's case
   # whose body they are, as kernel_specs/3 numbers them. The case has the
   # line and column of the call when Kernel gives it one, which find the
-  # written call of the same name in the current file. Branches that
+  # written call of the same name in the clause's file. Branches that
   # aren't written (an `if` without `else`) have no line.
   defp kernel_body_lines(meta, clauses) do
     with {:case, name} when name in [:if, :unless, :&&, :||, :and, :or] <-
@@ -1190,7 +1196,8 @@ defmodule Cover.Instrument do
   defp written_branch(_operator, "right operand", branches), do: branches[:right]
   defp written_branch(_operator, "short-circuit", _branches), do: nil
 
-  # The written code of the current file, parsed at most once per module:
+  # The written code of the current clause's file, parsed at most once per
+  # module, or nothing for a clause from another file:
   #
   #   * `{line, column}` of a `->` gives the clause, as `{head, body}`
   #   * `{kind, line, column}` of a `def`, `defp` or `defmacro` with a `do`
@@ -1206,7 +1213,7 @@ defmodule Cover.Instrument do
   # so a literal body has a line. Only Elixir source files are parsed:
   # templates compile from another syntax.
   defp source_index do
-    file = Process.get({__MODULE__, :file})
+    file = Process.get({__MODULE__, :source_file})
     sources = Process.get({__MODULE__, :sources})
 
     case sources do
