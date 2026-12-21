@@ -153,10 +153,10 @@ defmodule Mix.Tasks.Cover do
     end
   end
 
-  # `mix test --cover --force` in this VM. Cover.elixirc_options/1 reads
-  # COVER_COMPILE_TIME and gives the project the `:coverage` compiler option, and
-  # Cover.start/2 reads both variables. `--force` compiles the project's own
-  # apps on every run.
+  # `mix compile --cover --force`, then `mix test --cover`, in this VM.
+  # Cover.elixirc_options/1 reads COVER_COMPILE_TIME and gives the project
+  # the `:coverage` compiler option, and Cover.start/2 reads both variables.
+  # `--force` compiles the project's own apps on every run.
   #
   # Mix runs `compile` once per VM and asks the coverage tool for compiler
   # options only when `compile` gets `--cover`, so the project is compiled
@@ -173,7 +173,7 @@ defmodule Mix.Tasks.Cover do
       # the project already, and Mix would skip `compile`.
       Mix.Task.Compiler.reenable()
       Mix.Task.run("compile", ["--cover", "--force"])
-      run_test(config, ["--force" | args])
+      run_test(config, args)
     after
       System.delete_env("COVER_COMPILE_TIME")
       System.delete_env("COVER_COMPILE_COUNTS")
