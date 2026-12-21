@@ -239,12 +239,10 @@ defmodule Cover.Collect do
   defp coverage(:line, module), do: {:line, :code.get_coverage(:line, module)}
   defp coverage(_not_loaded, _module), do: :not_loaded
 
-  # The counts of the module's local counters by key, without the keys
-  # whose counters aren't in this VM.
+  # The counts of the module's local counters by key. Cover.Load took the
+  # keys from Code.Coverage in this VM, so they all have counters.
   defp local_counts(%{locals: locals}) do
-    for {key, _lines, _arms} <- locals, counts = Code.Coverage.counts(key), into: %{} do
-      {key, counts}
-    end
+    for {key, _lines, _arms} <- locals, into: %{}, do: {key, Code.Coverage.counts(key)}
   end
 
   # The own counters, or zeros when Cover.start/2 didn't create them.
