@@ -302,7 +302,9 @@ defmodule Cover.Collect do
       points
       |> Enum.with_index(1)
       |> Enum.reverse()
-      |> Enum.reduce(empty, fn {{file_index, line, column, construct, arms}, point_index}, acc ->
+      |> Enum.reduce(empty, fn {{file_index, line, column, construct, arms, _definition},
+                                point_index},
+                               acc ->
         arms =
           for {{label, arm_line, arm_column, source}, arm_index} <- Enum.with_index(arms, 1) do
             count =

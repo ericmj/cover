@@ -38,7 +38,7 @@ defmodule Cover.TransformTest do
 
     # The module's own file comes first, also without probes, and each
     # line probe is {:line, file index, line}.
-    assert [{2, {^own_file, ^kept_file}, {{:line, 2, 5}}, [], 0, _hash}] =
+    assert [{3, {^own_file, ^kept_file}, {{:line, 2, 5}}, [], 0, _hash}] =
              own.module_info(:attributes)[Cover.Transform.attribute()]
 
     # Each probe became an executable_line counted under its id.
@@ -76,7 +76,7 @@ defmodule Cover.TransformTest do
       file
     )
 
-    assert [{2, {^file}, {{:line, 1, 3}}, [], 0, _hash}] =
+    assert [{3, {^file}, {{:line, 1, 3}}, [], 0, _hash}] =
              own.module_info(:attributes)[Cover.Transform.attribute()]
   end
 
@@ -99,7 +99,7 @@ defmodule Cover.TransformTest do
       file
     )
 
-    assert [{2, {^file}, {{:line, 1, 2}}, [], 0, _hash}] =
+    assert [{3, {^file}, {{:line, 1, 2}}, [], 0, _hash}] =
              own.module_info(:attributes)[Cover.Transform.attribute()]
   end
 
@@ -116,7 +116,7 @@ defmodule Cover.TransformTest do
       file
     )
 
-    assert [{2, {^file}, {}, [], 0, _hash}] =
+    assert [{3, {^file}, {}, [], 0, _hash}] =
              own.module_info(:attributes)[Cover.Transform.attribute()]
   end
 
@@ -269,11 +269,12 @@ defmodule Cover.TransformTest do
     end
   end
 
+  # The points without the definition they're in.
   defp points(module) do
-    [{2, _files, _probes, points, _own_count, _hash}] =
+    [{3, _files, _probes, points, _own_count, _hash}] =
       module.module_info(:attributes)[Cover.Transform.attribute()]
 
-    points
+    Enum.map(points, &Tuple.delete_at(&1, 5))
   end
 
   defp name(suffix),

@@ -29,7 +29,7 @@ defmodule Cover.Transform do
                 else: Cover.Instrument
 
   @markers [:cover_probe, @instrument.marker()]
-  @version 2
+  @version 3
   @hit :__cover_hit__
 
   @doc """
@@ -42,9 +42,11 @@ defmodule Cover.Transform do
       line probe, `{:branch, :native}` for a branch probe counted by the VM
       and `{:branch, k}` for one counted by index `k` of the module's own
       counters. Line probes come first.
-    * `points` is a list of `{file_index, line, column, construct, arms}`,
-      where each arm is `{label, line, column, source}` and `source` is
-      `{:probe, id}` or `{:derived, reach_id, [id]}`
+    * `points` is a list of `{file_index, line, column, construct, arms,
+      definition}`, where each arm is `{label, line, column, source}`,
+      `source` is `{:probe, id}` or `{:derived, reach_id, [id]}`, and
+      `definition` is the `{name, arity}` of the Elixir definition the point
+      is in, or nil in an Erlang module
     * `own_count` is the number of own counters and `hash` the
       `:erlang.phash2/1` of the other elements, which keys the counters in
       `:persistent_term` as `{Cover, module, hash}`
@@ -86,7 +88,7 @@ defmodule Cover.Transform do
       Cover.Instrument.definitions(definitions, file, include?, macros)
 
     native = native_branches()
-    {table, markers} = table(file, probes, branches, native)
+    {table, markers} = table(file, probes, branches, native, branch_owners(definitions))
 
     # The own counters exist before the module is loaded, so they count the
     # calls made while compiling, which `mix cover --compile-time` keeps.
@@ -181,28 +183,44 @@ defmodule Cover.Transform do
           into: MapSet.new(),
           do: {elem(probe, 1), elem(probe, 2)}
 
+    # Points at the same position in the same definition (an `if` a macro
+    # unquotes twice) are matched in the order the placement produced them,
+    # the same for the table and for the definition's counters.
     point_index =
       points
       |> Enum.with_index(1)
-      |> Enum.reverse()
-      |> Map.new(fn {{file_index, line, column, construct, arms}, i} ->
-        {{file_index, line, column, construct, arm_positions(arms)}, i}
-      end)
+      |> Enum.group_by(
+        fn {{file_index, line, column, construct, arms, definition}, _i} ->
+          {file_index, line, column, construct, arm_positions(arms), definition}
+        end,
+        fn {_point, i} -> i end
+      )
 
     registered
-    |> Enum.map(fn {key, local_lines, local_points} ->
+    |> Enum.map(fn {{_module, _kind, tuple, _hash} = key, local_lines, local_points} ->
       line_targets =
         for {id, file, line} <- local_lines,
             file_index = Map.get(index, file),
             MapSet.member?(lines, {file_index, line}),
             do: {id, file_index, line}
 
-      arm_targets =
-        for {file, line, column, construct, arms} <- local_points,
-            point = {Map.get(index, file), line, column, construct, arm_positions(arms)},
-            i = Map.get(point_index, point),
-            {{_label, _line, _column, source}, arm_index} <- Enum.with_index(arms, 1),
-            do: {i, arm_index, source}
+      {arm_targets, _seen} =
+        Enum.flat_map_reduce(local_points, %{}, fn {file, line, column, construct, arms}, seen ->
+          point = {Map.get(index, file), line, column, construct, arm_positions(arms), tuple}
+          nth = Map.get(seen, point, 0)
+
+          targets =
+            case Enum.at(Map.get(point_index, point, []), nth) do
+              nil ->
+                []
+
+              i ->
+                for {{_label, _line, _column, source}, arm_index} <- Enum.with_index(arms, 1),
+                    do: {i, arm_index, source}
+            end
+
+          {targets, Map.put(seen, point, nth + 1)}
+        end)
 
       {key, line_targets, arm_targets}
     end)
@@ -249,7 +267,8 @@ defmodule Cover.Transform do
       {definitions, probes, branches} =
         @instrument.definitions(definitions, file, include?, macros)
 
-      {table, markers} = table(file, probes, branches, native_branches())
+      {table, markers} =
+        table(file, probes, branches, native_branches(), branch_owners(definitions))
 
       dropped =
         for {tuple, _kind, _meta, clauses} <- definitions,
@@ -285,6 +304,15 @@ defmodule Cover.Transform do
     else
       _ -> :skip
     end
+  end
+
+  # The `{name, arity}` of the definition each branch probe is in.
+  defp branch_owners(definitions) do
+    for {tuple, _kind, _meta, clauses} <- definitions,
+        {_meta, args, guards, body} <- clauses,
+        {:branch, id} <- markers_in([args, guards, body]),
+        into: %{},
+        do: {id, tuple}
   end
 
   defp markers_in(ast) do
@@ -492,7 +520,7 @@ defmodule Cover.Transform do
   # Returns the probe table and, for each marker `{:hit, id}` or
   # `{:branch, id}`, its counter `{:native, table_id}` or `{:own, k}` and
   # where it is for error messages. Branch probe ids follow the line probes'.
-  defp table(file, probes, %{probes: branch_probes, points: points}, native) do
+  defp table(file, probes, %{probes: branch_probes, points: points}, native, owners \\ %{}) do
     files =
       Enum.uniq([file | Enum.map(probes, &elem(&1, 1)) ++ Enum.map(points, &elem(&1, 0))])
 
@@ -524,13 +552,16 @@ defmodule Cover.Transform do
     points =
       points
       |> Enum.map(fn {file, line, column, construct, arms} ->
+        [{_label, _line, _column, first} | _] = arms
+        definition = Map.get(owners, source_id(first))
+
         arms =
           for {label, arm_line, arm_column, source} <- arms,
               do: {label, arm_line, arm_column, offset_source(source, offset)}
 
-        {Map.fetch!(index, file), line, column, construct, arms}
+        {Map.fetch!(index, file), line, column, construct, arms, definition}
       end)
-      |> Enum.sort_by(fn {file_index, line, _, _, _} -> {file_index, line} end)
+      |> Enum.sort_by(fn {file_index, line, _, _, _, _} -> {file_index, line} end)
 
     files = List.to_tuple(files)
     probes = List.to_tuple(line_entries ++ branch_entries)
@@ -538,6 +569,9 @@ defmodule Cover.Transform do
     table = {@version, files, probes, points, own_count, hash}
     {table, Map.merge(line_markers, branch_markers)}
   end
+
+  defp source_id({:probe, id}), do: id
+  defp source_id({:derived, reach, _ids}), do: reach
 
   defp offset_source({:probe, id}, offset), do: {:probe, offset + id}
 

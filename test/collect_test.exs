@@ -70,14 +70,14 @@ defmodule Cover.CollectTest do
         {{:line, 1, 3}, {:branch, :native}, {:branch, :native}, {:branch, 1}, {:branch, 2},
          {:branch, 3}},
       points: [
-        {1, 3, 5, :case, [{":a", 4, 7, {:probe, 2}}, {"_", 5, 7, {:probe, 4}}]},
+        {1, 3, 5, :case, [{":a", 4, 7, {:probe, 2}}, {"_", 5, 7, {:probe, 4}}], {:f, 1}},
         {1, 5, nil, :<-,
          [
            {"matched", 5, nil, {:probe, 3}},
            {"not matched", 5, nil, {:derived, 5, [3]}}
-         ]},
+         ], {:f, 1}},
         {2, 7, 3, :cond,
-         [{"x", 8, 9, {:probe, 2}}, {"no clause matched", 7, 3, {:derived, 6, [2]}}]}
+         [{"x", 8, 9, {:probe, 2}}, {"no clause matched", 7, 3, {:derived, 6, [2]}}], {:g, 0}}
       ],
       own_count: 3,
       hash: 0

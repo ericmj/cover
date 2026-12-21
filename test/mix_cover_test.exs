@@ -1061,6 +1061,22 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
       def five, do: Sample.LocalExpansion.add_one(4)
     end
 
+    defmodule Sample.Twice do
+      defmacro twice(expr) do
+        quote do: {unquote(expr), unquote(expr)}
+      end
+    end
+
+    defmodule Sample.UsesTwice do
+      require Sample.Twice
+      def pair(x), do: Sample.Twice.twice(if x, do: 1, else: 0)
+    end
+
+    defmodule Sample.CallsTwice do
+      @pair Sample.UsesTwice.pair(true)
+      def pair, do: @pair
+    end
+
     defmodule Sample.PrivateHelper do
       defmacrop clamp(x) do
         bound(x)
@@ -1095,7 +1111,7 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
 
     # bound/1 runs only while clamp/1 expands. Its compile-time counts are
     # reported: the `if` is true for 11.
-    assert source_lines(report(dir, Sample.PrivateHelper), 25..34) == [
+    assert source_lines(report(dir, Sample.PrivateHelper), 41..50) == [
              "        |  defmodule Sample.PrivateHelper do",
              "        |    defmacrop clamp(x) do",
              "     1..|      bound(x)",
@@ -1109,6 +1125,10 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
            ]
 
     assert arm_counts(etf_modules(dir)[Sample.PrivateHelper]) == [[0, 1]]
+
+    # The `if` that twice/1 unquotes twice is two branch points at the same
+    # position, each true once while Sample.CallsTwice compiles.
+    assert arm_counts(etf_modules(dir)[Sample.UsesTwice]) == [[0, 1], [0, 1]]
   end
 
   defp report(dir, module), do: File.read!(Path.join(dir, "cover/#{module}.txt"))
