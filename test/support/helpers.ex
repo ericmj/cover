@@ -56,6 +56,16 @@ defmodule Cover.TestHelpers do
   """
   def instrumented_path(name), do: Path.join(instrumented_root(), name)
 
+  @doc """
+  Whether Kernel's `if`, `unless`, `&&`, `||`, `and` and `or` give the case
+  they expand to the column of their call.
+  """
+  def call_columns? do
+    {:macro, Kernel, expand} = Macro.Env.expand_import(__ENV__, [line: 1, column: 1], :if, 2)
+    {:case, meta, _} = expand.([line: 1], [true, [do: 1]])
+    Keyword.has_key?(meta, :column)
+  end
+
   defp load_transform(dir) do
     File.mkdir_p!(dir)
 

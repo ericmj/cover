@@ -64,6 +64,17 @@ defmodule Cover.Instrument do
 
   @marker :cover_probe
 
+  # Whether Kernel's `if`, `unless`, `&&`, `||`, `and` and `or` give the
+  # case they expand to the column of their call.
+  @call_columns (case Macro.Env.expand_import(__ENV__, [line: 1, column: 1], :if, 2) do
+                   {:macro, Kernel, expand} ->
+                     {:case, meta, _} = expand.([line: 1], [true, [do: 1]])
+                     Keyword.has_key?(meta, :column)
+
+                   _ ->
+                     false
+                 end)
+
   @doc """
   Instruments `definitions` (the `definitions` of an `elixir_v1` debug info
   map). `file` is the module's source file. `include?.(name_arity, file)`
@@ -729,11 +740,14 @@ defmodule Cover.Instrument do
   # recognised by the shape of their clauses, or by `optimize_boolean`, which
   # only Kernel sets, when a boolean condition made them a false/true case.
   # `!` and `!!` aren't points. A case with a column is written by the user
-  # and a point. Kernel's cases have no column; they're points when the user
-  # wrote what they branch on (the condition, the left operand), which then
-  # has a column somewhere, and a macro didn't generate them, which Elixir
-  # marks with `generated: true` (from 1.20 on for Kernel's cases). Other
-  # cases without a column come from a macro and aren't points.
+  # and a point. When Kernel gives its case the column of the call
+  # (`@call_columns`), Kernel's case is a point when it has a column, so
+  # the user wrote the `if` or operator. Otherwise Kernel's cases have no
+  # column; they're points when the user wrote what they branch on (the
+  # condition, the left operand), which then has a column somewhere, and a
+  # macro didn't generate them, which Elixir marks with `generated: true`
+  # (from 1.20 on for Kernel's cases). Other cases without a column come
+  # from a macro and aren't points.
   defp case_arms(seq, meta, subject, original, clauses) do
     kind = case_kind(meta, original)
 
@@ -741,6 +755,7 @@ defmodule Cover.Instrument do
       cond do
         Keyword.get(meta, :generated) == true -> []
         kind == :case and written?(meta) -> case_specs(clauses)
+        @call_columns and kind not in [:case, :none] -> called_specs(kind, meta, clauses)
         not written_within?(subject) -> []
         true -> kernel_specs(kind, meta, clauses)
       end
@@ -748,6 +763,9 @@ defmodule Cover.Instrument do
     construct = with :none <- kind, do: :case
     add_clause_arms(seq, position(meta), construct, clauses, specs)
   end
+
+  defp called_specs(kind, meta, clauses),
+    do: if(written?(meta), do: kernel_specs(kind, meta, clauses), else: [])
 
   defp case_specs(clauses),
     do: for({clause, index} <- Enum.with_index(clauses), do: {index, clause_label(clause)})
