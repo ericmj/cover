@@ -115,9 +115,10 @@ with the root's `:format`, `:output`, `:summary` and `:ignore_modules`.
 `:counts` is read from each child's `test_coverage`, since each child's
 tests load its modules. When tests fail and the coverage is below the
 threshold, `mix cover` exits with the test failure status (2), not 3. Each
-module's counts come from the tests of its own app: calls from another app's tests aren't counted, as
-with `mix test --cover`. In a partitioned run the root exports the results
-of all children, and `mix cover.report` runs at the root.
+module's counts come from the tests of its own app: calls from another
+app's tests aren't counted, as with `mix test --cover`. In a partitioned
+run the root exports the results of all children, and `mix cover.report`
+runs at the root.
 
 ### Compile-time coverage
 
@@ -533,10 +534,11 @@ condition the caller passed in, are also points before Elixir 1.20. An
   `_build/test/lib`, which isn't instrumented.
 * With `--compile-time`, the tests run in a child VM, which inherits
   `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS` (on
-  Windows, `ERL_AFLAGS` with your `ELIXIR_ERL_OPTIONS`) and `COVER_*`. A test that starts `mix` or `elixir`
-  in a subprocess, or builds another project with
-  `Mix.Project.in_project/4`, gets them too, and tests that hard-code
-  `_build/test` paths fail because the build is `_build/test/cover`.
+  Windows, `ERL_AFLAGS` with your `ELIXIR_ERL_OPTIONS`) and `COVER_*`. A
+  test that starts `mix` or `elixir` in a subprocess, or builds another
+  project with `Mix.Project.in_project/4`, gets them too, and tests that
+  hard-code `_build/test` paths fail because the build is
+  `_build/test/cover`.
 * On Windows, `mix cover --compile-time` passes `ELIXIR_ERL_OPTIONS` to the
   child in `ERL_AFLAGS`, where erl reads an unquoted `\` as an escape
   character. Write paths in it with `/` or in double quotes.
