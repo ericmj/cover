@@ -131,11 +131,11 @@ aren't counted, and macros get no probes, so their lines aren't executable.
 mix cover --compile-time
 ```
 
-On Elixir versions with the `:instrument` compiler option, `mix cover`
+On Elixir versions with the `:coverage` compiler option, `mix cover`
 then runs `mix test --cover --force` and gives the project's
-`:elixirc_options` Cover's hook: every definition of the project's modules
-counts the calls made while the project compiles with counters of Cover's
-own, outside the compiled modules. When the tests start, Cover instruments
+`:elixirc_options` that option: Elixir gives every definition of the
+project's modules probes that count the calls made while the project
+compiles, on counters outside the compiled modules. When the tests start, Cover instruments
 the compiled modules from their beams as without the flag and adds those
 counts to their lines and arms, so the tests run code the VM counts
 natively. Macros, `defmacrop` included, get probes, and a macro expanded

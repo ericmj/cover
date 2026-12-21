@@ -65,6 +65,11 @@ defmodule Cover.Instrument do
   @marker :cover_probe
 
   @doc """
+  The module name of the probe calls definitions/4 inserts.
+  """
+  def marker, do: @marker
+
+  @doc """
   Instruments `definitions` (the `definitions` of an `elixir_v1` debug info
   map). `file` is the module's source file. `include?.(name_arity, file)`
   decides whether a definition is instrumented, where `file` is the file its

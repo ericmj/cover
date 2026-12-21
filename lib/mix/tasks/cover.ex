@@ -24,11 +24,12 @@ defmodule Mix.Tasks.Cover do
   outside the build directory and the directories of dependencies, and
   isn't an `.exs` file.
 
-  With `--compile-time` on Elixir versions with the `:instrument` compiler
+  With `--compile-time` on Elixir versions with the `:coverage` compiler
   option, the task runs `mix test --cover --force` in the same VM, and
-  Cover gives the project's `:elixirc_options` the option: every definition
-  of the project's modules counts the calls made while the project compiles
-  with counters of Cover's own (`:counters`), outside the compiled modules.
+  Cover gives the project's `:elixirc_options` the option: Elixir gives
+  every definition of the project's modules probes that count the calls
+  made while the project compiles, on counters outside the compiled
+  modules.
   When the tests start, Cover instruments the compiled modules from their
   beams as without the flag and adds those counts to their lines and arms,
   so the tests run code the VM counts natively. On older versions, the
@@ -92,7 +93,7 @@ defmodule Mix.Tasks.Cover do
 
   A macro expanded in the module that defines it runs from that module's
   definitions in memory, not from the compiled module. On Elixir versions
-  with the `:instrument` compiler option, Cover instruments those
+  with the `:coverage` compiler option, Elixir instruments those
   definitions too: a macro expanded in its own module and the local
   functions it calls add their counts to the module's lines and arms, and
   `defmacrop` gets probes that count its expansions. On older versions,
@@ -143,13 +144,13 @@ defmodule Mix.Tasks.Cover do
 
     cond do
       not compile_time? -> run_test(config, args)
-      :instrument in Code.available_compiler_options() -> run_compile_time(config, args)
+      :coverage in Code.available_compiler_options() -> run_compile_time(config, args)
       true -> run_child(config, args)
     end
   end
 
   # `mix test --cover --force` in this VM. Cover.elixirc_options/1 reads
-  # COVER_COMPILE_TIME and gives the project the `:instrument` hook, and
+  # COVER_COMPILE_TIME and gives the project the `:coverage` compiler option, and
   # Cover.start/2 reads both variables. `--force` compiles the project's own
   # apps on every run.
   #
@@ -363,7 +364,11 @@ defmodule Mix.Tasks.Cover do
   end
 
   defp digest(source, inputs) do
-    modules = Enum.map([Cover.Transform, Cover.Instrument, Cover.Erlang], & &1.module_info(:md5))
+    modules =
+      Enum.map(
+        [Cover.Transform, Cover.Transform.instrument_module(), Cover.Erlang],
+        & &1.module_info(:md5)
+      )
 
     [File.read!(source), modules | inputs]
     |> :erlang.md5()

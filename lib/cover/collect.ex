@@ -1,6 +1,10 @@
 defmodule Cover.Collect do
   @moduledoc false
 
+  # Code.Coverage exists on Elixir versions with the `:coverage` compiler
+  # option, the only ones that call it.
+  @compile {:no_warn_undefined, Code.Coverage}
+
   @doc """
   Reads the counters of every module whose beam is in `compile_path`, taking
   a protocol's beam from `consolidation_path` when it was consolidated, as
@@ -132,7 +136,8 @@ defmodule Cover.Collect do
   def put_tables(tables), do: :persistent_term.put({Cover, :tables}, tables)
 
   @doc """
-  Keeps the counters of Cover.Local mapped onto each module's probe table
+  Keeps the counters Elixir kept while the project compiled, mapped onto
+  each module's probe table
   (Cover.Transform.locals/2), as `%{module => locals}`, whose counts
   results/2 adds to the module's lines and arms.
   """
@@ -237,7 +242,7 @@ defmodule Cover.Collect do
   # The counts of the module's local counters by key, without the keys
   # whose counters aren't in this VM.
   defp local_counts(%{locals: locals}) do
-    for {key, _lines, _arms} <- locals, counts = Cover.Local.counts(key), into: %{} do
+    for {key, _lines, _arms} <- locals, counts = Code.Coverage.counts(key), into: %{} do
       {key, counts}
     end
   end
@@ -254,7 +259,7 @@ defmodule Cover.Collect do
   # The results of a probe table, from what code:get_coverage/2 returned for
   # the module in its coverage mode (or `:not_loaded`) and the values of its
   # own counters in index order, and the counts of its local counters by key
-  # (Cover.Local.counts/1), added to the lines and arms `locals` maps them
+  # (Code.Coverage.counts/1), added to the lines and arms `locals` maps them
   # to.
   def table_results(table, coverage, own, local \\ %{})
 

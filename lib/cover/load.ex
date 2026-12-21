@@ -1,6 +1,10 @@
 defmodule Cover.Load do
   @moduledoc false
 
+  # Code.Coverage exists on Elixir versions with the `:coverage` compiler
+  # option, the only ones that call it.
+  @compile {:no_warn_undefined, Code.Coverage}
+
   @doc """
   Instruments the modules whose beams are in `compile_path` (a protocol's
   from `consolidation_path` when it was consolidated, as Mix loads it) and
@@ -17,12 +21,12 @@ defmodule Cover.Load do
   modules erlang/4 loaded), which keeps its code and its counts.
 
   With `compile_time: true` (`mix cover --compile-time` on Elixir versions
-  with the `:instrument` compiler option), macros get probes, and the
-  counters of Cover.Local that counted a module's definitions while the
+  with the `:coverage` compiler option), macros get probes, and the
+  counters Elixir kept for a module's definitions while the
   project compiled are mapped onto the module's probe table
   (Cover.Transform.locals/2), for Cover.Collect to add their counts. With
   `reset: true` (the default), the counts of the modules that stay loaded
-  and of Cover.Local are set to zero.
+  and of Elixir's counters are set to zero.
 
   The result for each beam is kept in `cache_dir` under the MD5 of the
   beam's contents, Cover's own modules, `mode`, `root`, `excludes` and
@@ -56,7 +60,7 @@ defmodule Cover.Load do
     locals =
       if compile_time? do
         for {module, table} <- tables,
-            locals = Cover.Transform.locals(table, Cover.Local.take(module)),
+            locals = Cover.Transform.locals(table, Code.Coverage.take(module)),
             locals != [],
             into: %{},
             do: {module, locals}
@@ -65,7 +69,9 @@ defmodule Cover.Load do
       end
 
     if reset? do
-      for {_module, locals} <- locals, {key, _lines, _arms} <- locals, do: Cover.Local.reset(key)
+      for {_module, locals} <- locals,
+          {key, _lines, _arms} <- locals,
+          do: Code.Coverage.reset(key)
     end
 
     Cover.Collect.put_locals(locals)
@@ -119,7 +125,13 @@ defmodule Cover.Load do
     dir = if compile_time?, do: "#{mode}-#{native}-compile_time", else: "#{mode}-#{native}"
     cache_dir = Path.join(cache_dir, dir)
     File.mkdir_p!(cache_dir)
-    cover = Enum.map([Cover.Transform, Cover.Instrument, Cover.Erlang], & &1.module_info(:md5))
+
+    cover =
+      Enum.map(
+        [Cover.Transform, Cover.Transform.instrument_module(), Cover.Erlang],
+        & &1.module_info(:md5)
+      )
+
     base = :erlang.term_to_binary({cover, mode, native, root, excludes, compile_time?})
 
     results =

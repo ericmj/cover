@@ -8,18 +8,27 @@ defmodule Cover.Transform do
   # debug info in their beams and loads them (elixir_beam/3, erlang_beam/2).
   #
   # `mix cover --compile-time` also counts the code that runs while the
-  # project compiles. On Elixir versions with the `:instrument` compiler
-  # option, instrument/2 and instrument_local/2 give the definitions probes
-  # that are calls to Cover.Local, whose counters outlive the compiled
-  # module, and the modules are then instrumented from their beams as
-  # without the flag, with the counts of Cover.Local mapped onto their probe
-  # tables (locals/2). On older versions the `cover_transform` parse
+  # project compiles. On Elixir versions with the `:coverage` compiler
+  # option, Elixir gives the definitions probes that count on counters of its
+  # own (Code.Coverage) while the project compiles, and the modules are then
+  # instrumented from their beams as without the flag, with those counts
+  # mapped onto their probe tables (locals/2). On older versions the `cover_transform` parse
   # transform runs transform/3 while modules compile, and Erlang modules'
   # beams are instrumented on disk (erlang_beams/1).
 
   @compile {:no_warn_undefined, :cover_transform}
 
   @attribute :cover_probes
+
+  # On Elixir versions with the `:coverage` compiler option, Elixir places
+  # the probes (Code.Coverage.Instrument), and Cover.Instrument is the same
+  # placement for older versions. Cover.Erlang marks the probes of Erlang
+  # modules with `:cover_probe`.
+  @instrument if Code.ensure_loaded?(Code.Coverage.Instrument),
+                do: Code.Coverage.Instrument,
+                else: Cover.Instrument
+
+  @markers [:cover_probe, @instrument.marker()]
   @version 2
   @hit :__cover_hit__
 
@@ -41,6 +50,11 @@ defmodule Cover.Transform do
       `:persistent_term` as `{Cover, module, hash}`
   """
   def attribute, do: @attribute
+
+  @doc """
+  The module that places the probes of Elixir modules.
+  """
+  def instrument_module, do: @instrument
 
   @doc """
   The probe table version this module writes and Cover.Collect reads.
@@ -145,58 +159,7 @@ defmodule Cover.Transform do
   defp trim(path), do: path |> Path.expand() |> String.trim_trailing("/")
 
   @doc """
-  The `:instrument` compiler hook of `mix cover --compile-time`. `config` is
-  `%{root: root, excludes: dirs}`, the arguments of included/2.
-
-  Each definition Elixir compiles into the module gets probes that count on
-  the counters of Cover.Local, as instrument_local/2 does, so the calls made
-  while the project compiles are counted outside the module. Elixir leaves
-  private macros and unreachable private functions out of the module, so
-  they only get probes through instrument_local/2.
-  """
-  def instrument(%{module: module, file: file, definitions: definitions} = map, config) do
-    included = included(config.root, config.excludes)
-
-    if included.(file) do
-      unreachable = Map.get(map, :unreachable, [])
-      include? = fn _tuple, file -> included.(file) end
-
-      definitions =
-        for {tuple, kind, meta, clauses} = definition <- definitions do
-          if kind == :defmacrop or tuple in unreachable do
-            definition
-          else
-            {tuple, kind, meta,
-             Cover.Local.instrument(module, file, kind, tuple, clauses, include?)}
-          end
-        end
-
-      %{map | definitions: definitions}
-    else
-      map
-    end
-  end
-
-  @doc """
-  The `:instrument` hook for a definition Elixir evaluates while its module
-  compiles (see `Cover.Local`), returning its clauses.
-  """
-  def instrument_local(
-        %{module: module, file: file, definitions: [{tuple, kind, _meta, clauses}]},
-        config
-      ) do
-    included = included(config.root, config.excludes)
-
-    if included.(file) do
-      include? = fn _tuple, file -> included.(file) end
-      Cover.Local.instrument(module, file, kind, tuple, clauses, include?)
-    else
-      clauses
-    end
-  end
-
-  @doc """
-  Maps the counters Cover.Local registered for a module (Cover.Local.take/1)
+  Maps the counters Elixir registered for a module (Code.Coverage.take/1)
   onto its probe table (a map, see Cover.Collect.table_map/1): a line probe
   onto the table's line with the same file and line, a branch point onto
   the table's point with the same position, construct and arms. Lines and
@@ -259,7 +222,7 @@ defmodule Cover.Transform do
 
   With `compile_time?`, macros get probes. Elixir leaves private macros out
   of the compiled module, so their probes are only in the probe table, for
-  the counts of Cover.Local (locals/2).
+  the counts Elixir keeps while the project compiles (locals/2).
 
   Returns `{:ok, module, binary, table}` or `:skip` when the module isn't
   instrumented (no Elixir debug info or its file excluded).
@@ -284,7 +247,7 @@ defmodule Cover.Transform do
       include? = fn tuple, file -> tuple not in instrumented and included.(file) end
 
       {definitions, probes, branches} =
-        Cover.Instrument.definitions(definitions, file, include?, macros)
+        @instrument.definitions(definitions, file, include?, macros)
 
       {table, markers} = table(file, probes, branches, native_branches())
 
@@ -327,7 +290,8 @@ defmodule Cover.Transform do
   defp markers_in(ast) do
     {_ast, markers} =
       Macro.prewalk(ast, [], fn
-        {{:., _, [:cover_probe, kind]}, _, [id | _]} = node, acc when kind in [:hit, :branch] ->
+        {{:., _, [marker, kind]}, _, [id | _]} = node, acc
+        when marker in @markers and kind in [:hit, :branch] ->
           {node, [{kind, id} | acc]}
 
         node, acc ->
@@ -485,10 +449,10 @@ defmodule Cover.Transform do
   # `begin V = Expr, Counter, V end`, so the probe fires after Expr is
   # evaluated. Each marker appears once, so each variable is bound once.
   defp replace(
-         {:call, anno, {:remote, _, {:atom, _, :cover_probe}, {:atom, _, kind}}, args},
+         {:call, anno, {:remote, _, {:atom, _, marker}, {:atom, _, kind}}, args},
          {markers, found}
        )
-       when kind in [:hit, :branch] do
+       when marker in @markers and kind in [:hit, :branch] do
     {id, expr} =
       case args do
         [{:integer, _, id}] -> {id, nil}

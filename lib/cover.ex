@@ -23,12 +23,12 @@ defmodule Cover do
 
   @doc false
   # Called by `mix test --cover` before compiling, on Elixir versions with the
-  # `:instrument` compiler option. Mix merges the options it returns into the
+  # `:coverage` compiler option. Mix merges the options it returns into the
   # project's `:elixirc_options`, so the project recompiles when they change.
   #
-  # `mix cover --compile-time` sets COVER_COMPILE_TIME. The hook then counts
-  # the code that runs while the project compiles with the counters of
-  # Cover.Local, and start/2 instruments the compiled modules as without the
+  # `mix cover --compile-time` sets COVER_COMPILE_TIME. Elixir then counts
+  # the code that runs while the project compiles (Code.Coverage), and
+  # start/2 instruments the compiled modules as without the
   # flag and adds those counts. Without the flag, the modules compile as
   # they would without Cover.
   def elixirc_options(opts) do
@@ -42,9 +42,6 @@ defmodule Cover do
       {root, excludes} = instrumented_files()
       cache = cache_dir()
 
-      # The local counters are kept by this process, which runs the tests.
-      Cover.Local.setup()
-
       # The project's Erlang modules are instrumented and loaded once Mix
       # compiled them, before it compiles the Elixir files, so the calls
       # Elixir code makes to them while it compiles run instrumented code.
@@ -57,7 +54,8 @@ defmodule Cover do
           result
       end)
 
-      [instrument: {Cover.Transform, %{root: root, excludes: excludes}}]
+      # The counters are kept by this process, which runs the tests.
+      [coverage: [root: root, exclude: excludes]]
     else
       []
     end
@@ -70,10 +68,10 @@ defmodule Cover do
     dependency_dirs = dependency_dirs(Mix.Project.deps_paths(), File.cwd!())
     compile_time? = System.get_env("COVER_COMPILE_TIME") == "true"
 
-    # Without the `:instrument` compiler option, `mix cover --compile-time`
+    # Without the `:coverage` compiler option, `mix cover --compile-time`
     # sets COVER_COMPILE_TIME in the child VM whose parse transform
     # instrumented the modules while they compiled.
-    if compile_time? and :instrument not in Code.available_compiler_options() do
+    if compile_time? and :coverage not in Code.available_compiler_options() do
       start_compiled(compile_path, consolidation_path)
     else
       # Counts from compiling depend on which files this run recompiled, so

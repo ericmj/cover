@@ -12,9 +12,9 @@ defmodule Cover.TestHelpers do
   # test/mix_cover_test.exs covers the environment variable path end to end.
 
   @doc """
-  Whether the running Elixir has the `:instrument` compiler option.
+  Whether the running Elixir has the `:coverage` compiler option.
   """
-  def instrument_option?, do: :instrument in Code.available_compiler_options()
+  def coverage_option?, do: :coverage in Code.available_compiler_options()
 
   @doc """
   Compiles `cover_transform` from priv into a temporary directory, loads it
