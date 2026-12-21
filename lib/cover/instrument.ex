@@ -1110,8 +1110,10 @@ defmodule Cover.Instrument do
   defp same_arity?([_written], [:throw, _expanded]), do: true
   defp same_arity?(written, expanded), do: length(written) == length(expanded)
 
-  # The line a literal body of the `kind` clause with `meta` and `args` is
-  # counted on: the line its written body starts on, or the clause's line.
+  # The line a body of the `kind` clause with `meta` and `args` whose first
+  # statement has no line (a literal, or `alias`, `require` and `import`,
+  # which expand to atoms) is counted on: the line its written body starts
+  # on, or the clause's line.
   # A clause has the line of its `def` and the column of its head, which
   # find the written definition of the same kind and arity in its file. A
   # clause under `location: :keep` or `@file` has the line of its caller.
