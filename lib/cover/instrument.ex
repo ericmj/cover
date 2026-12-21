@@ -1132,10 +1132,10 @@ defmodule Cover.Instrument do
   # The written code of the current file, parsed at most once per module:
   #
   #   * `{line, column}` of a `->` gives the clause, as `{head, body}`
-  #   * `{kind, line, column}` of a `def`, `defp`, `defmacro` or `defmacrop`
-  #     with a `do` body, where `column` is its head's, gives its arguments
-  #     and `do` body as `{args, body}`, or `:ambiguous` when definitions of
-  #     the same kind on one line have heads in the same column
+  #   * `{kind, line, column}` of a `def`, `defp` or `defmacro` with a `do`
+  #     body, where `column` is its head's, gives its arguments and `do` body
+  #     as `{args, body}`, or `:ambiguous` when definitions of the same kind
+  #     on one line have heads in the same column
   #
   # Literals are parsed into blocks with a position, as the formatter does,
   # so a literal body has a line. Only Elixir source files are parsed:
@@ -1173,7 +1173,7 @@ defmodule Cover.Instrument do
           Map.put(index, position(meta), {head, body})
 
         {kind, meta, [head, [{{:__block__, _, [:do]}, body} | _]]}, index
-        when kind in [:def, :defp, :defmacro, :defmacrop] ->
+        when kind in [:def, :defp, :defmacro] ->
           case def_head(head) do
             {head_meta, args} ->
               key = {kind, line(meta), column(head_meta)}
