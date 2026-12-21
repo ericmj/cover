@@ -203,8 +203,6 @@ defmodule Cover.Load do
   end
 
   # The own counters exist before the modules are loaded, so `@on_load`
-  # functions are counted.
-  # The own counters exist before the modules are loaded, so `@on_load`
   # functions are counted. A module that's loaded (one a compile-time call
   # loaded while the project compiled) is deleted and purged first, as an
   # `@on_load` function can refuse to load while another instance is
