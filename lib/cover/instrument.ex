@@ -23,9 +23,9 @@ defmodule Cover.Instrument do
   # probe in an earlier branch may have counted (a pipeline stage inside an
   # `&&` operand, on the line of the next `&&`), the earlier probe is removed,
   # so the line isn't counted twice in one evaluation. Literal bodies carry no
-  # metadata, so a `->` clause's literal body is counted on the line its body
-  # starts on in the source (see "Source" below), and other literal bodies
-  # on the enclosing clause's line.
+  # metadata, so the literal body of a `->` clause or of a `def` clause is
+  # counted on the line its body starts on in the source (see "Source"
+  # below), and other literal bodies on the enclosing clause's line.
   #
   # Branch probes are calls to `:cover_probe.branch(id)` or
   # `:cover_probe.branch(id, expr)`, numbered apart from line probes. They're
@@ -177,7 +177,7 @@ defmodule Cover.Instrument do
 
     clauses =
       for clause <- clauses do
-        case included_clause(clause, tuple, file, include?) do
+        case included_clause(clause, tuple, kind, file, include?) do
           {{clause_meta, _, _, _} = clause, file} when file != nil ->
             if written?(clause_meta), do: {clause, file}, else: {clause, nil}
 
@@ -223,7 +223,7 @@ defmodule Cover.Instrument do
   end
 
   # Returns the clause and its file when it was instrumented, else nil.
-  defp included_clause({meta, _args, _guards, _body} = clause, tuple, file, include?) do
+  defp included_clause({meta, _args, _guards, _body} = clause, tuple, kind, file, include?) do
     # `location: :keep` and EEx store the file relative to the directory the
     # compiler runs in.
     file =
@@ -234,7 +234,7 @@ defmodule Cover.Instrument do
 
     if include?.(tuple, file) and not default_clause?(clause) do
       Process.put({__MODULE__, :file}, file)
-      {instrument_def_clause(clause), file}
+      {instrument_def_clause(clause, kind), file}
     else
       {clause, nil}
     end
@@ -253,9 +253,9 @@ defmodule Cover.Instrument do
   # of the macro's caller (Phoenix's routes get the `defmodule` line). Lines
   # from another file (`location: :keep`, `@file`) don't compare with the
   # clause's line.
-  defp instrument_def_clause({meta, args, guards, body}) do
+  defp instrument_def_clause({meta, args, guards, body}, kind) do
     floor = if Keyword.has_key?(meta, :file), do: nil, else: line(meta)
-    {body, _seen} = body(body, clause_line(meta), %{}, floor)
+    {body, _seen} = body(body, def_body_line(kind, meta, args, body), %{}, floor)
     {meta, args, guards, body}
   end
 
@@ -1096,7 +1096,7 @@ defmodule Cover.Instrument do
   # `:throw` as its first.
   defp source_clause(meta, head) do
     with {line, column} when line != nil and column != nil <- position(meta),
-         %{{^line, ^column} => {source_head, _} = clause} <- source_clauses(),
+         %{{^line, ^column} => {source_head, _} = clause} <- source_index(),
          true <- same_arity?(patterns(source_head), patterns(head)) do
       clause
     else
@@ -1110,26 +1110,52 @@ defmodule Cover.Instrument do
   defp same_arity?([_written], [:throw, _expanded]), do: true
   defp same_arity?(written, expanded), do: length(written) == length(expanded)
 
-  # The `->` clauses of the current file by `{line, column}` of their `->`,
-  # parsed at most once per module. Literals are parsed into blocks with a
-  # position, as the formatter does, so a literal body has a line. Only
-  # Elixir source files are parsed: templates compile from another syntax.
-  defp source_clauses do
+  # The line a literal body of the `kind` clause with `meta` and `args` is
+  # counted on: the line its written body starts on, or the clause's line.
+  # A clause has the line of its `def` and the column of its head, which
+  # find the written definition of the same kind and arity in its file. A
+  # clause under `location: :keep` or `@file` has the line of its caller.
+  defp def_body_line(kind, meta, args, body) do
+    first = with {:__block__, _, [first | _]} <- body, do: first
+
+    with nil <- start_line(first),
+         false <- Keyword.has_key?(meta, :file),
+         {line, column} when line != nil and column != nil <- position(meta),
+         %{{^kind, ^line, ^column} => {source_args, source_body}} <- source_index(),
+         true <- length(source_args) == length(args) do
+      source_body_line(source_body) || line
+    else
+      _ -> clause_line(meta)
+    end
+  end
+
+  # The written code of the current file, parsed at most once per module:
+  #
+  #   * `{line, column}` of a `->` gives the clause, as `{head, body}`
+  #   * `{kind, line, column}` of a `def`, `defp`, `defmacro` or `defmacrop`
+  #     with a `do` body, where `column` is its head's, gives its arguments
+  #     and `do` body as `{args, body}`, or `:ambiguous` when definitions of
+  #     the same kind on one line have heads in the same column
+  #
+  # Literals are parsed into blocks with a position, as the formatter does,
+  # so a literal body has a line. Only Elixir source files are parsed:
+  # templates compile from another syntax.
+  defp source_index do
     file = Process.get({__MODULE__, :file})
     sources = Process.get({__MODULE__, :sources})
 
     case sources do
-      %{^file => clauses} ->
-        clauses
+      %{^file => index} ->
+        index
 
       %{} ->
-        clauses = parse_clauses(file)
-        Process.put({__MODULE__, :sources}, Map.put(sources, file, clauses))
-        clauses
+        index = parse_source(file)
+        Process.put({__MODULE__, :sources}, Map.put(sources, file, index))
+        index
     end
   end
 
-  defp parse_clauses(file) do
+  defp parse_source(file) do
     opts = [
       columns: true,
       emit_warnings: false,
@@ -1143,33 +1169,54 @@ defmodule Cover.Instrument do
       ast
       |> Macro.prewalker()
       |> Enum.reduce(%{}, fn
-        {:->, meta, [head, body]}, clauses when is_list(head) ->
-          Map.put(clauses, position(meta), {head, body})
+        {:->, meta, [head, body]}, index when is_list(head) ->
+          Map.put(index, position(meta), {head, body})
 
-        _ast, clauses ->
-          clauses
+        {kind, meta, [head, [{{:__block__, _, [:do]}, body} | _]]}, index
+        when kind in [:def, :defp, :defmacro, :defmacrop] ->
+          case def_head(head) do
+            {head_meta, args} ->
+              key = {kind, line(meta), column(head_meta)}
+              Map.update(index, key, {args, body}, fn _ -> :ambiguous end)
+
+            nil ->
+              index
+          end
+
+        _ast, index ->
+          index
       end)
     else
       _ -> %{}
     end
   end
 
+  # The metadata and arguments of a written definition's head, which Elixir
+  # takes the clause's column from: the call before `when`, or a name
+  # without parentheses. A head that is a whole `unquote` comes from
+  # elsewhere.
+  defp def_head({:when, _, [call | _]}), do: def_head(call)
+  defp def_head({name, _, _}) when name in [:unquote, :unquote_splicing], do: nil
+  defp def_head({_name, meta, args}) when is_list(args), do: {meta, args}
+  defp def_head({name, meta, context}) when is_atom(name) and is_atom(context), do: {meta, []}
+  defp def_head(_head), do: nil
+
   # The line a statement without a line (a literal) in the body of the
   # `->` clause with `meta` and `head` is counted on: the line the written
-  # body starts on, or the clause's line. A literal the encoder wrapped
-  # starts on its own line, such as a list's `[`, not its first element's.
+  # body starts on, or the clause's line.
   defp body_line(meta, head) do
     case source_clause(meta, head) do
-      {_source_head, {:__block__, block_meta, [_]} = source_body} ->
-        min_line(line(block_meta), start_line(source_body)) || line(meta)
-
-      {_source_head, source_body} ->
-        start_line(source_body) || line(meta)
-
-      nil ->
-        line(meta)
+      {_source_head, source_body} -> source_body_line(source_body) || line(meta)
+      nil -> line(meta)
     end
   end
+
+  # The line a written body starts on. A literal the encoder wrapped starts
+  # on its own line, such as a list's `[`, not its first element's.
+  defp source_body_line({:__block__, block_meta, [_]} = body),
+    do: min_line(line(block_meta), start_line(body))
+
+  defp source_body_line(body), do: start_line(body)
 
   # Removes the blocks the literal encoder wraps literals in.
   defp unencode(ast) do

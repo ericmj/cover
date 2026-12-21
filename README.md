@@ -325,7 +325,7 @@ single `grep`. It's written on every run that writes reports, whatever
 lib/sample.ex: 3 uncovered lines, 1 partial branches, lines 70.00% (7/10), branches 75.00% (3/4)
 lib/sample.ex:10: partial:   defp negative(0), do: :zero  # def: (0)=1 (_)=0
 lib/sample.ex:11: uncovered:   defp negative(_), do: :negative
-lib/sample.ex:13: uncovered:   def unused do
+lib/sample.ex:14: uncovered:     :never
 lib/sample.ex:22: uncovered: defimpl Sample.Size, for: List do
 ```
 
@@ -486,8 +486,8 @@ condition the caller passed in, are also points before Elixir 1.20. An
   unless you pass `--compile-time`. With it, a macro expanded in its own
   module isn't counted, and `defmacrop` gets no probes.
 * A literal `if` or `unless` body (`else: :default`), a literal operand
-  of `&&` or `||` and a literal `def` body are counted on the line of the
-  `if`, the operator or the `def`.
+  of `&&` or `||` and a literal body of a `def` that a macro generates are
+  counted on the line of the `if`, the operator or the clause.
 * Modules compiled without debug info and modules whose source file isn't
   instrumented, Erlang modules from outside the project among them, are
   missing from the reports. Cover prints a warning that lists them and why.
