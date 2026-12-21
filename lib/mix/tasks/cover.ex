@@ -29,15 +29,15 @@ defmodule Mix.Tasks.Cover do
   isn't an `.exs` file.
 
   With `--compile-time` on Elixir versions with the `:coverage` compiler
-  option, the task runs `mix test --cover --force` in the same VM, and
-  Cover gives the project's `:elixirc_options` the option: Elixir gives
-  every definition of the project's modules probes that count the calls
-  made while the project compiles, on counters outside the compiled
-  modules.
-  When the tests start, Cover instruments the compiled modules from their
-  beams as without the flag and adds those counts to their lines and arms,
-  so the tests run code the VM counts natively. On older versions, the
-  tests run in a child OS process with:
+  option, the task runs `mix compile --cover --force` and then
+  `mix test --cover` in the same VM, and Cover gives the project's
+  `:elixirc_options` the option: Elixir gives every definition of the
+  project's modules probes that count the calls made while the project
+  compiles, on counters outside the compiled modules. When the tests
+  start, Cover instruments the compiled modules from their beams, with
+  probes in macros too, and adds those counts to their lines and arms, so
+  the tests run code the VM counts natively. On older versions, the tests
+  run in a child OS process with:
 
     * `MIX_BUILD_PATH` set to `_build/test/cover`, so instrumented beams never
       mix with the ones in `_build/test/lib`
@@ -106,8 +106,9 @@ defmodule Mix.Tasks.Cover do
   expansions in other modules, and `defmacrop` gets no probes.
 
   Calls to the project's Erlang modules while the Elixir files compile are
-  counted, except in an umbrella's children, whose Erlang modules are
-  instrumented only before their tests run.
+  counted. On older versions, an umbrella's children's Erlang modules are
+  instrumented only before their tests run, so those calls aren't counted
+  there.
 
   In a partitioned run, every partition compiles the project, and only
   partition 1 keeps the counts from compiling, so `mix cover.report` counts

@@ -11,10 +11,11 @@ defmodule Cover.Transform do
   # project compiles. On Elixir versions with the `:coverage` compiler
   # option, Elixir gives the definitions probes that count on counters of its
   # own (Code.Coverage) while the project compiles, and the modules are then
-  # instrumented from their beams as without the flag, with those counts
-  # mapped onto their probe tables (locals/2). On older versions the `cover_transform` parse
-  # transform runs transform/3 while modules compile, and Erlang modules'
-  # beams are instrumented on disk (erlang_beams/1).
+  # instrumented from their beams, with probes in macros too, and those
+  # counts mapped onto their probe tables (locals/2). On older versions the
+  # `cover_transform` parse transform runs transform/3 while modules
+  # compile, and Erlang modules' beams are instrumented on disk
+  # (erlang_beams/1).
 
   @compile {:no_warn_undefined, :cover_transform}
 

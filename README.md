@@ -132,13 +132,13 @@ mix cover --compile-time
 ```
 
 On Elixir versions with the `:coverage` compiler option, `mix cover`
-then runs `mix test --cover --force` and gives the project's
-`:elixirc_options` that option: Elixir gives every definition of the
-project's modules probes that count the calls made while the project
-compiles, on counters outside the compiled modules. When the tests start, Cover instruments
-the compiled modules from their beams as without the flag and adds those
-counts to their lines and arms, so the tests run code the VM counts
-natively. Macros, `defmacrop` included, get probes, and a macro expanded
+then runs `mix compile --cover --force` and `mix test --cover` in the same
+VM and gives the project's `:elixirc_options` that option: Elixir gives
+every definition of the project's modules probes that count the calls made
+while the project compiles, on counters outside the compiled modules. When
+the tests start, Cover instruments the compiled modules from their beams,
+with probes in macros too, and adds those counts to their lines and arms,
+so the tests run code the VM counts natively. Macros, `defmacrop` included, get probes, and a macro expanded
 in its own module and the local functions it calls are counted too.
 
 On older versions, `mix cover` runs the tests in a child VM that compiles
@@ -168,9 +168,10 @@ The project's Erlang modules are instrumented before Mix compiles its
 Elixir files, so module bodies, module attributes and macros that call
 them are counted. Erlang code that runs while Mix compiles the Erlang
 modules, such as a parse transform of the project's own, isn't counted.
-In an umbrella, the children's Erlang modules are instrumented only when
-their tests are about to run, so the calls made to them while the children
-compile aren't counted.
+On Elixir versions without the `:coverage` compiler option, an umbrella's
+children's Erlang modules are instrumented only when their tests are about
+to run, so the calls made to them while the children compile aren't
+counted.
 
 In a partitioned run every partition compiles the project, and only
 partition 1 keeps the counts from compiling, so `mix cover.report` counts
@@ -549,16 +550,18 @@ condition the caller passed in, are also points before Elixir 1.20. An
 * A project module mocked with Mock (meck) stops counting once the mock is
   removed, because meck loads the module again from its beam in
   `_build/test/lib`, which isn't instrumented.
-* With `--compile-time`, the tests run in a child VM, which inherits
+* With `--compile-time` on Elixir versions without the `:coverage` compiler
+  option, the tests run in a child VM, which inherits
   `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS` (on
   Windows, `ERL_AFLAGS` with your `ELIXIR_ERL_OPTIONS`) and `COVER_*`. A
   test that starts `mix` or `elixir` in a subprocess, or builds another
   project with `Mix.Project.in_project/4`, gets them too, and tests that
   hard-code `_build/test` paths fail because the build is
   `_build/test/cover`.
-* On Windows, `mix cover --compile-time` passes `ELIXIR_ERL_OPTIONS` to the
-  child in `ERL_AFLAGS`, where erl reads an unquoted `\` as an escape
-  character. Write paths in it with `/` or in double quotes.
+* On Windows, on those versions, `mix cover --compile-time` passes
+  `ELIXIR_ERL_OPTIONS` to the child in `ERL_AFLAGS`, where erl reads an
+  unquoted `\` as an escape character. Write paths in it with `/` or in
+  double quotes.
 * With `applications:` set in `def application`, Mix removes Cover's code
   path before the tests start, and `mix cover` fails. Setting
   `prune_code_paths: false` in `def project`, or listing `:cover` in
