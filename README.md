@@ -111,8 +111,11 @@ dependencies and `test_coverage: [tool: Cover]`; `mix cover` checks the
 needs the `preferred_envs` above.
 
 Cover writes one report for all children, in the root's output directory,
-with the root's `test_coverage` options. Each module's counts come from the
-tests of its own app: calls from another app's tests aren't counted, as
+with the root's `:format`, `:output`, `:summary` and `:ignore_modules`.
+`:counts` is read from each child's `test_coverage`, since each child's
+tests load its modules. When tests fail and the coverage is below the
+threshold, `mix cover` exits with the test failure status (2), not 3. Each
+module's counts come from the tests of its own app: calls from another app's tests aren't counted, as
 with `mix test --cover`. In a partitioned run the root exports the results
 of all children, and `mix cover.report` runs at the root.
 
@@ -525,6 +528,9 @@ condition the caller passed in, are also points before Elixir 1.20. An
   dependency, which Cover doesn't instrument. Mix's own tool keeps the
   counts with meck and Mimic, which export `:cover` data before they
   replace a module.
+* A project module mocked with Mock (meck) stops counting once the mock is
+  removed, because meck loads the module again from its beam in
+  `_build/test/lib`, which isn't instrumented.
 * With `--compile-time`, the tests run in a child VM, which inherits
   `MIX_BUILD_PATH`, `ERL_COMPILER_OPTIONS`, `ELIXIR_ERL_OPTIONS` (on
   Windows, `ERL_AFLAGS` with your `ELIXIR_ERL_OPTIONS`) and `COVER_*`. A test that starts `mix` or `elixir`

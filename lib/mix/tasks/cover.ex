@@ -44,7 +44,8 @@ defmodule Mix.Tasks.Cover do
   As with `mix test --cover`, when the total coverage is below
   `test_coverage: [summary: [threshold: n]]` (default 90), the task prints
   the coverage and the threshold and exits with status 3, also when tests
-  failed. `summary: [branch_threshold: n]`, unset by default, does the same
+  failed, except at the root of an umbrella, where failed tests give the
+  test failure status (2). `summary: [branch_threshold: n]`, unset by default, does the same
   for the branch coverage. `summary: false` turns off the summary and the
   thresholds.
 
@@ -117,8 +118,8 @@ defmodule Mix.Tasks.Cover do
   as its own tests ran them, as with `mix test --cover`. When all tests have
   run, this task writes one report for all children, with the umbrella's
   `test_coverage` options (`:format`, `:output`, `:summary`,
-  `:ignore_modules`, `:counts`), as
-  `mix test.coverage` does. In a partition, it exports the results of all
+  `:ignore_modules`), as `mix test.coverage` does. `:counts` is read from
+  each child's `test_coverage`, since each child's tests load its modules. In a partition, it exports the results of all
   children to the umbrella's output directory instead, for
   `mix cover.report` at the umbrella root.
   """
