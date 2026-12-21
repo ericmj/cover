@@ -57,29 +57,92 @@ defmodule Cover.InstrumentTest do
       assert body(definitions, {:f, 2}) == "hit() fun.(hit(id(m)))"
     end
 
-    test "a literal body is counted on its clause's line, or a -> clause's on its own line" do
-      # Literals carry no line. A `->` clause's body starts on a line in the
-      # source; a `def` body uses the clause's line.
-      assert_probes("""
-      def f(:a), do: :ok # probe
+    test "a literal body is counted on the line it starts on in the source" do
+      # Literals carry no line. The written `->` clause or definition has
+      # the line its body starts on.
+      assert_probes(
+        """
+        def f(:a), do: :ok # probe
 
-      def f(x) # probe
-          when is_integer(x) and
-                 x > 0 do
-        :positive
-      end
-
-      def g(x) do
-        case x do # probe
-          1 ->
-            :one # probe
-          2 -> {:two, 2} # probe
-          3 ->
-            [ # probe
-              :three
-            ]
+        def f(x)
+            when is_integer(x) and
+                   x > 0 do
+          :positive # probe
         end
+
+        def f(x)
+            when is_float(x),
+            do: :float # probe
+
+        defp p(x)
+             when is_atom(x),
+             do:
+               {:p, 1} # probe
+
+        def q,
+          do: p(:x) # probe
+
+        defmacro m(x)
+                 when is_atom(x) do
+          :m # probe
+        end
+
+        def g(x) do
+          case x do # probe
+            1 ->
+              :one # probe
+            2 -> {:two, 2} # probe
+            3 ->
+              [ # probe
+                :three
+              ]
+          end
+        end
+        """,
+        macros: [:defmacro]
+      )
+    end
+
+    test "a definition body that starts with alias or require is counted on that line" do
+      # `alias`, `require` and `import` expand to atoms, without a line.
+      assert_probes("""
+      def f(x) do
+        alias String.Chars # probe
+        Chars.to_string(x) # probe
       end
+
+      def g(x)
+          when is_integer(x) do
+        require Integer # probe
+        id(x) # probe
+      end
+      """)
+    end
+
+    test "a literal definition body is counted on its clause's line when no written definition has its position" do
+      # A definition's clause has the line of its `def` and the column of
+      # its head. The macro's `def` is on the line of the macro's call, so
+      # no written `def` has that position. a/1 and b/1 are on one line with
+      # heads in the same column, so neither is looked up.
+      macros =
+        compile_module("""
+        defmacro define(head, do: body) do
+          quote do
+            def unquote(head), do: unquote(body)
+          end
+        end
+        """)
+
+      assert_probes("""
+      require #{inspect(macros)}
+
+      #{inspect(macros)}.define d(x) # probe
+                         when is_atom(x) do
+        :d
+      end
+
+      def a(_), do: :a; def( # probes: 2
+          b(_), do: :b)
       """)
     end
 
@@ -88,6 +151,37 @@ defmodule Cover.InstrumentTest do
       # lines of the module's own file.
       assert_probes("""
       @file #{inspect(unit_path("missing.ex"))}
+      def g(x) do
+        case x do # probe
+          1 -> # probe
+            :one
+        end
+      end
+      """)
+    end
+
+    test "a -> clause under @file isn't looked up in the other file" do
+      # The `->` below is at line 5, column 7 of the module's own file. The
+      # other file has a `->` with one pattern at the same position, whose
+      # body starts on line 9.
+      other_file = unit_path("other.ex")
+      File.mkdir_p!(Path.dirname(other_file))
+
+      File.write!(other_file, """
+      case y do
+      #
+      #
+      #
+          2 ->
+      #
+      #
+      #
+            :two
+      end
+      """)
+
+      assert_probes("""
+      @file #{inspect(other_file)}
       def g(x) do
         case x do # probe
           1 -> # probe

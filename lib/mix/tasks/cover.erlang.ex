@@ -1,7 +1,7 @@
 defmodule Mix.Tasks.Cover.Erlang do
   @moduledoc false
 
-  # Run by `mix cover` in its child VM before `mix test`. Instruments the
+  # Run by `mix cover --compile-time` in its child VM before `mix test`. Instruments the
   # project's Erlang modules once compile.erlang compiled them, before
   # compile.elixir runs, so the calls Elixir code makes to them while it
   # compiles run instrumented code. The hook is kept by the project that runs

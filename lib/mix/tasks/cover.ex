@@ -52,14 +52,15 @@ defmodule Mix.Tasks.Cover do
   As with `mix test --cover`, when the total coverage is below
   `test_coverage: [summary: [threshold: n]]` (default 90), the task prints
   the coverage and the threshold and exits with status 3, also when tests
-  failed. `summary: [branch_threshold: n]`, unset by default, does the same
-  for the branch coverage. `summary: false` turns off the summary and the
-  thresholds.
+  failed, except at the root of an umbrella, where failed tests give the
+  test failure status (2). `summary: [branch_threshold: n]`, unset by
+  default, does the same for the branch coverage. `summary: false` turns
+  off the summary and the thresholds.
 
   ## Counts
 
-  With `test_coverage: [counts: false]`, the child VM runs in `line`
-  coverage mode instead of `line_counters`: each probe sets a byte instead
+  With `test_coverage: [counts: false]`, the instrumented modules are
+  loaded in `line` coverage mode instead of `line_counters`: each probe sets a byte instead
   of incrementing a counter that every process running the line shares,
   which slows CPU-bound code run by many processes at once. The reports
   show 1 for a covered line and 0 for a line that didn't run. The VM
@@ -78,7 +79,7 @@ defmodule Mix.Tasks.Cover do
 
   ## Compile-time coverage
 
-  By default the counters are set to zero before the tests run, so calls
+  By default the modules are instrumented when the tests start, so calls
   made while the project compiled (module bodies, module attributes, macros)
   aren't counted, and macros get no probes, so their lines aren't
   executable.
@@ -128,10 +129,10 @@ defmodule Mix.Tasks.Cover do
   as its own tests ran them, as with `mix test --cover`. When all tests have
   run, this task writes one report for all children, with the umbrella's
   `test_coverage` options (`:format`, `:output`, `:summary`,
-  `:ignore_modules`, `:counts`), as
-  `mix test.coverage` does. In a partition, it exports the results of all
-  children to the umbrella's output directory instead, for
-  `mix cover.report` at the umbrella root.
+  `:ignore_modules`), as `mix test.coverage` does. `:counts` is read from
+  each child's `test_coverage`, since each child's tests load its modules.
+  In a partition, it exports the results of all children to the umbrella's
+  output directory instead, for `mix cover.report` at the umbrella root.
   """
 
   @impl true
@@ -175,16 +176,6 @@ defmodule Mix.Tasks.Cover do
   # modules from their beams and loads them before the tests run. `mix test`
   # sets the exit status with System.at_exit/1.
   defp run_test(config, args) do
-    # Mix removes the code paths of dependencies the project's application
-    # doesn't depend on (`applications:` without :cover) before the tests
-    # start, which would leave Cover.start/2 undefined. Loaded modules stay.
-    case Application.load(:cover) do
-      :ok -> :ok
-      {:error, {:already_loaded, :cover}} -> :ok
-    end
-
-    Code.ensure_all_loaded!(Application.spec(:cover, :modules))
-
     if Mix.Project.umbrella?(config) do
       export = Path.join([Mix.Project.build_path(), "cover", "cover_export"])
       File.rm_rf!(export)
@@ -212,7 +203,7 @@ defmodule Mix.Tasks.Cover do
     # which CPU-bound code run by many processes at once contends on.
     mode = if Keyword.get(opts, :counts, true), do: "line_counters", else: "line"
     build = Path.join(Mix.Project.build_path(), "cover")
-    libs = prepare_build(build, config, [mode], true)
+    libs = prepare_build(build, config, [mode])
     export = if Mix.Project.umbrella?(config), do: Path.join(build, "cover_export")
 
     if export do
@@ -330,10 +321,10 @@ defmodule Mix.Tasks.Cover do
   # The transform is compiled into its own library directory, which the
   # child VM gets in ERL_LIBS, and copied into the build's lib directory,
   # which Mix passes as ERL_LIBS to rebar3 when it compiles Erlang deps.
-  # Instrumented beams depend on Cover's version, the coverage mode and
-  # whether macros get probes (`inputs`), so the project's own apps are
-  # recompiled when one of them changes, and on every run with `recompile?`.
-  defp prepare_build(build, config, inputs, recompile?) do
+  # The transform is compiled again when Cover's version or the coverage
+  # mode (`inputs`) changes. The project's own apps are compiled again on
+  # every run.
+  defp prepare_build(build, config, inputs) do
     libs = Path.join(build, "cover_transform")
     ebin = Path.join([libs, "cover_transform", "ebin"])
     build_ebin = Path.join([build, "lib", "cover_transform", "ebin"])
@@ -342,9 +333,7 @@ defmodule Mix.Tasks.Cover do
     digest = digest(source, inputs)
     stale? = File.read(stamp) != {:ok, digest}
 
-    if stale? or recompile? do
-      for app <- project_apps(config), do: File.rm_rf!(Path.join([build, "lib", to_string(app)]))
-    end
+    for app <- project_apps(config), do: File.rm_rf!(Path.join([build, "lib", to_string(app)]))
 
     if stale? do
       for dir <- [libs, Path.dirname(build_ebin)], do: File.rm_rf!(dir)

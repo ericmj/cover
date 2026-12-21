@@ -152,7 +152,11 @@ defmodule Cover.Load do
 
       {:error, _} ->
         result = instrument.(contents)
-        File.write!(cache, :erlang.term_to_binary(result))
+        # Written whole under another name first, so an interrupted run or
+        # another OS process using the same build never reads part of it.
+        tmp = "#{cache}.#{System.pid()}"
+        File.write!(tmp, :erlang.term_to_binary(result))
+        File.rename!(tmp, cache)
         {cache, result}
     end
   end
@@ -188,9 +192,16 @@ defmodule Cover.Load do
 
   # The own counters exist before the modules are loaded, so `@on_load`
   # functions are counted.
+  # The own counters exist before the modules are loaded, so `@on_load`
+  # functions are counted. A module that's loaded (one a compile-time call
+  # loaded while the project compiled) is deleted and purged first, as an
+  # `@on_load` function can refuse to load while another instance is
+  # current: a NIF library without an upgrade callback does.
   defp load(instrumented) do
     for {module, _beam, _binary, table} <- instrumented do
       Cover.Collect.reset_own(module, table, true)
+      :code.purge(module)
+      :code.delete(module)
       :code.purge(module)
     end
 

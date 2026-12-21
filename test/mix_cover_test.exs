@@ -27,9 +27,9 @@ defmodule Mix.Tasks.CoverTest.Project do
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
     assert report =~ ~r"^File generated from (\w:)?/.*/lib/sample.ex by COVER"
 
-    # The literal bodies (:positive, :never) are counted on the line of the
-    # `if` and `def` that hold them.
-    assert source_lines(report, 1..13) == [
+    # The `if`'s literal body (:positive) is counted on the `if`'s line, and
+    # unused/0's (:never) on its own line.
+    assert source_lines(report, 1..14) == [
              "        |  defmodule Sample do",
              "        |    def classify(x) do",
              "     2..|      if x > 0 do",
@@ -42,7 +42,8 @@ defmodule Mix.Tasks.CoverTest.Project do
              "     1..|    defp negative(0), do: :zero",
              "     0..|    defp negative(_), do: :negative",
              "        |  ",
-             "     0..|    def unused do"
+             "        |    def unused do",
+             "     0..|      :never"
            ]
 
     # The modules are instrumented in memory, and the beams Mix compiled in
@@ -290,7 +291,7 @@ defmodule Mix.Tasks.CoverTest.Project do
                "lines 70.00% (7/10), branches 75.00% (3/4)",
              "lib/sample.ex:10: partial:   defp negative(0), do: :zero  # def: (0)=1 (_)=0",
              "lib/sample.ex:11: uncovered:   defp negative(_), do: :negative",
-             "lib/sample.ex:13: uncovered:   def unused do",
+             "lib/sample.ex:14: uncovered:     :never",
              "lib/sample.ex:22: uncovered: defimpl Sample.Size, for: List do"
            ]
 
@@ -546,6 +547,82 @@ defmodule Mix.Tasks.CoverTest.PathDependency do
   end
 end
 
+defmodule Mix.Tasks.CoverTest.Unloaded do
+  use Cover.MixCase, async: true
+
+  test "reports a module a test unloaded with zero counts" do
+    dir = copy_project()
+    File.write!(Path.join(dir, "lib/gone.ex"), "defmodule Gone, do: def(hello, do: :world)\n")
+
+    File.write!(Path.join(dir, "test/gone_tests.exs"), """
+    defmodule GoneTest do
+      use ExUnit.Case
+
+      test "unloads Gone" do
+        assert Gone.hello() == :world
+        :code.purge(Gone)
+        true = :code.delete(Gone)
+        :code.purge(Gone)
+        refute :erlang.module_loaded(Gone)
+      end
+    end
+    """)
+
+    {output, status} = mix(dir, ["cover", "test/gone_tests.exs"])
+    assert status == 0, output
+    refute output =~ "* Gone ("
+    %{source: source, files: files} = etf_modules(dir)[Gone]
+    assert Path.basename(source) == "gone.ex"
+    assert files == %{source => %{1 => 0}}
+  end
+end
+
+defmodule Mix.Tasks.CoverTest.LoadedWhileCompiling do
+  use Cover.MixCase, async: true
+
+  test "instruments a module loaded while compiling whose @on_load refuses an upgrade" do
+    # UsesExclusive calls Exclusive while it compiles, which loads it in the
+    # VM that runs the tests. Exclusive's @on_load fails while another
+    # instance of it is current, as a NIF library without an upgrade
+    # callback does.
+    dir = copy_project()
+
+    File.write!(Path.join(dir, "lib/exclusive.ex"), """
+    defmodule Exclusive do
+      @on_load :init
+
+      def init do
+        if :erlang.module_loaded(__MODULE__), do: :refused, else: :ok
+      end
+
+      def value(x) do
+        x + 1
+      end
+    end
+    """)
+
+    File.write!(Path.join(dir, "lib/uses_exclusive.ex"), """
+    defmodule UsesExclusive do
+      @two Exclusive.value(1)
+      def two, do: @two
+    end
+    """)
+
+    File.write!(Path.join(dir, "test/exclusive_tests.exs"), """
+    defmodule ExclusiveTest do
+      use ExUnit.Case
+      test "calls Exclusive", do: assert(Exclusive.value(2) == 3)
+    end
+    """)
+
+    {output, status} = mix(dir, ["cover", "test/exclusive_tests.exs"])
+    assert status == 0, output
+    %{source: source, files: files} = etf_modules(dir)[Exclusive]
+    assert Path.basename(source) == "exclusive.ex"
+    assert files == %{source => %{5 => 1, 9 => 1}}
+  end
+end
+
 defmodule Mix.Tasks.CoverTest.PlainBuildOnCodePath do
   use Cover.MixCase, async: true
 
@@ -672,7 +749,7 @@ defmodule Mix.Tasks.CoverTest.Partitions do
     assert uncovered |> String.split("\n") |> Enum.filter(&(&1 =~ ~r/^lib\/sample.ex/)) == [
              "lib/sample.ex: 2 uncovered lines, 0 partial branches, " <>
                "lines 80.00% (8/10), branches 100.00% (4/4)",
-             "lib/sample.ex:13: uncovered:   def unused do",
+             "lib/sample.ex:14: uncovered:     :never",
              "lib/sample.ex:22: uncovered: defimpl Sample.Size, for: List do"
            ]
 
@@ -891,28 +968,11 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
   defp assert_compile_time_counts(dir) do
     # Sample.UsesMacros expands double/1 twice and triple/1 once. Before
     # Elixir 1.20, a `quote` expands to a tuple without a line, which is
-    # counted on its clause's line, and 1.18 and 1.19 also give the call
-    # inside it the `quote`'s line.
-    assert source_lines(report(dir, Sample.Macros), 2..3) ==
-             (cond do
-                Version.match?(System.version(), ">= 1.20.0") ->
-                  [
-                    "        |    defmacro double(x) do",
-                    "     2..|      quote do: unquote(x) * 2"
-                  ]
-
-                Version.match?(System.version(), ">= 1.18.0") ->
-                  [
-                    "     2..|    defmacro double(x) do",
-                    "     2..|      quote do: unquote(x) * 2"
-                  ]
-
-                true ->
-                  [
-                    "     2..|    defmacro double(x) do",
-                    "        |      quote do: unquote(x) * 2"
-                  ]
-              end)
+    # counted on the line its written body starts on.
+    assert source_lines(report(dir, Sample.Macros), 2..3) == [
+             "        |    defmacro double(x) do",
+             "     2..|      quote do: unquote(x) * 2"
+           ]
 
     if Cover.TestHelpers.instrument_option?() do
       # Elixir's instrument_local/2 hook counts the expansion of triple/1 in
@@ -1064,8 +1124,8 @@ defmodule Mix.Tasks.CoverTest.Umbrella do
              "     1..|      x * 2",
              "        |    end",
              "        |  ",
-             "     0..|    def unused do",
-             "        |      :unused"
+             "        |    def unused do",
+             "     0..|      :unused"
            ]
 
     report = File.read!(Path.join(dir, "cover/Elixir.Alpha.Shape.txt"))

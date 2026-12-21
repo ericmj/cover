@@ -30,10 +30,9 @@ defmodule Cover.Transform do
 
     * `files` is a tuple of source paths, the module's own file first
     * element `id` of the tuple `probes` is `{:line, file_index, line}` for a
-      line probe counted by the VM, `{:line, file_index, line, k}` for one
-      counted by index `k` of the module's own counters, `{:branch, :native}`
-      for a branch probe counted by the VM and `{:branch, k}` for one counted
-      by index `k` of the module's own counters. Line probes come first.
+      line probe, `{:branch, :native}` for a branch probe counted by the VM
+      and `{:branch, k}` for one counted by index `k` of the module's own
+      counters. Line probes come first.
     * `points` is a list of `{file_index, line, column, construct, arms}`,
       where each arm is `{label, line, column, source}` and `source` is
       `{:probe, id}` or `{:derived, reach_id, [id]}`
@@ -51,12 +50,10 @@ defmodule Cover.Transform do
   @doc """
   Whether a module's branch probe can be counted by the VM: only in
   `line_counters` mode, and only when no earlier probe of the module has the
-  same line number. With COVER_OWN_COUNTERS=true, every probe of an Elixir
-  module, line probes too, counts with the module's own counters (`:own`).
+  same line number.
   """
   def native_branches do
     cond do
-      System.get_env("COVER_OWN_COUNTERS") == "true" -> :own
       :code.get_coverage_mode() != :line_counters -> :none
       true -> :unique_lines
     end
@@ -265,14 +262,12 @@ defmodule Cover.Transform do
   the counts of Cover.Local (locals/2).
 
   Returns `{:ok, module, binary, table}` or `:skip` when the module isn't
-  instrumented (no Elixir debug info, its file excluded, or it already has
-  a probe table).
+  instrumented (no Elixir debug info or its file excluded).
   """
   def elixir_beam(beam, included, compile_time? \\ false) do
     with {:ok, {module, [debug_info: {:debug_info_v1, backend, {:elixir_v1, map, specs}}]}} <-
            :beam_lib.chunks(beam, [:debug_info]),
-         %{file: file, definitions: definitions, attributes: attributes} = map,
-         false <- Keyword.has_key?(attributes, @attribute),
+         %{file: file, definitions: definitions} = map,
          true <- included.(file) do
       # Elixir drops unreachable private functions from the forms, so they
       # get no probes and their lines are not executable.
@@ -418,10 +413,7 @@ defmodule Cover.Transform do
   defp instrument_erlang(forms, file, included) do
     [module] = for {:attribute, _, :module, module} <- forms, do: module
     {forms, probes, branches} = Cover.Erlang.forms(forms, included)
-
-    # Line probes of Erlang modules are executable_line forms.
-    native = with :own <- native_branches(), do: :none
-    {table, markers} = table(file, probes, branches, native)
+    {table, markers} = table(file, probes, branches, native_branches())
 
     {_version, _files, _probes, _points, own_count, hash} = table
     Cover.Collect.reset_own(module, %{own_count: own_count, hash: hash}, false)
@@ -543,25 +535,17 @@ defmodule Cover.Transform do
     index = files |> Enum.with_index(1) |> Map.new()
     offset = length(probes)
 
-    line_entries =
-      for {id, file, line} <- probes do
-        if native == :own,
-          do: {:line, Map.fetch!(index, file), line, id},
-          else: {:line, Map.fetch!(index, file), line}
-      end
+    line_entries = for {_id, file, line} <- probes, do: {:line, Map.fetch!(index, file), line}
 
     line_markers =
-      for {id, file, line} <- probes, into: %{} do
-        counter = if native == :own, do: {:own, id}, else: {:native, id}
-        {{:hit, id}, {counter, "#{file}:#{line}"}}
-      end
+      for {id, file, line} <- probes,
+          into: %{},
+          do: {{:hit, id}, {{:native, id}, "#{file}:#{line}"}}
 
     taken = MapSet.new(probes, fn {_id, _file, line} -> line end)
-    first_own = if native == :own, do: offset, else: 0
 
     {branch_entries, {branch_markers, _taken, own_count}} =
-      Enum.map_reduce(branch_probes, {%{}, taken, first_own}, fn {id, line},
-                                                                 {markers, taken, own} ->
+      Enum.map_reduce(branch_probes, {%{}, taken, 0}, fn {id, line}, {markers, taken, own} ->
         where = "#{file}:#{line}"
 
         if native == :unique_lines and line not in taken do
