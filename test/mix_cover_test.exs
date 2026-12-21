@@ -933,6 +933,15 @@ defmodule Mix.Tasks.CoverTest.CompileTime do
     assert_compile_time_counts(dir)
   end
 
+  test "counts the calls made while compiling when the VM compiled the project first" do
+    dir = copy_project()
+    add_local_expansion(dir)
+    args = ["do", "compile", "+", "cover", "--compile-time", "--exclude", "fail"]
+    {output, status} = mix(dir, args, env: [{"MIX_ENV", "test"}])
+    assert status == 0, output
+    assert_compile_time_counts(dir)
+  end
+
   test "counts the calls made while compiling with a test alias that compiles first" do
     dir = copy_project()
     add_local_expansion(dir)

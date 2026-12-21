@@ -1,6 +1,10 @@
 defmodule Mix.Tasks.Cover do
   use Mix.Task
 
+  # Mix.Task.Compiler.reenable/0 exists since Elixir 1.19. Only Elixir
+  # versions with the `:coverage` compiler option call it.
+  @compile {:no_warn_undefined, {Mix.Task.Compiler, :reenable, 0}}
+
   @shortdoc "Runs the tests with Cover's line and branch coverage"
 
   @moduledoc """
@@ -165,6 +169,9 @@ defmodule Mix.Tasks.Cover do
     })
 
     try do
+      # A task that ran before in this VM (`mix do compile + cover`) compiled
+      # the project already, and Mix would skip `compile`.
+      Mix.Task.Compiler.reenable()
       Mix.Task.run("compile", ["--cover", "--force"])
       run_test(config, ["--force" | args])
     after
