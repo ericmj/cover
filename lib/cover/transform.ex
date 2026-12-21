@@ -8,14 +8,13 @@ defmodule Cover.Transform do
   # debug info in their beams and loads them (elixir_beam/3, erlang_beam/2).
   #
   # `mix cover --compile-time` also counts the code that runs while the
-  # project compiles. On Elixir versions with the `:instrument` compiler
-  # option, instrument/2 and instrument_local/2 give the definitions probes
-  # that are calls to Cover.Local, whose counters outlive the compiled
-  # module, and the modules are then instrumented from their beams as
-  # without the flag, with the counts of Cover.Local mapped onto their probe
-  # tables (locals/2). On older versions the `cover_transform` parse
-  # transform runs transform/3 while modules compile, and Erlang modules'
-  # beams are instrumented on disk (erlang_beams/1).
+  # project compiles. On Elixir versions that run the Erlang compiler's
+  # `line_coverage` pass, the project compiles with that option, and the
+  # modules are then instrumented from their beams as without the flag, with
+  # the line counts of the compiled modules added (Cover.Load). On older
+  # versions the `cover_transform` parse transform runs transform/3 while
+  # modules compile, and Erlang modules' beams are instrumented on disk
+  # (erlang_beams/1).
 
   @compile {:no_warn_undefined, :cover_transform}
 
@@ -147,111 +146,6 @@ defmodule Cover.Transform do
 
   defp trim(path), do: path |> Path.expand() |> String.trim_trailing("/")
 
-  @doc """
-  The `:instrument` compiler hook of `mix cover --compile-time`. `config` is
-  `%{root: root, excludes: dirs}`, the arguments of included/2.
-
-  Each definition Elixir compiles into the module gets probes that count on
-  the counters of Cover.Local, as instrument_local/2 does, so the calls made
-  while the project compiles are counted outside the module. Elixir leaves
-  private macros and unreachable private functions out of the module, so
-  they only get probes through instrument_local/2.
-  """
-  def instrument(%{module: module, file: file, definitions: definitions} = map, config) do
-    included = included(config.root, config.excludes)
-
-    if included.(file) do
-      unreachable = Map.get(map, :unreachable, [])
-      include? = fn _tuple, file -> included.(file) end
-
-      definitions =
-        for {tuple, kind, meta, clauses} = definition <- definitions do
-          if kind == :defmacrop or tuple in unreachable do
-            definition
-          else
-            {tuple, kind, meta,
-             Cover.Local.instrument(module, file, kind, tuple, clauses, include?)}
-          end
-        end
-
-      %{map | definitions: definitions}
-    else
-      map
-    end
-  end
-
-  @doc """
-  The `:instrument` hook for a definition Elixir evaluates while its module
-  compiles (see `Cover.Local`), returning its clauses.
-  """
-  def instrument_local(
-        %{module: module, file: file, definitions: [{tuple, kind, _meta, clauses}]},
-        config
-      ) do
-    included = included(config.root, config.excludes)
-
-    if included.(file) do
-      include? = fn _tuple, file -> included.(file) end
-      Cover.Local.instrument(module, file, kind, tuple, clauses, include?)
-    else
-      clauses
-    end
-  end
-
-  @doc """
-  Maps the counters Cover.Local registered for a module (Cover.Local.take/1)
-  onto its probe table (a map, see Cover.Collect.table_map/1): a line probe
-  onto the table's line with the same file and line, a branch point onto
-  the table's point with the same position, construct and arms. Lines and
-  points the table doesn't have (the clauses were overridden after they
-  were evaluated) are dropped.
-
-  Returns `[{key, lines, arms}]`, where `lines` is
-  `[{index, file_index, line}]`: counter `index` adds to the line, and
-  `arms` is `[{point_index, arm_index, source}]`: `source`, as an arm's
-  source with counter indexes, adds to arm `arm_index` of point
-  `point_index` in the table's points.
-  """
-  def locals(%{files: files, probes: probes, points: points}, registered) do
-    index = files |> Tuple.to_list() |> Enum.with_index(1) |> Map.new()
-
-    lines =
-      for probe <- Tuple.to_list(probes),
-          elem(probe, 0) == :line,
-          into: MapSet.new(),
-          do: {elem(probe, 1), elem(probe, 2)}
-
-    point_index =
-      points
-      |> Enum.with_index(1)
-      |> Enum.reverse()
-      |> Map.new(fn {{file_index, line, column, construct, arms}, i} ->
-        {{file_index, line, column, construct, arm_positions(arms)}, i}
-      end)
-
-    registered
-    |> Enum.map(fn {key, local_lines, local_points} ->
-      line_targets =
-        for {id, file, line} <- local_lines,
-            file_index = Map.get(index, file),
-            MapSet.member?(lines, {file_index, line}),
-            do: {id, file_index, line}
-
-      arm_targets =
-        for {file, line, column, construct, arms} <- local_points,
-            point = {Map.get(index, file), line, column, construct, arm_positions(arms)},
-            i = Map.get(point_index, point),
-            {{_label, _line, _column, source}, arm_index} <- Enum.with_index(arms, 1),
-            do: {i, arm_index, source}
-
-      {key, line_targets, arm_targets}
-    end)
-    |> Enum.reject(&match?({_key, [], []}, &1))
-  end
-
-  defp arm_positions(arms),
-    do: for({label, line, column, _source} <- arms, do: {label, line, column})
-
   defp under?(file, dir), do: String.starts_with?(file, dir <> "/")
 
   @doc """
@@ -260,9 +154,7 @@ defmodule Cover.Transform do
   its definitions must pass `included`. The instrumented module is compiled
   in memory, without debug info, docs or the other chunks of `beam`.
 
-  With `compile_time?`, macros get probes. Elixir leaves private macros out
-  of the compiled module, so their probes are only in the probe table, for
-  the counts of Cover.Local (locals/2).
+  With `compile_time?`, public macros get probes.
 
   Returns `{:ok, module, binary, table}` or `:skip` when the module isn't
   instrumented (no Elixir debug info, its file excluded, or it already has
@@ -278,15 +170,8 @@ defmodule Cover.Transform do
       # get no probes and their lines are not executable.
       unreachable = Map.get(map, :unreachable, [])
 
-      {instrumented, macros} =
-        if compile_time? do
-          private = for {tuple, :defmacrop, _, _} <- definitions, do: tuple
-          {unreachable -- private, [:defmacro, :defmacrop]}
-        else
-          {unreachable, []}
-        end
-
-      include? = fn tuple, file -> tuple not in instrumented and included.(file) end
+      macros = if compile_time?, do: [:defmacro], else: []
+      include? = fn tuple, file -> tuple not in unreachable and included.(file) end
 
       {definitions, probes, branches} =
         Cover.Instrument.definitions(definitions, file, include?, macros)
@@ -309,12 +194,17 @@ defmodule Cover.Transform do
       forms = add_hit_function(forms, module, table)
 
       # The options elixir_erl compiles with, from the module's @compile
-      # attributes, without debug info. Elixir checked the code already,
-      # and skips erl_lint too.
+      # attributes, without debug info, and without `line_coverage`
+      # (`mix cover --compile-time`), whose probes would count next to the
+      # module's own. Elixir checked the code already, and skips erl_lint
+      # too.
       options =
         [:binary, :return_errors, :no_spawn_compiler_process, :no_lint, :no_auto_import] ++
           [{:source, String.to_charlist(file)}] ++
-          Enum.reject(map.compile_opts, &(match?({:debug_info, _}, &1) or &1 == :debug_info))
+          Enum.reject(
+            map.compile_opts,
+            &(match?({:debug_info, _}, &1) or &1 in [:debug_info, :line_coverage])
+          )
 
       case :compile.noenv_forms(forms, options) do
         {:ok, ^module, binary} ->

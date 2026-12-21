@@ -17,12 +17,11 @@ defmodule Cover.Load do
   modules erlang/4 loaded), which keeps its code and its counts.
 
   With `compile_time: true` (`mix cover --compile-time` on Elixir versions
-  with the `:instrument` compiler option), macros get probes, and the
-  counters of Cover.Local that counted a module's definitions while the
-  project compiled are mapped onto the module's probe table
-  (Cover.Transform.locals/2), for Cover.Collect to add their counts. With
-  `reset: true` (the default), the counts of the modules that stay loaded
-  and of Cover.Local are set to zero.
+  that run the Erlang compiler's `line_coverage` pass), macros get probes,
+  and the line counts the compiled modules had while the project compiled
+  are kept for Cover.Collect to add to their lines. With `reset: true` (the
+  default), those counts and the counts of the modules that stay loaded are
+  set to zero.
 
   The result for each beam is kept in `cache_dir` under the MD5 of the
   beam's contents, Cover's own modules, `mode`, `root`, `excludes` and
@@ -49,26 +48,36 @@ defmodule Cover.Load do
       Cover.Collect.reset_own(module, table, reset?)
     end
 
-    load(instrumented)
-    tables = Map.new(kept ++ instrumented, fn {module, _, _, table} -> {module, table} end)
-    Cover.Collect.put_tables(tables)
-
-    locals =
-      if compile_time? do
-        for {module, table} <- tables,
-            locals = Cover.Transform.locals(table, Cover.Local.take(module)),
-            locals != [],
+    # The compiled modules were loaded in `mode` while the project compiled,
+    # with the `executable_line` instructions of the Erlang compiler's
+    # `line_coverage` option, so their counts are read before the
+    # instrumented modules replace them.
+    compile_counts =
+      if compile_time? and not reset? do
+        for {module, _beam, _binary, _table} <- instrumented,
+            counts = compile_counts(module),
+            counts != [],
             into: %{},
-            do: {module, locals}
+            do: {module, counts}
       else
         %{}
       end
 
-    if reset? do
-      for {_module, locals} <- locals, {key, _lines, _arms} <- locals, do: Cover.Local.reset(key)
-    end
+    load(instrumented)
+    tables = Map.new(kept ++ instrumented, fn {module, _, _, table} -> {module, table} end)
+    Cover.Collect.put_tables(tables)
+    Cover.Collect.put_compile_counts(compile_counts)
+  end
 
-    Cover.Collect.put_locals(locals)
+  defp compile_counts(module) do
+    if :erlang.module_loaded(module) and
+         :code.get_coverage_mode(module) in [:line_counters, :line] do
+      for {line, count} <- :code.get_coverage(:line, module), count not in [0, false] do
+        {line, if(count == true, do: 1, else: count)}
+      end
+    else
+      []
+    end
   end
 
   @doc """
@@ -105,7 +114,8 @@ defmodule Cover.Load do
     end
   end
 
-  defp set_mode!(mode) do
+  @doc false
+  def set_mode!(mode) do
     if :code.set_coverage_mode(mode) == :not_supported do
       Mix.raise("Cover needs a runtime system with coverage support (the JIT)")
     end

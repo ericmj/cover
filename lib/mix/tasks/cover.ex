@@ -24,15 +24,15 @@ defmodule Mix.Tasks.Cover do
   outside the build directory and the directories of dependencies, and
   isn't an `.exs` file.
 
-  With `--compile-time` on Elixir versions with the `:instrument` compiler
-  option, the task runs `mix test --cover --force` in the same VM, and
-  Cover gives the project's `:elixirc_options` the option: every definition
-  of the project's modules counts the calls made while the project compiles
-  with counters of Cover's own (`:counters`), outside the compiled modules.
-  When the tests start, Cover instruments the compiled modules from their
-  beams as without the flag and adds those counts to their lines and arms,
-  so the tests run code the VM counts natively. On older versions, the
-  tests run in a child OS process with:
+  With `--compile-time` on Elixir versions that run the Erlang compiler's
+  `line_coverage` pass, the task runs `mix test --cover --force` in the
+  same VM, and Cover gives the project's `:elixirc_options`
+  `erlc_options: [:line_coverage]`: the VM counts the lines of the
+  project's modules that run while the project compiles. When the tests
+  start, Cover instruments the compiled modules from their beams as without
+  the flag and adds those counts to their lines, so the tests run code the
+  VM counts natively. Branch arms count only what runs during the tests. On
+  older versions, the tests run in a child OS process with:
 
     * `MIX_BUILD_PATH` set to `_build/test/cover`, so instrumented beams never
       mix with the ones in `_build/test/lib`
@@ -90,14 +90,11 @@ defmodule Mix.Tasks.Cover do
   off also recompiles them.
 
   A macro expanded in the module that defines it runs from that module's
-  definitions in memory, not from the compiled module. On Elixir versions
-  with the `:instrument` compiler option, Cover instruments those
-  definitions too: a macro expanded in its own module and the local
-  functions it calls add their counts to the module's lines and arms, and
-  `defmacrop` gets probes that count its expansions. On older versions,
-  that expansion and the local functions it calls aren't counted, a public
-  macro used both in its own module and in others counts only the
-  expansions in other modules, and `defmacrop` gets no probes.
+  definitions in memory, not from the compiled module, so that expansion
+  and the local functions it calls aren't counted. A public macro used both
+  in its own module and in others counts only the expansions in other
+  modules. `defmacrop` can only be expanded in its own module and gets no
+  probes.
 
   Calls to the project's Erlang modules while the Elixir files compile are
   counted, except in an umbrella's children, whose Erlang modules are
@@ -142,13 +139,13 @@ defmodule Mix.Tasks.Cover do
 
     cond do
       not compile_time? -> run_test(config, args)
-      :instrument in Code.available_compiler_options() -> run_compile_time(config, args)
+      Cover.line_coverage?() -> run_compile_time(config, args)
       true -> run_child(config, args)
     end
   end
 
   # `mix test --cover --force` in this VM. Cover.elixirc_options/1 reads
-  # COVER_COMPILE_TIME and gives the project the `:instrument` hook, and
+  # COVER_COMPILE_TIME and gives the project `erlc_options: [:line_coverage]`, and
   # Cover.start/2 reads both variables. `--force` compiles the project's own
   # apps on every run.
   #

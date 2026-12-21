@@ -12,9 +12,10 @@ defmodule Cover.TestHelpers do
   # test/mix_cover_test.exs covers the environment variable path end to end.
 
   @doc """
-  Whether the running Elixir has the `:instrument` compiler option.
+  Whether the running Elixir runs the Erlang compiler's `line_coverage`
+  pass, so `mix cover --compile-time` compiles in the VM that runs the tests.
   """
-  def instrument_option?, do: :instrument in Code.available_compiler_options()
+  def line_coverage?, do: Cover.line_coverage?()
 
   @doc """
   Compiles `cover_transform` from priv into a temporary directory, loads it

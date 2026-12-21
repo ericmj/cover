@@ -124,15 +124,14 @@ aren't counted, and macros get no probes, so their lines aren't executable.
 mix cover --compile-time
 ```
 
-On Elixir versions with the `:instrument` compiler option, `mix cover`
-then runs `mix test --cover --force` and gives the project's
-`:elixirc_options` Cover's hook: every definition of the project's modules
-counts the calls made while the project compiles with counters of Cover's
-own, outside the compiled modules. When the tests start, Cover instruments
-the compiled modules from their beams as without the flag and adds those
-counts to their lines and arms, so the tests run code the VM counts
-natively. Macros, `defmacrop` included, get probes, and a macro expanded
-in its own module and the local functions it calls are counted too.
+On Elixir versions that run the Erlang compiler's `line_coverage` pass for
+`erlc_options`, `mix cover` then runs `mix test --cover --force` and gives
+the project's `:elixirc_options` `erlc_options: [:line_coverage]`: the VM
+counts the lines of the project's modules that run while the project
+compiles. When the tests start, Cover instruments the compiled modules from
+their beams as without the flag and adds those counts to their lines, so
+the tests run code the VM counts natively. Public macros (`defmacro`) get
+probes. Branch arms count only what runs during the tests.
 
 On older versions, `mix cover` runs the tests in a child VM that compiles
 the project with a parse transform into `_build/test/cover`. Public macros
@@ -147,9 +146,8 @@ compile in another OS process, such as a `test` alias that builds an escript wit
 `Mix.shell().cmd("mix escript.build", ...)`, counts in that process, and its
 counts are lost; the child VM then finds nothing left to compile.
 
-On those versions, a macro expanded in the module that defines it runs
-from that module's definitions in memory, not from the instrumented
-module, so that expansion
+A macro expanded in the module that defines it runs from that module's
+definitions in memory, not from compiled code, so that expansion
 and the local functions it calls aren't counted. A public macro used both
 in its own module and in others counts only the expansions in other
 modules. `defmacrop` can only be expanded in its own module and gets no

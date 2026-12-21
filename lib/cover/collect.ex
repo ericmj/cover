@@ -131,11 +131,11 @@ defmodule Cover.Collect do
   def put_tables(tables), do: :persistent_term.put({Cover, :tables}, tables)
 
   @doc """
-  Keeps the counters of Cover.Local mapped onto each module's probe table
-  (Cover.Transform.locals/2), as `%{module => locals}`, whose counts
-  results/2 adds to the module's lines and arms.
+  Keeps the line counts each module's compiled code had when the tests
+  started (`mix cover --compile-time`), as `%{module => [{line, count}]}`,
+  which results/2 adds to the module's lines.
   """
-  def put_locals(locals), do: :persistent_term.put({Cover, :locals}, locals)
+  def put_compile_counts(counts), do: :persistent_term.put({Cover, :compile_counts}, counts)
 
   defp stored_table(module, beam) do
     case :persistent_term.get({Cover, :tables}, %{}) do
@@ -173,8 +173,8 @@ defmodule Cover.Collect do
         else: beam_table(beam)
 
     with {:ok, table} <- table do
-      locals = Map.get(:persistent_term.get({Cover, :locals}, %{}), module, [])
-      {:ok, Map.put(table, :locals, locals)}
+      counts = Map.get(:persistent_term.get({Cover, :compile_counts}, %{}), module, [])
+      {:ok, Map.put(table, :compile_counts, counts)}
     end
   end
 
@@ -224,7 +224,7 @@ defmodule Cover.Collect do
 
   defp results(module, table) do
     coverage = coverage(:erlang.module_loaded(module) and :code.get_coverage_mode(module), module)
-    table_results(table, coverage, own_counts(module, table), local_counts(table))
+    table_results(table, coverage, own_counts(module, table))
   end
 
   defp coverage(:line_counters, module),
@@ -232,14 +232,6 @@ defmodule Cover.Collect do
 
   defp coverage(:line, module), do: {:line, :code.get_coverage(:line, module)}
   defp coverage(_not_loaded, _module), do: :not_loaded
-
-  # The counts of the module's local counters by key, without the keys
-  # whose counters aren't in this VM.
-  defp local_counts(%{locals: locals}) do
-    for {key, _lines, _arms} <- locals, counts = Cover.Local.counts(key), into: %{} do
-      {key, counts}
-    end
-  end
 
   # The own counters, or zeros when Cover.start/2 didn't create them.
   defp own_counts(module, %{own_count: count, hash: hash}) do
@@ -252,12 +244,9 @@ defmodule Cover.Collect do
   @doc false
   # The results of a probe table, from what code:get_coverage/2 returned for
   # the module in its coverage mode (or `:not_loaded`) and the values of its
-  # own counters in index order, and the counts of its local counters by key
-  # (Cover.Local.counts/1), added to the lines and arms `locals` maps them
-  # to.
-  def table_results(table, coverage, own, local \\ %{})
-
-  def table_results(%{files: files, probes: probes, points: points} = table, coverage, own, local) do
+  # own counters in index order. The table's compile-time line counts are
+  # added to the lines of its source file that have probes.
+  def table_results(%{files: files, probes: probes, points: points} = table, coverage, own) do
     {native_count, add} = counter(coverage)
     own = List.to_tuple(own)
 
@@ -272,9 +261,9 @@ defmodule Cover.Collect do
 
     empty = files |> Tuple.to_list() |> Map.new(&{&1, %{}})
 
-    # `counts: false` reports covered or not, also for arms and local counts.
+    # `counts: false` reports covered or not, also for arms and compile-time
+    # counts.
     cap = if match?({:line, _}, coverage), do: &min(&1, 1), else: & &1
-    {local_lines, local_arms} = local_targets(Map.get(table, :locals, []), local)
 
     lines =
       probes
@@ -291,27 +280,30 @@ defmodule Cover.Collect do
           acc
       end)
 
+    source = elem(files, 0)
+
     lines =
-      Enum.reduce(local_lines, lines, fn {{file_index, line}, count}, acc ->
-        update_in(acc, [elem(files, file_index - 1), line], &add.(&1, cap.(count)))
+      Enum.reduce(Map.get(table, :compile_counts, []), lines, fn {line, count}, acc ->
+        case acc do
+          %{^source => %{^line => _}} -> update_in(acc, [source, line], &add.(&1, cap.(count)))
+          %{} -> acc
+        end
       end)
 
     empty = files |> Tuple.to_list() |> Map.new(&{&1, []})
 
     branches =
       points
-      |> Enum.with_index(1)
       |> Enum.reverse()
-      |> Enum.reduce(empty, fn {{file_index, line, column, construct, arms}, point_index}, acc ->
+      |> Enum.reduce(empty, fn {file_index, line, column, construct, arms}, acc ->
         arms =
-          for {{label, arm_line, arm_column, source}, arm_index} <- Enum.with_index(arms, 1) do
+          for {label, arm_line, arm_column, source} <- arms do
             count =
               case source do
                 {:probe, id} -> probe_count.(id)
                 {:derived, reach, ids} -> derived(probe_count, reach, ids)
               end
 
-            count = count + Map.get(local_arms, {point_index, arm_index}, 0)
             %{label: label, line: arm_line, column: arm_column, count: cap.(count)}
           end
 
@@ -320,38 +312,6 @@ defmodule Cover.Collect do
       end)
 
     %{source: elem(files, 0), files: lines, branches: branches}
-  end
-
-  # The counts of the local counters summed by `{file_index, line}` and by
-  # `{point_index, arm_index}`.
-  defp local_targets(locals, local) do
-    Enum.reduce(locals, {%{}, %{}}, fn {key, lines, arms}, {line_acc, arm_acc} ->
-      case local do
-        %{^key => counts} ->
-          count = fn index -> elem(counts, index - 1) end
-
-          line_acc =
-            Enum.reduce(lines, line_acc, fn {index, file_index, line}, acc ->
-              Map.update(acc, {file_index, line}, count.(index), &(&1 + count.(index)))
-            end)
-
-          arm_acc =
-            Enum.reduce(arms, arm_acc, fn {point_index, arm_index, source}, acc ->
-              arm_count =
-                case source do
-                  {:probe, index} -> count.(index)
-                  {:derived, reach, indexes} -> derived(count, reach, indexes)
-                end
-
-              Map.update(acc, {point_index, arm_index}, arm_count, &(&1 + arm_count))
-            end)
-
-          {line_acc, arm_acc}
-
-        %{} ->
-          {line_acc, arm_acc}
-      end
-    end)
   end
 
   # Counters are read one after the other while processes that outlive the

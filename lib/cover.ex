@@ -22,15 +22,16 @@ defmodule Cover do
   """
 
   @doc false
-  # Called by `mix test --cover` before compiling, on Elixir versions with the
-  # `:instrument` compiler option. Mix merges the options it returns into the
-  # project's `:elixirc_options`, so the project recompiles when they change.
+  # Called by `mix test --cover` before compiling. Mix merges the options it
+  # returns into the project's `:elixirc_options`, so the project recompiles
+  # when they change.
   #
-  # `mix cover --compile-time` sets COVER_COMPILE_TIME. The hook then counts
-  # the code that runs while the project compiles with the counters of
-  # Cover.Local, and start/2 instruments the compiled modules as without the
-  # flag and adds those counts. Without the flag, the modules compile as
-  # they would without Cover.
+  # `mix cover --compile-time` sets COVER_COMPILE_TIME. The project's Elixir
+  # modules are then compiled with the Erlang compiler's `line_coverage`
+  # option and loaded in a coverage mode, so the VM counts the code that runs
+  # while the project compiles, and start/2 instruments the compiled modules
+  # as without the flag and adds those counts. Without the flag, the modules
+  # compile as they would without Cover.
   def elixirc_options(opts) do
     if System.get_env("COVER_COMPILE_TIME") == "true" do
       # Mix prunes the code paths of apps a project doesn't list in
@@ -42,8 +43,9 @@ defmodule Cover do
       {root, excludes} = instrumented_files()
       cache = cache_dir()
 
-      # The local counters are kept by this process, which runs the tests.
-      Cover.Local.setup()
+      # The VM counts `executable_line` only in modules loaded once a
+      # coverage mode is set.
+      Cover.Load.set_mode!(mode)
 
       # The project's Erlang modules are instrumented and loaded once Mix
       # compiled them, before it compiles the Elixir files, so the calls
@@ -57,10 +59,47 @@ defmodule Cover do
           result
       end)
 
-      [instrument: {Cover.Transform, %{root: root, excludes: excludes}}]
+      erlc_options = Keyword.get(Mix.Project.config()[:elixirc_options] || [], :erlc_options, [])
+      [erlc_options: Enum.uniq(erlc_options ++ [:line_coverage])]
     else
       []
     end
+  end
+
+  @doc false
+  # Whether Elixir runs the Erlang compiler's `line_coverage` pass on the
+  # modules it compiles with `erlc_options: [:line_coverage]`, so
+  # `mix cover --compile-time` compiles in the VM that runs the tests.
+  def line_coverage? do
+    case :persistent_term.get({__MODULE__, :line_coverage}, nil) do
+      nil ->
+        supported? = line_coverage_check()
+        :persistent_term.put({__MODULE__, :line_coverage}, supported?)
+        supported?
+
+      supported? ->
+        supported?
+    end
+  end
+
+  # Compiles a module with `line_coverage` through Elixir's path from Erlang
+  # forms to Core Erlang, without the options of ERL_COMPILER_OPTIONS (a
+  # parse transform there runs the whole Erlang compiler, which inserts the
+  # instructions on any Elixir version), and looks for an `executable_line`
+  # instruction in it.
+  defp line_coverage_check do
+    forms = [
+      {:attribute, 1, :module, Cover.LineCoverageCheck},
+      {:attribute, 1, :export, [check: 0]},
+      {:function, 1, :check, 0, [{:clause, 1, [], [], [{:atom, 1, :ok}]}]}
+    ]
+
+    {_module, binary} = :elixir_erl_compiler.noenv_forms(forms, "nofile", [:line_coverage])
+    {:beam_file, _, _, _, _, functions} = :beam_disasm.file(binary)
+
+    Enum.any?(functions, fn {:function, _, _, _, code} ->
+      List.keymember?(code, :executable_line, 0)
+    end)
   end
 
   @doc false
@@ -70,10 +109,10 @@ defmodule Cover do
     dependency_dirs = dependency_dirs(Mix.Project.deps_paths(), File.cwd!())
     compile_time? = System.get_env("COVER_COMPILE_TIME") == "true"
 
-    # Without the `:instrument` compiler option, `mix cover --compile-time`
-    # sets COVER_COMPILE_TIME in the child VM whose parse transform
-    # instrumented the modules while they compiled.
-    if compile_time? and :instrument not in Code.available_compiler_options() do
+    # On Elixir versions without the `line_coverage` pass, `mix cover
+    # --compile-time` sets COVER_COMPILE_TIME in the child VM whose parse
+    # transform instrumented the modules while they compiled.
+    if compile_time? and not line_coverage?() do
       start_compiled(compile_path, consolidation_path)
     else
       # Counts from compiling depend on which files this run recompiled, so
