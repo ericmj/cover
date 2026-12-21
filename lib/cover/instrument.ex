@@ -234,6 +234,14 @@ defmodule Cover.Instrument do
 
     if include?.(tuple, file) and not default_clause?(clause) do
       Process.put({__MODULE__, :file}, file)
+      # The lines and columns of a clause from another file (`location: :keep`,
+      # `@file`) aren't positions in that file, so its code isn't looked up
+      # in the source.
+      Process.put(
+        {__MODULE__, :source_file},
+        if(Keyword.has_key?(meta, :file), do: nil, else: file)
+      )
+
       {instrument_def_clause(clause, kind), file}
     else
       {clause, nil}
@@ -1115,13 +1123,11 @@ defmodule Cover.Instrument do
   # which expand to atoms) is counted on: the line its written body starts
   # on, or the clause's line.
   # A clause has the line of its `def` and the column of its head, which
-  # find the written definition of the same kind and arity in its file. A
-  # clause under `location: :keep` or `@file` has the line of its caller.
+  # find the written definition of the same kind and arity in its file.
   defp def_body_line(kind, meta, args, body) do
     first = with {:__block__, _, [first | _]} <- body, do: first
 
     with nil <- start_line(first),
-         false <- Keyword.has_key?(meta, :file),
          {line, column} when line != nil and column != nil <- position(meta),
          %{{^kind, ^line, ^column} => {source_args, source_body}} <- source_index(),
          true <- length(source_args) == length(args) do
@@ -1131,7 +1137,8 @@ defmodule Cover.Instrument do
     end
   end
 
-  # The written code of the current file, parsed at most once per module:
+  # The written code of the current clause's file, parsed at most once per
+  # module, or nothing for a clause from another file:
   #
   #   * `{line, column}` of a `->` gives the clause, as `{head, body}`
   #   * `{kind, line, column}` of a `def`, `defp` or `defmacro` with a `do`
@@ -1143,7 +1150,7 @@ defmodule Cover.Instrument do
   # so a literal body has a line. Only Elixir source files are parsed:
   # templates compile from another syntax.
   defp source_index do
-    file = Process.get({__MODULE__, :file})
+    file = Process.get({__MODULE__, :source_file})
     sources = Process.get({__MODULE__, :sources})
 
     case sources do

@@ -160,6 +160,37 @@ defmodule Cover.InstrumentTest do
       """)
     end
 
+    test "a -> clause under @file isn't looked up in the other file" do
+      # The `->` below is at line 5, column 7 of the module's own file. The
+      # other file has a `->` with one pattern at the same position, whose
+      # body starts on line 9.
+      other_file = unit_path("other.ex")
+      File.mkdir_p!(Path.dirname(other_file))
+
+      File.write!(other_file, """
+      case y do
+      #
+      #
+      #
+          2 ->
+      #
+      #
+      #
+            :two
+      end
+      """)
+
+      assert_probes("""
+      @file #{inspect(other_file)}
+      def g(x) do
+        case x do # probe
+          1 -> # probe
+            :one
+        end
+      end
+      """)
+    end
+
     test "a statement doesn't start before its clause's line" do
       # Phoenix generates each route's clause with `quote line:` and a map
       # without a line, which gets the line of `defmodule`.
