@@ -23,9 +23,11 @@ defmodule Cover.Instrument do
   # probe in an earlier branch may have counted (a pipeline stage inside an
   # `&&` operand, on the line of the next `&&`), the earlier probe is removed,
   # so the line isn't counted twice in one evaluation. Literal bodies carry no
-  # metadata, so the literal body of a `->` clause or of a `def` clause is
-  # counted on the line its body starts on in the source (see "Source"
-  # below), and other literal bodies on the enclosing clause's line.
+  # metadata, so the literal body of a `->` clause, of a `def` clause, or of
+  # a branch of Kernel's `if`, `unless`, `&&`, `||`, `and` and `or` when
+  # Kernel gives its case the column of the call, is counted on the line its
+  # body starts on in the source (see "Source" below), and other literal
+  # bodies on the enclosing clause's line.
   #
   # Branch probes are calls to `:cover_probe.branch(id)` or
   # `:cover_probe.branch(id, expr)`, numbered apart from line probes. They're
@@ -326,12 +328,15 @@ defmodule Cover.Instrument do
     end
   end
 
-  # Clauses are branches: see branch/1 and merge/2.
-  defp clauses(clauses, seen) when is_list(clauses) do
-    {clauses, branches} =
-      Enum.map_reduce(clauses, [], fn {:->, meta, [head, body]}, branches ->
-        {body, body_seen} = body(body, body_line(meta, head), branch(seen))
-        {{:->, meta, [head, body]}, [body_seen | branches]}
+  # Clauses are branches: see branch/1 and merge/2. `lines` maps the index
+  # of a clause to the line its written body starts on, when it isn't
+  # written as a `->` clause (see kernel_body_lines/2).
+  defp clauses(clauses, seen, lines \\ %{}) when is_list(clauses) do
+    {clauses, {_index, branches}} =
+      Enum.map_reduce(clauses, {0, []}, fn {:->, meta, [head, body]}, {index, branches} ->
+        line = Map.get_lazy(lines, index, fn -> body_line(meta, head) end)
+        {body, body_seen} = body(body, line, branch(seen))
+        {{:->, meta, [head, body]}, {index + 1, [body_seen | branches]}}
       end)
 
     {clauses, merge(seen, branches)}
@@ -489,8 +494,9 @@ defmodule Cover.Instrument do
       end
 
     original = Keyword.fetch!(opts, :do)
-    {clauses, seen} = clauses(original, seen)
-    clauses = case_arms(seq, meta, original_subject, original, clauses)
+    lines = kernel_body_lines(meta, original)
+    {clauses, seen} = clauses(original, seen, lines)
+    clauses = case_arms(seq, meta, original_subject, original, clauses, lines)
     {{:case, meta, [subject, Keyword.put(opts, :do, clauses)]}, seen}
   end
 
@@ -748,7 +754,7 @@ defmodule Cover.Instrument do
   # macro didn't generate them, which Elixir marks with `generated: true`
   # (from 1.20 on for Kernel's cases). Other cases without a column come
   # from a macro and aren't points.
-  defp case_arms(seq, meta, subject, original, clauses) do
+  defp case_arms(seq, meta, subject, original, clauses, lines) do
     kind = case_kind(meta, original)
 
     specs =
@@ -761,7 +767,7 @@ defmodule Cover.Instrument do
       end
 
     construct = with :none <- kind, do: :case
-    add_clause_arms(seq, position(meta), construct, clauses, specs)
+    add_clause_arms(seq, position(meta), construct, clauses, specs, lines)
   end
 
   defp called_specs(kind, meta, clauses),
@@ -995,13 +1001,14 @@ defmodule Cover.Instrument do
     end
   end
 
-  # `specs` lists `{clause_index, label}` in arm order.
-  defp add_clause_arms(seq, point, construct, clauses, specs) do
+  # `specs` lists `{clause_index, label}` in arm order, and `lines` the
+  # lines written bodies start on by clause index, as for clauses/3.
+  defp add_clause_arms(seq, point, construct, clauses, specs, lines \\ %{}) do
     if length(specs) < 2 do
       clauses
     else
       if_point(point, fn ->
-        {clauses, arms} = clause_probes(clauses, specs, point)
+        {clauses, arms} = clause_probes(clauses, specs, point, lines)
         add_point(seq, point, construct, arms)
         clauses
       end) || clauses
@@ -1010,12 +1017,12 @@ defmodule Cover.Instrument do
 
   # Puts an arm probe first in the body of each clause in `specs`. Returns
   # the clauses and the arms in the order of `specs`.
-  defp clause_probes(clauses, specs, point) do
+  defp clause_probes(clauses, specs, point, lines \\ %{}) do
     {probes, arms} =
       specs
       |> Enum.map(fn {index, label} ->
         {:->, meta, [_head, body]} = Enum.at(clauses, index)
-        {probe, arm} = arm(label, arm_position(meta, body), point)
+        {probe, arm} = arm(label, arm_position(meta, body, lines[index]), point)
         {{index, probe}, arm}
       end)
       |> Enum.unzip()
@@ -1054,10 +1061,14 @@ defmodule Cover.Instrument do
 
   # A clause the parser produced has the position of its `->`. A clause
   # Kernel generates for `if`, `unless`, `&&`, `||`, `and` and `or` has the
-  # caller's line and no column, so its arm has the line its body starts on,
-  # or the clause's line when the body has none (a literal).
-  defp arm_position(meta, body) do
-    if written?(meta), do: position(meta), else: {start_line(body) || line(meta), nil}
+  # caller's line and no column, so its arm has the line its body starts on.
+  # A body without a line (a literal) has `written_line`, the line its
+  # written branch starts on, when the call was found in the source, or
+  # else the clause's line.
+  defp arm_position(meta, body, written_line) do
+    if written?(meta),
+      do: position(meta),
+      else: {start_line(body) || written_line || line(meta), nil}
   end
 
   # An arm probe and its arm. An arm without a position reports its point's.
@@ -1147,6 +1158,36 @@ defmodule Cover.Instrument do
     end
   end
 
+  # The lines the written branches of Kernel's `if`, `unless`, `&&`, `||`,
+  # `and` or `or` start on, by the index of the clause of Kernel's case
+  # whose body they are, as kernel_specs/3 numbers them. The case has the
+  # line and column of the call when Kernel gives it one, which find the
+  # written call of the same name in the current file. Branches that
+  # aren't written (an `if` without `else`) have no line.
+  defp kernel_body_lines(meta, clauses) do
+    with {:case, name} when name in [:if, :unless, :&&, :||, :and, :or] <-
+           Keyword.get(meta, :type_check),
+         {line, column} when line != nil and column != nil <- position(meta),
+         %{{^name, ^line, ^column} => branches} <- source_index() do
+      kind = if name == :unless, do: :if, else: name
+
+      for {index, label} <- kernel_specs(kind, meta, clauses),
+          body = written_branch(name, label, branches),
+          line = source_body_line(body),
+          into: %{},
+          do: {index, line}
+    else
+      _ -> %{}
+    end
+  end
+
+  defp written_branch(:if, "truthy", branches), do: branches[:do]
+  defp written_branch(:if, "falsy", branches), do: branches[:else]
+  defp written_branch(:unless, "truthy", branches), do: branches[:else]
+  defp written_branch(:unless, "falsy", branches), do: branches[:do]
+  defp written_branch(_operator, "right operand", branches), do: branches[:right]
+  defp written_branch(_operator, "short-circuit", _branches), do: nil
+
   # The written code of the current file, parsed at most once per module:
   #
   #   * `{line, column}` of a `->` gives the clause, as `{head, body}`
@@ -1154,6 +1195,10 @@ defmodule Cover.Instrument do
   #     with a `do` body, where `column` is its head's, gives its arguments
   #     and `do` body as `{args, body}`, or `:ambiguous` when definitions of
   #     the same kind on one line have heads in the same column
+  #   * `{name, line, column}` of a local call to `if` or `unless` with a
+  #     `do` gives its `do` and `else` bodies as `%{do: body, else: body}`,
+  #     and of `&&`, `||`, `and` or `or` with two operands its right operand
+  #     as `%{right: right}`
   #
   # Literals are parsed into blocks with a position, as the formatter does,
   # so a literal body has a line. Only Elixir source files are parsed:
@@ -1201,6 +1246,19 @@ defmodule Cover.Instrument do
               index
           end
 
+        {name, meta, [_ | _] = args}, index when name in [:if, :unless] ->
+          case written_keyword(List.last(args)) do
+            %{do: _} = keyword ->
+              branches = Map.take(keyword, [:do, :else])
+              Map.put(index, {name, line(meta), column(meta)}, branches)
+
+            %{} ->
+              index
+          end
+
+        {name, meta, [_left, right]}, index when name in [:&&, :||, :and, :or] ->
+          Map.put(index, {name, line(meta), column(meta)}, %{right: right})
+
         _ast, index ->
           index
       end)
@@ -1218,6 +1276,16 @@ defmodule Cover.Instrument do
   defp def_head({_name, meta, args}) when is_list(args), do: {meta, args}
   defp def_head({name, meta, context}) when is_atom(name) and is_atom(context), do: {meta, []}
   defp def_head(_head), do: nil
+
+  # A written keyword list as a map, with the keys the literal encoder
+  # wrapped unwrapped.
+  defp written_keyword({:__block__, _, [list]}) when is_list(list), do: written_keyword(list)
+
+  defp written_keyword(list) when is_list(list) do
+    for {{:__block__, _, [key]}, value} when is_atom(key) <- list, into: %{}, do: {key, value}
+  end
+
+  defp written_keyword(_ast), do: %{}
 
   # The line a statement without a line (a literal) in the body of the
   # `->` clause with `meta` and `head` is counted on: the line the written

@@ -96,15 +96,15 @@ defmodule Cover.MixCase do
   """
   def sample_points(count) do
     # Before Elixir 1.20, an `if` on a boolean is a `case` (see AstOracle).
-    # The truthy arm's body is a literal, reported on the `if` line; the
-    # falsy arm's starts on line 6. The `if` has its column when Kernel gives
-    # its case the column of the call.
-    column = if Cover.TestHelpers.call_columns?(), do: 5
+    # The truthy arm's body is a literal, reported on the `if` line, or on
+    # its own line (4) when Kernel gives its case the column of the call,
+    # which the `if` then has too. The falsy arm's body starts on line 6.
+    {column, truthy} = if Cover.TestHelpers.call_columns?(), do: {5, 4}, else: {nil, 3}
 
     {construct, arms} =
       if Version.match?(System.version(), "< 1.20.0"),
-        do: {:case, [{"false", 6}, {"true", 3}]},
-        else: {:if, [{"truthy", 3}, {"falsy", 6}]}
+        do: {:case, [{"false", 6}, {"true", truthy}]},
+        else: {:if, [{"truthy", truthy}, {"falsy", 6}]}
 
     [
       %{
@@ -124,6 +124,30 @@ defmodule Cover.MixCase do
         ]
       }
     ]
+  end
+
+  @doc """
+  The line percentage and `"covered/total"` of lib/sample.ex when `covered`
+  of its `total` lines ran and the `if`'s truthy arm ran. The arm's literal
+  body (line 4) is counted on the `if`'s line, or, when Kernel gives its
+  case the column of the call, on a line of its own, which adds a covered
+  line.
+  """
+  def sample_lines(covered, total) do
+    {covered, total} =
+      if Cover.TestHelpers.call_columns?(), do: {covered + 1, total + 1}, else: {covered, total}
+
+    {:erlang.float_to_binary(covered * 100 / total, decimals: 2), "#{covered}/#{total}"}
+  end
+
+  @doc """
+  Line 4 of lib/sample.ex, the `if`'s literal truthy body, in a text report
+  when the arm ran `count` times (see sample_lines/2).
+  """
+  def sample_literal_line(count) do
+    if Cover.TestHelpers.call_columns?(),
+      do: String.pad_leading("#{count}", 6) <> "..|        :positive",
+      else: "        |        :positive"
   end
 
   @doc """

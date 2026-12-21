@@ -1,7 +1,7 @@
 defmodule Cover.InstrumentTest do
   use ExUnit.Case, async: true
 
-  import Cover.TestHelpers, only: [compile_string: 2, purge: 1]
+  import Cover.TestHelpers, only: [call_columns?: 0, compile_string: 2, purge: 1]
 
   # Each test compiles a module in the test VM, reads its expanded
   # definitions from the debug info and instruments them with
@@ -700,7 +700,7 @@ defmodule Cover.InstrumentTest do
   end
 
   describe "branch arms" do
-    test "a Kernel operator's arm is on the line its body starts on, a literal body's on the operator's" do
+    test "a Kernel operator's arm is on the line its body starts on" do
       {_source, _definitions, _probes, %{points: points}} =
         instrument_all(
           """
@@ -745,14 +745,80 @@ defmodule Cover.InstrumentTest do
         for {_file, line, _column, construct, arms} <- points,
             do: {line, construct, for({label, arm_line, _, _} <- arms, do: {label, arm_line})}
 
+      # The literal `else` body is on the line it starts on when Kernel gives
+      # its case the column of the call.
+      falsy = if call_columns?(), do: 6, else: 3
+
       assert Enum.sort(arms) == [
-               {3, :if, [{"truthy", 4}, {"falsy", 3}]},
+               {3, :if, [{"truthy", 4}, {"falsy", falsy}]},
                {11, :if, [{"truthy", 11}, {"falsy", 12}]},
                {17, :&&, [{"right operand", 18}, {"short-circuit", 17}]},
                {22, :||, [{"right operand", 23}, {"short-circuit", 22}]},
                {27, :and, [{"right operand", 28}, {"short-circuit", 27}]},
                {32, :or, [{"right operand", 33}, {"short-circuit", 32}]}
              ]
+    end
+
+    test "a literal branch of a Kernel construct is on the line it starts on" do
+      # Found in the source by the position of the call, which Kernel gives
+      # its case when it gives it a column. Otherwise a literal branch is
+      # counted and reported on the call's line.
+      {_source, _definitions, probes, %{points: points}} =
+        instrument_all(
+          """
+          def block(x) do
+            if x do
+              :yes
+            else
+              :no
+            end
+          end
+
+          def keyword(x) do
+            unless x,
+              do: :no,
+              else:
+                [:yes]
+          end
+
+          def either(x) do
+            x ||
+              :default
+          end
+
+          def both(x) do
+            x &&
+              {:ok, 1}
+          end
+          """,
+          []
+        )
+
+      lines = for {_id, _file, line} <- probes, line < 26, do: line
+
+      arms =
+        for {_file, line, _column, _construct, arms} <- points,
+            do: {line, for({label, arm_line, _, _} <- arms, do: {label, arm_line})}
+
+      if call_columns?() do
+        assert Enum.sort(lines) == [3, 4, 6, 11, 12, 14, 18, 19, 23, 24]
+
+        assert Enum.sort(arms) == [
+                 {3, [{"truthy", 4}, {"falsy", 6}]},
+                 {11, [{"truthy", 14}, {"falsy", 12}]},
+                 {18, [{"right operand", 19}, {"short-circuit", 18}]},
+                 {23, [{"right operand", 24}, {"short-circuit", 23}]}
+               ]
+      else
+        assert Enum.sort(lines) == [3, 11, 18, 23]
+
+        assert Enum.sort(arms) == [
+                 {3, [{"truthy", 3}, {"falsy", 3}]},
+                 {11, [{"truthy", 11}, {"falsy", 11}]},
+                 {18, [{"right operand", 18}, {"short-circuit", 18}]},
+                 {23, [{"right operand", 23}, {"short-circuit", 23}]}
+               ]
+      end
     end
 
     test "an arm of a -> clause is labelled as written" do

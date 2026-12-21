@@ -270,6 +270,87 @@ defmodule Cover.TransformTest do
       end
     end
 
+    test "count a literal branch on the line it starts on when their case has the call's column" do
+      own = name("Literal")
+      file = instrumented_path("#{inspect(own)}.ex")
+
+      source = """
+      defmodule #{inspect(own)} do
+        def block(x) do
+          if x do
+            :yes
+          else
+            :no
+          end
+        end
+
+        def keyword(x) do
+          unless x,
+            do: :no,
+            else: :yes
+        end
+
+        def either(x) do
+          x ||
+            :default
+        end
+
+        def both(x) do
+          x &&
+            :ok
+        end
+      end
+      """
+
+      # The source is read from the file to find the written calls.
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file, source)
+      compile(source, file)
+
+      assert own.block(true) == :yes
+      assert own.keyword(true) == :yes
+      assert own.either(nil) == :default
+      assert own.both(nil) == nil
+
+      %{source: source, branches: branches} = Cover.Collect.module(own)
+
+      arms =
+        for point <- Map.fetch!(branches, source),
+            do: {point.line, for(arm <- point.arms, do: {arm.label, arm.line, arm.count})}
+
+      if call_columns?() do
+        assert line_counts([own]) ==
+                 %{
+                   3 => 1,
+                   4 => 1,
+                   6 => 0,
+                   11 => 1,
+                   12 => 0,
+                   13 => 1,
+                   17 => 1,
+                   18 => 1,
+                   22 => 1,
+                   23 => 0
+                 }
+
+        assert Enum.sort(arms) == [
+                 {3, [{"truthy", 4, 1}, {"falsy", 6, 0}]},
+                 {11, [{"truthy", 13, 1}, {"falsy", 12, 0}]},
+                 {17, [{"right operand", 18, 1}, {"short-circuit", 17, 0}]},
+                 {22, [{"right operand", 23, 0}, {"short-circuit", 22, 1}]}
+               ]
+      else
+        assert line_counts([own]) == %{3 => 1, 11 => 1, 17 => 1, 22 => 1}
+
+        assert Enum.sort(arms) == [
+                 {3, [{"truthy", 3, 1}, {"falsy", 3, 0}]},
+                 {11, [{"truthy", 11, 1}, {"falsy", 11, 0}]},
+                 {17, [{"right operand", 17, 1}, {"short-circuit", 17, 0}]},
+                 {22, [{"right operand", 22, 0}, {"short-circuit", 22, 1}]}
+               ]
+      end
+    end
+
     test "from a macro are points only when the caller wrote what they branch on" do
       macros = name("Macros")
       own = name("Own")

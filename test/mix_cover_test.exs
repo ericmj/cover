@@ -21,19 +21,20 @@ defmodule Mix.Tasks.CoverTest.Project do
   test "runs the tests with coverage and writes the text report", context do
     %{dir: dir, output: output, status: status} = context
     assert status == 0, output
-    assert output =~ sample_row("70.00", "75.00")
+    {lines, _} = sample_lines(7, 10)
+    assert output =~ sample_row(lines, "75.00")
     assert output =~ "output: café"
 
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
     assert report =~ ~r"^File generated from (\w:)?/.*/lib/sample.ex by COVER"
 
-    # The `if`'s literal body (:positive) is counted on the `if`'s line, and
-    # unused/0's (:never) on its own line.
+    # unused/0's literal body (:never) is counted on its own line, and the
+    # `if`'s (:positive) as sample_literal_line/1 says.
     assert source_lines(report, 1..14) == [
              "        |  defmodule Sample do",
              "        |    def classify(x) do",
              "     2..|      if x > 0 do",
-             "        |        :positive",
+             sample_literal_line(1),
              "        |      else",
              "     1..|        negative(x)",
              "        |      end",
@@ -285,10 +286,11 @@ defmodule Mix.Tasks.CoverTest.Project do
     assert output =~ ~s(Generated coverage gaps in "cover/uncovered.txt"\n)
     uncovered = File.read!(Path.join(dir, "cover/uncovered.txt"))
     entries = String.split(uncovered, "\n", trim: true)
+    {lines, fraction} = sample_lines(7, 10)
 
     assert Enum.filter(entries, &String.starts_with?(&1, "lib/sample.ex")) == [
              "lib/sample.ex: 3 uncovered lines, 1 partial branches, " <>
-               "lines 70.00% (7/10), branches 75.00% (3/4)",
+               "lines #{lines}% (#{fraction}), branches 75.00% (3/4)",
              "lib/sample.ex:10: partial:   defp negative(0), do: :zero  # def: (0)=1 (_)=0",
              "lib/sample.ex:11: uncovered:   defp negative(_), do: :negative",
              "lib/sample.ex:14: uncovered:     :never",
@@ -425,11 +427,12 @@ defmodule Mix.Tasks.CoverTest.Project do
                ~s[<li class="miss"><code>(_)</code><a href="#L11">11:8</a><span>0</span></li>]
 
     index = File.read!(Path.join(dir, "cover/index.html"))
+    {lines, fraction} = sample_lines(7, 10)
 
     assert index =~
              ~s(<a href="Elixir.Sample.Size.List.html">Sample.Size.List</a></span></td>) <>
-               ~s(<td class="pct q2"><svg class="meter" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><rect width="70.00" height="1"/></svg><span class="v">70.00%</span>) <>
-               ~s(<span class="n">7/10</span></td>) <>
+               ~s(<td class="pct q2"><svg class="meter" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><rect width="#{lines}" height="1"/></svg><span class="v">#{lines}%</span>) <>
+               ~s(<span class="n">#{fraction}</span></td>) <>
                ~s(<td class="pct q3"><svg class="meter" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true"><rect width="75.00" height="1"/></svg><span class="v">75.00%</span>)
   end
 
@@ -457,7 +460,8 @@ defmodule Mix.Tasks.CoverTest.Cache do
 
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
-    assert output =~ sample_row("70.00", "75.00")
+    {lines, _} = sample_lines(7, 10)
+    assert output =~ sample_row(lines, "75.00")
     # Mix can consolidate the protocols again, so only Sample's entry is
     # checked to be the same.
     assert length(File.ls!(cache)) == length(entries)
@@ -542,7 +546,8 @@ defmodule Mix.Tasks.CoverTest.PathDependency do
 
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
-    assert output =~ sample_row("70.00", "75.00")
+    {lines, _} = sample_lines(7, 10)
+    assert output =~ sample_row(lines, "75.00")
     refute output =~ "sub/lib/sub.ex"
   end
 end
@@ -666,7 +671,8 @@ defmodule Mix.Tasks.CoverTest.Threshold do
     set_test_coverage(dir, "[tool: Cover]")
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 3, output
-    assert output =~ sample_row("70.00", "75.00")
+    {lines, _} = sample_lines(7, 10)
+    assert output =~ sample_row(lines, "75.00")
     [_, total] = Regex.run(~r/\|\s+(\d+\.\d+)%\s+\|\s+\S+\s+\|\s+Total\s+\|/, output)
 
     assert output =~ """
@@ -721,14 +727,15 @@ defmodule Mix.Tasks.CoverTest.Partitions do
     assert output =~ "Coverage test failed, threshold not met:"
     assert output =~ "Importing cover results: cover/1.cover\n"
     assert output =~ "Importing cover results: cover/2.cover\n"
-    assert output =~ sample_row("80.00", "100.00")
+    {lines, fraction} = sample_lines(8, 10)
+    assert output =~ sample_row(lines, "100.00")
 
     # Counts are summed: partition 1 calls classify/1 once, partition 2 twice.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
 
     assert source_lines(report, 3..11) == [
              "     3..|      if x > 0 do",
-             "        |        :positive",
+             sample_literal_line(1),
              "        |      else",
              "     2..|        negative(x)",
              "        |      end",
@@ -748,7 +755,7 @@ defmodule Mix.Tasks.CoverTest.Partitions do
 
     assert uncovered |> String.split("\n") |> Enum.filter(&(&1 =~ ~r/^lib\/sample.ex/)) == [
              "lib/sample.ex: 2 uncovered lines, 0 partial branches, " <>
-               "lines 80.00% (8/10), branches 100.00% (4/4)",
+               "lines #{lines}% (#{fraction}), branches 100.00% (4/4)",
              "lib/sample.ex:14: uncovered:     :never",
              "lib/sample.ex:22: uncovered: defimpl Sample.Size, for: List do"
            ]
@@ -852,14 +859,15 @@ defmodule Mix.Tasks.CoverTest.CountsFalse do
     {output, status} = mix(dir, ["cover", "--exclude", "fail"])
     assert status == 0, output
     refute output =~ ~r/Compiling \d+ files \(\.ex\)/
-    assert output =~ sample_row("70.00", "75.00")
+    {lines, _} = sample_lines(7, 10)
+    assert output =~ sample_row(lines, "75.00")
 
     # The `if` line runs twice.
     report = File.read!(Path.join(dir, "cover/Elixir.Sample.txt"))
 
     assert source_lines(report, 3..11) == [
              "     1..|      if x > 0 do",
-             "        |        :positive",
+             sample_literal_line(1),
              "        |      else",
              "     1..|        negative(x)",
              "        |      end",
