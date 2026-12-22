@@ -17,6 +17,54 @@ where Mix's `mix test --cover` places them, and branch points of their own
 instruments the compiled modules from the debug info in their beams and
 loads them in memory, so the beams in `_build/test/lib` don't change.
 
+## Compared to `mix test --cover`
+
+On its own, `mix test --cover` uses OTP's `cover`, which counts lines of the
+Erlang code Elixir generates. Some of those lines don't match what ran in the
+Elixir source. These are the counts from both tools after a test calls
+`size(7)` and `total(["x"])`, where `String.to_integer("x")` raises (Elixir
+1.20.5, OTP 29.2):
+
+```text
+  OTP  Cover
+             |  def size(x) do
+    1      1 |    cond do
+    0      1 |      x > 10 -> :big
+    1      1 |      x > 5 -> :mid
+    0      0 |      true -> :small
+             |    end
+             |  end
+             |
+             |  def total(list) do
+           1 |    list
+           1 |    |> Enum.map(&String.to_integer/1)
+    0      0 |    |> Enum.reject(&(&1 > 100))
+    1      0 |    |> Enum.sum()
+             |  end
+```
+
+OTP's `cover` reports `x > 10` as missed although the condition ran, and
+`Enum.sum()` as covered although the pipeline raised before reaching it.
+
+Cover also reports code that `mix test --cover` leaves out or gets wrong:
+
+* Branches. In `if(x, do: a(), else: b())` on one line, OTP's `cover` counts
+  the line. Cover also shows that `b()` never ran.
+* Branches that are only a literal, such as `else: :error` or `x || :none`.
+  OTP's `cover` has no line for them. Cover counts them as branch arms.
+* The `else` of a `with` when it has a single clause with a literal body. It
+  has no line in OTP's `cover`.
+* EEx templates compiled with `EEx.function_from_file/5`, and functions a
+  `location: :keep` macro from another file defines. OTP's `cover` skips both.
+  Cover reports them under the template's or the macro's file, when that file
+  is in your project.
+* Macros. They run while the project compiles, before `mix test --cover`
+  starts counting, so it reports their lines as missed. Cover leaves them out,
+  or counts them with `--compile-time`.
+* Modules compiled without debug info. Neither tool can count them. They're
+  missing from the `mix test --cover` report without a message, and Cover
+  prints a warning that lists them.
+
 ## Installation
 
 Add `cover` to the dependencies in `mix.exs`, set it as the coverage tool,
