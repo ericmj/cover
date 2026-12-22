@@ -19,11 +19,12 @@ loads them in memory, so the beams in `_build/test/lib` don't change.
 
 ## Compared to `mix test --cover`
 
-On its own, `mix test --cover` uses OTP's `cover`, which counts lines of the
-Erlang code Elixir generates. Some of those lines don't match what ran in the
-Elixir source. These are the counts from both tools after a test calls
-`size(7)` and `total(["x"])`, where `String.to_integer("x")` raises (Elixir
-1.20.5, OTP 29.2):
+On its own, `mix test --cover` uses OTP's `cover`. It was built for Erlang and
+only sees the Erlang code Elixir generates, where a `cond` has become nested
+`case`s and a pipeline has become nested calls. Some line counts therefore
+don't match what ran in the Elixir source. These are the counts from both
+tools after a test calls `size(7)` and `total(["x"])`, where
+`String.to_integer("x")` raises (Elixir 1.20.5, OTP 29.2):
 
 ```text
   OTP  Cover
@@ -44,26 +45,25 @@ Elixir source. These are the counts from both tools after a test calls
 ```
 
 OTP's `cover` reports `x > 10` as missed although the condition ran, and
-`Enum.sum()` as covered although the pipeline raised before reaching it.
+`Enum.sum()` as covered although the pipeline raised before reaching it. Cover
+counts the condition, and reports separately that the `:big` branch was never
+taken.
 
-Cover also reports code that `mix test --cover` leaves out or gets wrong:
+Other differences:
 
 * Branches. In `if(x, do: a(), else: b())` on one line, OTP's `cover` counts
-  the line. Cover also shows that `b()` never ran.
-* Branches that are only a literal, such as `else: :error` or `x || :none`.
-  OTP's `cover` has no line for them. Cover counts them as branch arms.
-* The `else` of a `with` when it has a single clause with a literal body. It
-  has no line in OTP's `cover`.
+  the line. Cover also shows whether `b()` ran.
+* A literal branch of an `if`, `||` or `&&`, such as `else: :error` or
+  `x || :none`. OTP's `cover` has no line for it. Cover counts it as a branch
+  arm.
 * EEx templates compiled with `EEx.function_from_file/5`, and functions a
   `location: :keep` macro from another file defines. OTP's `cover` skips both.
   Cover reports them under the template's or the macro's file, when that file
   is in your project.
-* Macros. They run while the project compiles, before `mix test --cover`
-  starts counting, so it reports their lines as missed. Cover leaves them out,
-  or counts them with `--compile-time`.
-* Modules compiled without debug info. Neither tool can count them. They're
-  missing from the `mix test --cover` report without a message, and Cover
-  prints a warning that lists them.
+* Macros. OTP's `cover` counts a macro only when test files expand it, and
+  reports one used only in the project's own code as missed. Cover leaves
+  macros out by default. `--compile-time` counts public macros expanded in
+  other modules.
 
 ## Installation
 
